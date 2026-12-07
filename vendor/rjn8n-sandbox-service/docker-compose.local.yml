@@ -1,0 +1,6 @@
+name: rjn8n-sandbox-service
+include:
+  - path:
+      - compose.yaml
+      - "compose.${SANDBOX_LOCAL_PLATFORM:-linux}.yaml"
+      - compose.tls.yaml

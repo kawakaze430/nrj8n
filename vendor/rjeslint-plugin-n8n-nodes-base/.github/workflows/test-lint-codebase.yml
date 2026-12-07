@@ -1,0 +1,35 @@
+# `lint-codebase` runs all rules in `eslint-plugin-n8n-nodes-base` (as they
+# exist in this commit) on `n8n-io/n8n/packages/nodes-base`. The purpose is to
+# ensure the linter runs successfully (does not crash) on the entire codebase.
+# `lint-codebase` is part of the `ci-release` action.
+
+# This GitHub action `test-lint-codebase` is meant to be run manually for debugging.
+
+name: Test lint-codebase
+
+on:
+  workflow_dispatch:
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test-lint-codebase:
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out commit
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+
+      - name: Lint codebase
+        run: pnpm lint-codebase

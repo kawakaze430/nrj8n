@@ -1,0 +1,34 @@
+on:
+  release:
+    types: [created]
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  releases-matrix:
+    if: ${{ github.repository == 'n8n-io/task-runner-launcher' }}
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+            
+    steps:
+      - uses: actions/checkout@v4.2.2
+    
+      - uses: wangyoucao577/go-release-action@2aa2977ad6a4534f9179e22bd0ff146a1e1d3466 # v1.52
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          goos: ${{ matrix.goos }}
+          goarch: ${{ matrix.goarch }}
+          goversion: 1.27.4
+          binary_name: task-runner-launcher
+          project_path: ./cmd/launcher
+          sha256sum: true
+          extra_files: README.md LICENSE.md LICENSE_EE.md

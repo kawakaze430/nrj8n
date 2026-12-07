@@ -1,0 +1,105 @@
+name: 'CI: Default Branch (Build, Test, Lint)'
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run-docker-smoke:
+        description: Build and start the standalone SQLite Docker stack
+        type: boolean
+        default: false
+  push:
+    branches:
+      - master
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-master-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build-and-format:
+    name: Build & format
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      NODE_OPTIONS: '--max-old-space-size=6144'
+      CODECOV_TOKEN: ${{ github.repository == 'n8n-io/n8n' && secrets.CODECOV_TOKEN || '' }}
+      QA_METRICS_WEBHOOK_URL: ${{ github.repository == 'n8n-io/n8n' && secrets.QA_METRICS_WEBHOOK_URL || '' }}
+      QA_METRICS_WEBHOOK_USER: ${{ github.repository == 'n8n-io/n8n' && secrets.QA_METRICS_WEBHOOK_USER || '' }}
+      QA_METRICS_WEBHOOK_PASSWORD: ${{ github.repository == 'n8n-io/n8n' && secrets.QA_METRICS_WEBHOOK_PASSWORD || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup and Build
+        uses: ./.github/actions/setup-nodejs
+        with:
+          # The default is build without typechecking, we want both
+          build-command: pnpm build --concurrency=1
+
+      - name: Report build critical path
+        run: node scripts/turbo-critical-path.mjs >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify standalone dependencies and installer
+        if: github.repository == 'kawakaze430/nrj8n'
+        run: |
+          node scripts/verify-standalone.mjs
+          bash docker/test-get-n8n.sh
+
+      - name: Run format check
+        run: pnpm format:check
+
+  unit-test:
+    name: Unit tests
+    uses: ./.github/workflows/test-unit-reusable.yml
+    with:
+      ref: ${{ github.sha }}
+      collectCoverage: ${{ github.repository == 'n8n-io/n8n' }}
+      warmPrCache: ${{ github.repository == 'n8n-io/n8n' }}
+    secrets: inherit
+
+  lint:
+    name: Lint
+    uses: ./.github/workflows/test-linting-reusable.yml
+    with:
+      ref: ${{ github.sha }}
+
+  docker-smoke:
+    name: Standalone Docker smoke
+    if: ${{ inputs.run-docker-smoke }}
+    uses: ./.github/workflows/ci-standalone-docker.yml
+
+  # CodSpeed benchmarks run post-merge only. On PRs they failed for reasons
+  # unrelated to the change, so the red check gave authors no usable signal.
+  performance:
+    if: ${{ github.repository == 'n8n-io/n8n' }}
+    name: Performance
+    uses: ./.github/workflows/test-bench-reusable.yml
+    with:
+      ref: ${{ github.sha }}
+
+  notify-on-failure:
+    name: Notify Slack on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [unit-test, lint, performance, build-and-format]
+    if: ${{ (github.repository == 'n8n-io/n8n') && (always() && contains(needs.*.result, 'failure')) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/slack
+          sparse-checkout-cone-mode: false
+      - name: Notify Slack
+        if: ${{ github.repository == 'n8n-io/n8n' }}
+        env:
+          SLACK_TOKEN: ${{ secrets.QBOT_SLACK_TOKEN }}
+        run: |
+          node .github/scripts/slack/notify.mjs \
+            --channel '#alerts-build' \
+            --text '${{ github.ref_name }} branch (build or test or lint) failed (${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})'

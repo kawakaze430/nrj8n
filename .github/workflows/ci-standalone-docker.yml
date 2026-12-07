@@ -1,0 +1,33 @@
+name: 'CI: Standalone Docker smoke'
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      CARGO_INCREMENTAL: '0'
+      TURBO_CONCURRENCY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/setup-nodejs
+        with:
+          build-command: ''
+      - name: Compile deployment
+        run: pnpm build:n8n
+      - name: Start SQLite stack and verify readiness
+        run: |
+          printf 'N8N_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" > .env
+          chmod 600 .env
+          docker compose -f docker-compose.local.yml up --build --detach --wait --wait-timeout 180
+          curl --fail --silent --show-error http://127.0.0.1:5678/healthz/readiness
+      - name: Stop stack
+        if: always() && hashFiles('.env') != ''
+        run: docker compose -f docker-compose.local.yml down --volumes

@@ -1,0 +1,34 @@
+import { id } from "../ast/identifiers";
+import { getters } from "../ast/getters";
+import { utils } from "../ast/utils";
+
+export default utils.createRule({
+	name: utils.getRuleName(module),
+	meta: {
+		type: "problem",
+		docs: {
+			description:
+				"The `keywords` key must be present in the `package.json` of a community package.",
+			recommended: "strict",
+		},
+		schema: [],
+		messages: {
+			addKeywords: "Add a `keywords` key to package.json",
+		},
+	},
+	defaultOptions: [],
+	create(context) {
+		return {
+			ObjectExpression(node) {
+				if (!id.isCommunityPackageJson(context.filename, node)) return;
+
+				if (!getters.communityPackageJson.getKeywords(node)) {
+					context.report({
+						messageId: "addKeywords",
+						node,
+					});
+				}
+			},
+		};
+	},
+});

@@ -1,0 +1,354 @@
+import { mockInstance } from '@n8n/backend-test-utils';
+import { Container } from '@n8n/di';
+import { BinaryDataConfig, BinaryDataService } from 'n8n-core';
+import type { IRun } from 'n8n-workflow';
+
+import { DatabaseManager } from '@/binary-data/database.manager';
+import {
+	assignDatabaseFilesToExecution,
+	restoreBinaryDataId,
+} from '@/execution-lifecycle/restore-binary-data-id';
+
+function toIRun(item?: object) {
+	return {
+		data: {
+			resultData: {
+				runData: {
+					myNode: [
+						{
+							data: {
+								main: [[item]],
+							},
+						},
+					],
+				},
+			},
+		},
+	} as unknown as IRun;
+}
+
+function getDataId(run: IRun, kind: 'binary' | 'json') {
+	// @ts-expect-error The type doesn't have the correct structure
+	return Object.values(run.data.resultData.runData.myNode[0].data.main[0][0][kind])[0].id;
+}
+
+const binaryDataService = mockInstance(BinaryDataService);
+const databaseManager = mockInstance(DatabaseManager);
+
+for (const mode of ['filesystem', 's3'] as const) {
+	describe(`on ${mode} mode`, () => {
+		beforeAll(() => {
+			Container.get(BinaryDataConfig).mode = mode;
+		});
+
+		afterEach(() => {
+			vi.clearAllMocks();
+		});
+
+		it('should restore if binary data ID is missing execution ID', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const binaryDataFileUuid = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+
+			const incorrectFileId = `workflows/${workflowId}/executions/temp/binary_data/${binaryDataFileUuid}`;
+
+			const run = toIRun({
+				binary: {
+					data: { id: `s3:${incorrectFileId}` },
+				},
+			});
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			const correctFileId = incorrectFileId.replace('temp', executionId);
+			const correctBinaryDataId = `s3:${correctFileId}`;
+
+			expect(binaryDataService.rename).toHaveBeenCalledWith(incorrectFileId, correctFileId);
+			expect(getDataId(run, 'binary')).toBe(correctBinaryDataId);
+		});
+
+		it('should restore a file under the temporary path in `trigger` mode', async () => {
+			const executionId = '999';
+			const incorrectFileId = 'workflows/6HYhhKmJch2cYxGj/executions/temp/binary_data/a5c3f1ed';
+			const run = toIRun({ binary: { data: { id: `${mode}:${incorrectFileId}` } } });
+
+			await restoreBinaryDataId(run, executionId, 'trigger');
+
+			const correctFileId = incorrectFileId.replace('temp', executionId);
+			expect(binaryDataService.rename).toHaveBeenCalledWith(incorrectFileId, correctFileId);
+			expect(getDataId(run, 'binary')).toBe(`${mode}:${correctFileId}`);
+		});
+
+		it.each(['integrated', 'internal', 'manual', 'retry'] as const)(
+			'should leave a file under the temporary path in `%s` mode',
+			async (executionMode) => {
+				const binaryDataId = `${mode}:workflows/6HYhhKmJch2cYxGj/executions/temp/binary_data/a5c3f1ed`;
+				const run = toIRun({ binary: { data: { id: binaryDataId } } });
+
+				await restoreBinaryDataId(run, '999', executionMode);
+
+				expect(binaryDataService.rename).not.toHaveBeenCalled();
+				expect(getDataId(run, 'binary')).toBe(binaryDataId);
+			},
+		);
+
+		it('should restore if binary data ID in a given form-data name is missing execution ID', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const binaryDataFileUuid = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+
+			const incorrectFileId = `workflows/${workflowId}/executions/temp/binary_data/${binaryDataFileUuid}`;
+
+			const run = toIRun({
+				binary: {
+					formDataName: { id: `s3:${incorrectFileId}` },
+				},
+			});
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			const correctFileId = incorrectFileId.replace('temp', executionId);
+			const correctBinaryDataId = `s3:${correctFileId}`;
+
+			expect(binaryDataService.rename).toHaveBeenCalledWith(incorrectFileId, correctFileId);
+			expect(getDataId(run, 'binary')).toBe(correctBinaryDataId);
+		});
+
+		it('should do nothing if binary data ID is not missing execution ID', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const binaryDataFileUuid = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+
+			const fileId = `workflows/${workflowId}/executions/${executionId}/binary_data/${binaryDataFileUuid}`;
+
+			const binaryDataId = `s3:${fileId}`;
+
+			const run = toIRun({
+				binary: {
+					data: {
+						id: binaryDataId,
+					},
+				},
+			});
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			expect(binaryDataService.rename).not.toHaveBeenCalled();
+			expect(getDataId(run, 'binary')).toBe(binaryDataId);
+		});
+
+		it('should do nothing if no binary data ID', async () => {
+			const executionId = '999';
+			const dataId = '123';
+
+			const run = toIRun({
+				json: {
+					data: { id: dataId },
+				},
+			});
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			expect(binaryDataService.rename).not.toHaveBeenCalled();
+			expect(getDataId(run, 'json')).toBe(dataId);
+		});
+
+		it('should do nothing on itemless case', async () => {
+			const executionId = '999';
+
+			const promise = restoreBinaryDataId(toIRun(), executionId, 'webhook');
+
+			await expect(promise).resolves.not.toThrow();
+
+			expect(binaryDataService.rename).not.toHaveBeenCalled();
+		});
+
+		it('should do nothing if data is undefined', async () => {
+			const executionId = '999';
+
+			const run = toIRun({
+				json: {
+					data: undefined,
+				},
+			});
+
+			const promise = restoreBinaryDataId(run, executionId, 'webhook');
+
+			await expect(promise).resolves.not.toThrow();
+
+			expect(binaryDataService.rename).not.toHaveBeenCalled();
+		});
+
+		it('should ignore error thrown on renaming', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const binaryDataFileUuid = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+
+			const incorrectFileId = `workflows/${workflowId}/executions/temp/binary_data/${binaryDataFileUuid}`;
+
+			const run = toIRun({
+				binary: {
+					data: { id: `s3:${incorrectFileId}` },
+				},
+			});
+
+			binaryDataService.rename.mockRejectedValueOnce(new Error('ENOENT'));
+
+			const promise = restoreBinaryDataId(run, executionId, 'webhook');
+
+			await expect(promise).resolves.not.toThrow();
+
+			expect(binaryDataService.rename).toHaveBeenCalled();
+		});
+
+		it('should restore all binary fields in a single item', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const uuid1 = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+			const uuid2 = 'b6d4e2fe-0e6a-5266-cd79-ab481c4d62g7';
+
+			const incorrectFileId1 = `workflows/${workflowId}/executions/temp/binary_data/${uuid1}`;
+			const incorrectFileId2 = `workflows/${workflowId}/executions/temp/binary_data/${uuid2}`;
+
+			const run = toIRun({
+				binary: {
+					field1: { id: `s3:${incorrectFileId1}` },
+					field2: { id: `s3:${incorrectFileId2}` },
+				},
+			});
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId1,
+				incorrectFileId1.replace('temp', executionId),
+			);
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId2,
+				incorrectFileId2.replace('temp', executionId),
+			);
+		});
+
+		it('should restore binary fields across multiple items', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const uuid1 = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+			const uuid2 = 'b6d4e2fe-0e6a-5266-cd79-ab481c4d62g7';
+
+			const incorrectFileId1 = `workflows/${workflowId}/executions/temp/binary_data/${uuid1}`;
+			const incorrectFileId2 = `workflows/${workflowId}/executions/temp/binary_data/${uuid2}`;
+
+			const run = {
+				data: {
+					resultData: {
+						runData: {
+							myNode: [
+								{
+									data: {
+										main: [
+											[
+												{ binary: { data: { id: `s3:${incorrectFileId1}` } } },
+												{ binary: { data: { id: `s3:${incorrectFileId2}` } } },
+											],
+										],
+									},
+								},
+							],
+						},
+					},
+				},
+			} as unknown as IRun;
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId1,
+				incorrectFileId1.replace('temp', executionId),
+			);
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId2,
+				incorrectFileId2.replace('temp', executionId),
+			);
+		});
+
+		it('should restore binary fields across multiple node runs', async () => {
+			const workflowId = '6HYhhKmJch2cYxGj';
+			const executionId = '999';
+			const uuid1 = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+			const uuid2 = 'b6d4e2fe-0e6a-5266-cd79-ab481c4d62g7';
+
+			const incorrectFileId1 = `workflows/${workflowId}/executions/temp/binary_data/${uuid1}`;
+			const incorrectFileId2 = `workflows/${workflowId}/executions/temp/binary_data/${uuid2}`;
+
+			const run = {
+				data: {
+					resultData: {
+						runData: {
+							myNode: [
+								{ data: { main: [[{ binary: { data: { id: `s3:${incorrectFileId1}` } } }]] } },
+								{ data: { main: [[{ binary: { data: { id: `s3:${incorrectFileId2}` } } }]] } },
+							],
+						},
+					},
+				},
+			} as unknown as IRun;
+
+			await restoreBinaryDataId(run, executionId, 'webhook');
+
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId1,
+				incorrectFileId1.replace('temp', executionId),
+			);
+			expect(binaryDataService.rename).toHaveBeenCalledWith(
+				incorrectFileId2,
+				incorrectFileId2.replace('temp', executionId),
+			);
+		});
+	});
+}
+
+describe('assignDatabaseFilesToExecution', () => {
+	const executionId = '999';
+	const fileId = 'a5c3f1ed-9d59-4155-bc68-9a370b3c51f6';
+
+	afterEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it('should assign the file to the execution and keep the binary data ID', async () => {
+		const run = toIRun({ binary: { data: { id: `database:${fileId}` } } });
+
+		await assignDatabaseFilesToExecution(run, executionId);
+
+		expect(databaseManager.assignToExecution).toHaveBeenCalledWith([fileId], executionId);
+		expect(getDataId(run, 'binary')).toBe(`database:${fileId}`);
+	});
+
+	it('should assign a file once when several items refer to it', async () => {
+		const run = toIRun({
+			binary: { first: { id: `database:${fileId}` }, second: { id: `database:${fileId}` } },
+		});
+
+		await assignDatabaseFilesToExecution(run, executionId);
+
+		expect(databaseManager.assignToExecution).toHaveBeenCalledTimes(1);
+		expect(databaseManager.assignToExecution).toHaveBeenCalledWith([fileId], executionId);
+	});
+
+	it('should do nothing when the run holds no database file', async () => {
+		const run = toIRun({
+			binary: { data: { id: 'filesystem-v2:workflows/1/executions/temp/binary_data/123' } },
+		});
+
+		await assignDatabaseFilesToExecution(run, executionId);
+
+		expect(databaseManager.assignToExecution).not.toHaveBeenCalled();
+	});
+
+	it('should not throw when the assignment fails', async () => {
+		const run = toIRun({ binary: { data: { id: `database:${fileId}` } } });
+		databaseManager.assignToExecution.mockRejectedValueOnce(new Error('connection lost'));
+
+		await expect(assignDatabaseFilesToExecution(run, executionId)).resolves.not.toThrow();
+	});
+});

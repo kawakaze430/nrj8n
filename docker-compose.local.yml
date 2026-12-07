@@ -1,0 +1,209 @@
+name: nrj8n
+
+x-sandbox-source: &sandbox-source
+  context: ./vendor/rjn8n-sandbox-service
+
+services:
+  nrj8n:
+    image: nrj8n:local
+    build:
+      context: .
+      dockerfile: docker/images/n8n/Dockerfile
+      args:
+        BUILDER_IMAGE: "n8nio/node-patched:26.13.1-5a2083cbed85fb0715f7adbf1b8f855848057f29-dev@sha256:2230e51db7466ee424020c2877aeaeb0699cba7e463910ecaf3b08e66669f8f8"
+        RUNTIME_IMAGE: "n8nio/base:26.13.1-5a2083cbed85fb0715f7adbf1b8f855848057f29@sha256:9b98fef7dc786a6dc49af6ae08759e750afa381e9d0ec9d5d28820983c96e206"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: "5678"
+      WEBHOOK_URL: "${WEBHOOK_URL:-http://localhost:5678/}"
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+      N8N_SECURE_COOKIE: "${N8N_SECURE_COOKIE:-false}"
+      N8N_DIAGNOSTICS_ENABLED: "${N8N_DIAGNOSTICS_ENABLED:-false}"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "${N8N_VERSION_NOTIFICATIONS_ENABLED:-false}"
+      N8N_TEMPLATES_ENABLED: "${N8N_TEMPLATES_ENABLED:-false}"
+      N8N_PERSONALIZATION_ENABLED: "${N8N_PERSONALIZATION_ENABLED:-false}"
+      N8N_HIRING_BANNER_ENABLED: "${N8N_HIRING_BANNER_ENABLED:-false}"
+      N8N_DYNAMIC_BANNERS_ENABLED: "${N8N_DYNAMIC_BANNERS_ENABLED:-false}"
+      N8N_DISABLED_MODULES: "${N8N_DISABLED_MODULES-mcp-registry}"
+      EXTERNAL_FRONTEND_HOOKS_URLS: "${EXTERNAL_FRONTEND_HOOKS_URLS:-}"
+      DB_TYPE: "${DB_TYPE:-sqlite}"
+      DB_POSTGRESDB_HOST: "${DB_POSTGRESDB_HOST:-postgres}"
+      DB_POSTGRESDB_PORT: "${DB_POSTGRESDB_PORT:-5432}"
+      DB_POSTGRESDB_DATABASE: "${DB_POSTGRESDB_DATABASE:-nrj8n}"
+      DB_POSTGRESDB_USER: "${DB_POSTGRESDB_USER:-nrj8n}"
+      DB_POSTGRESDB_PASSWORD: "${DB_POSTGRESDB_PASSWORD:-}"
+      DB_POSTGRESDB_SCHEMA: "${DB_POSTGRESDB_SCHEMA:-public}"
+      N8N_RUNNERS_MODE: "${N8N_RUNNERS_MODE:-internal}"
+      N8N_RUNNERS_AUTH_TOKEN: "${N8N_RUNNERS_AUTH_TOKEN:-}"
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: "${N8N_RUNNERS_BROKER_LISTEN_ADDRESS:-127.0.0.1}"
+      N8N_CODE_TASKS_BACKEND: "${N8N_CODE_TASKS_BACKEND:-task-runners}"
+      N8N_CODE_SANDBOX_URL: "${N8N_CODE_SANDBOX_URL:-http://sandbox-api:8080}"
+      N8N_CODE_SANDBOX_API_KEY: "${N8N_CODE_SANDBOX_API_KEY:-}"
+      N8N_CODE_SANDBOX_SCOPE: "${N8N_CODE_SANDBOX_SCOPE:-execution}"
+      N8N_CODE_SANDBOX_TASK_TIMEOUT_SECONDS: "${N8N_CODE_SANDBOX_TASK_TIMEOUT_SECONDS:-60}"
+    volumes:
+      - nrj8n-data:/home/node/.n8n
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5678/healthz/readiness').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:18.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${DB_POSTGRESDB_DATABASE:-nrj8n}"
+      POSTGRES_USER: "${DB_POSTGRESDB_USER:-nrj8n}"
+      POSTGRES_PASSWORD: "${DB_POSTGRESDB_PASSWORD:-}"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  nrj8n-runners:
+    profiles: [runners]
+    image: nrj8n-runners:local
+    build:
+      context: .
+      dockerfile: docker/images/runners/Dockerfile
+      args:
+        NODE_IMAGE: "node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5"
+        PYTHON_IMAGE: "python:3.13.18-alpine3.24@sha256:7984cf56ceaddebe4fefeb75d64000b9f45d8b77b11a09b24524da6cdc3af0c8"
+        ALPINE_IMAGE: "alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a"
+    depends_on:
+      nrj8n:
+        condition: service_healthy
+    environment:
+      N8N_RUNNERS_AUTH_TOKEN: "${N8N_RUNNERS_AUTH_TOKEN:-}"
+      N8N_RUNNERS_TASK_BROKER_URI: "http://nrj8n:5679"
+
+  sandbox-registry:
+    profiles: [sandbox]
+    image: registry:2
+    ports:
+      - "127.0.0.1:${SANDBOX_REGISTRY_PORT:-5050}:5000"
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5000/v2/"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  sandbox-image:
+    profiles: [sandbox]
+    image: rjn8n-sandbox:local
+    build:
+      <<: *sandbox-source
+      dockerfile: Dockerfile.sandbox
+    entrypoint: [/bin/true]
+
+  sandbox-seed:
+    profiles: [sandbox]
+    image: docker:29.9.2-cli
+    depends_on:
+      sandbox-registry:
+        condition: service_healthy
+      sandbox-image:
+        condition: service_completed_successfully
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        docker tag rjn8n-sandbox:local 127.0.0.1:${SANDBOX_REGISTRY_PORT:-5050}/rjn8n-sandbox:local
+        docker push 127.0.0.1:${SANDBOX_REGISTRY_PORT:-5050}/rjn8n-sandbox:local
+
+  sandbox-certs:
+    profiles: [sandbox]
+    image: rjn8n-sandbox-service-api:local
+    build:
+      <<: *sandbox-source
+      dockerfile: Dockerfile.api
+    user: "0:0"
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        bootstrap-mtls.sh --out-dir /tls --api-san sandbox-api --control-san-prefix sandbox-runner --world-readable
+        chown -R sandbox-api:sandbox-api /tls/api
+        chmod -R a+rX /tls
+    environment:
+      NUM_RUNNERS: "1"
+    volumes:
+      - sandbox-tls:/tls
+
+  sandbox-api:
+    profiles: [sandbox]
+    image: rjn8n-sandbox-service-api:local
+    build:
+      <<: *sandbox-source
+      dockerfile: Dockerfile.api
+    depends_on:
+      sandbox-certs:
+        condition: service_completed_successfully
+    environment:
+      SANDBOX_API_KEYS: "${N8N_CODE_SANDBOX_API_KEY:-}"
+      SANDBOX_API_RUNNER_REGISTRATION_TOKEN: "${SANDBOX_RUNNER_REGISTRATION_TOKEN:-}"
+      SANDBOX_API_RUNNER_API_KEY: "${SANDBOX_RUNNER_API_KEY:-}"
+      SANDBOX_API_GRPC_TLS_CERT_FILE: /tls/api/grpc-server.crt
+      SANDBOX_API_GRPC_TLS_KEY_FILE: /tls/api/grpc-server.key
+      SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE: /tls/api/ca.crt
+      SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE: /tls/api/ca.crt
+      SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE: /tls/api/control-grpc-api-client.crt
+      SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE: /tls/api/control-grpc-api-client.key
+      SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_SERVER_NAME: sandbox-runner-1
+    volumes:
+      - sandbox-tls:/tls:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  sandbox-runner-1:
+    profiles: [sandbox]
+    image: rjn8n-sandbox-service-runner-dind:local
+    build:
+      <<: *sandbox-source
+      dockerfile: Dockerfile.runner-dind
+    privileged: true
+    stop_grace_period: 90s
+    depends_on:
+      sandbox-api:
+        condition: service_healthy
+      sandbox-seed:
+        condition: service_completed_successfully
+    environment:
+      SANDBOX_RUNNER_API_KEYS: "${SANDBOX_RUNNER_API_KEY:-}"
+      SANDBOX_RUNNER_API_GRPC_ADDR: sandbox-api:9090
+      SANDBOX_RUNNER_HTTP_BASE_URL: https://sandbox-runner-1:8080
+      SANDBOX_RUNNER_CONTROL_GRPC_LISTEN_ADDR: ":9091"
+      SANDBOX_RUNNER_CONTROL_GRPC_ADVERTISE_ADDR: sandbox-runner-1:9091
+      SANDBOX_RUNNER_ID: runner-1
+      SANDBOX_RUNNER_REGISTRATION_TOKEN: "${SANDBOX_RUNNER_REGISTRATION_TOKEN:-}"
+      SANDBOX_RUNNER_DOCKER_SANDBOX_IMAGE: sandbox-registry:5000/rjn8n-sandbox:local
+      SANDBOX_RUNNER_DOCKER_INSECURE_REGISTRIES: sandbox-registry:5000
+      SANDBOX_RUNNER_REGISTRATION_GRPC_CA_FILE: /tls/runner/ca.crt
+      SANDBOX_RUNNER_REGISTRATION_GRPC_CERT_FILE: /tls/runner/grpc-client.crt
+      SANDBOX_RUNNER_REGISTRATION_GRPC_KEY_FILE: /tls/runner/grpc-client.key
+      SANDBOX_RUNNER_REGISTRATION_GRPC_SERVER_NAME: sandbox-api
+      SANDBOX_RUNNER_CONTROL_GRPC_TLS_CERT_FILE: /tls/runner/control-grpc-server.crt
+      SANDBOX_RUNNER_CONTROL_GRPC_TLS_KEY_FILE: /tls/runner/control-grpc-server.key
+      SANDBOX_RUNNER_CONTROL_GRPC_TLS_CLIENT_CA_FILE: /tls/runner/ca.crt
+    volumes:
+      - sandbox-tls:/tls:ro
+
+volumes:
+  nrj8n-data:
+  postgres-data:
+  sandbox-tls:

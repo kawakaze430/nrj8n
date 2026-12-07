@@ -1,0 +1,49 @@
+name: 'Test: Workflow scripts'
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: GitHub ref to lint.
+        required: false
+        type: string
+        default: ''
+      nodeVersion:
+        description: Version of node to use. Empty uses NODE_VERSION of docker/docker-bake.hcl.
+        required: false
+        type: string
+        default: ''
+
+env:
+  CARGO_INCREMENTAL: "0"
+  NODE_OPTIONS: --max-old-space-size=6144
+
+jobs:
+  workflow-script-tests:
+    if: ${{ github.repository == 'n8n-io/n8n' }}
+    timeout-minutes: 60
+    name: Run tests for workflow scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-nodejs
+        with:
+          build-command: ''
+          install-command: pnpm install --frozen-lockfile --dir ./.github/scripts --lockfile-dir ${{ github.workspace }}/.github/scripts --ignore-workspace
+          cache-dependency-path: .github/scripts/pnpm-lock.yaml
+
+      - name: Run tests
+        id: run-tests
+        run: npm test --prefix=.github/scripts
+
+      - name: Test release volume packaging
+        if: ${{ !cancelled() && steps.run-tests.outcome != 'skipped' }}
+        run: pnpm --filter @n8n/packaging test
+
+      - name: Check cubic.yaml
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/quality/check-cubic-config.mjs
