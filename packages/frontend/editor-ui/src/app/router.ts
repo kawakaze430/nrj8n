@@ -1068,6 +1068,152 @@ export const routes: RouteRecordRaw[] = [
 		component: EntityUnAuthorised,
 	},
 	{
+		path: '/prod-control-plane/batch-1',
+		name: 'ProdBatch1ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch1ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'nrj8n Batch 1 Production Control Plane (R03-F01..R03-F05)',
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-2',
+		name: 'ProdBatch2ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch2ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'nrj8n Batch 2 Production Control Plane (R03-F06..R03-F10)',
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-3',
+		name: 'ProdBatch3ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch3ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'nrj8n Batch 3 Production Control Plane (R03-F11..R03-F15)',
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-4',
+		name: 'ProdBatch4ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch4ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'nrj8n Batch 4 Production Control Plane (R03-F16..R03-F20)',
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-5',
+		name: 'ProdBatch5ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch5ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'nrj8n Batch 5 Production Control Plane (R03-F21..R03-F25)',
+		},
+	{
+		path: '/prod-control-plane/batch-6',
+		name: 'ProdBatch6ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch6ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	{
+		path: '/prod-control-plane/batch-7',
+		name: 'ProdBatch7ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch7ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	{
+		path: '/prod-control-plane/batch-8',
+		name: 'ProdBatch8ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch8ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	{
+		path: '/prod-control-plane/batch-9',
+		name: 'ProdBatch9ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch9ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	{
+		path: '/prod-control-plane/batch-10',
+		name: 'ProdBatch10ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch10ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-11',
+		name: 'ProdBatch11ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch11ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-12',
+		name: 'ProdBatch12ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch12ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-13',
+		name: 'ProdBatch13ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch13ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-14',
+		name: 'ProdBatch14ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch14ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	},
+	{
+		path: '/prod-control-plane/batch-15',
+		name: 'ProdBatch15ControlPlane',
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch15ControlPlaneView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+		},
+	{
+		path: '/prod-batch-16',
+		name: 'ProdBatch16ControlPlane',
+		component: () => import('@/features/prod-control-plane/ProdBatch16ControlPlaneView.vue'),
+		meta: { middleware: ['authenticated'] },
+	},
+	},
+	},
+	},
+	},
+	},
+	},
+	{
 		path: '/:pathMatch(.*)*',
 		name: VIEWS.NOT_FOUND,
 		component: ErrorView,
