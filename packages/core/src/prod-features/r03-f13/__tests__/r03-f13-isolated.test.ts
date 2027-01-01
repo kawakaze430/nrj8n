@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { mock } from 'vitest-mock-extended';
+
+import type { FeatureStateRow, PostgresUsageLedgerRepository } from '../../../prod-batch-1/db/postgres-repository';
+import type { PostgresBatch3FeatureRepository } from '../../../prod-batch-3/db/batch3-postgres-repository';
 import * as FeatureModule from '../../../prod-batch-3/features/r03-f13-cloudevents-bridge';
 
 const repositoryRoot = resolve(__dirname, '../../../../../..');
@@ -34,5 +38,58 @@ describe('R03-F13 (cloudevents-bridge) isolated branch verification', () => {
 		const source = readFileSync(featurePath, 'utf8');
 		expect(source).not.toMatch(/x-tenant-id|x-actor-id|x-actor-roles|x-actor-permissions/i);
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
+	});
+});
+
+describe('F13 safe rule and event-filter behavior', () => {
+	it('evaluates only bounded own-property scalar comparisons', () => {
+		const filter = '{"path":"meta.status","equals":"complete"}';
+		expect(FeatureModule.matchesBridgeFilter({ meta: { status: 'complete' } }, filter)).toBe(true);
+		expect(FeatureModule.matchesBridgeFilter({ meta: { status: 'pending' } }, filter)).toBe(false);
+		expect(FeatureModule.matchesBridgeFilter({}, filter)).toBe(false);
+		expect(FeatureModule.matchesBridgeFilter(Object.create({ status: 'complete' }), '{"path":"status","equals":"complete"}')).toBe(false);
+		for (const invalid of ['process.exit()', '{"path":"__proto__.status","equals":true}', '{"path":"constructor","equals":true}']) {
+			expect(() => FeatureModule.matchesBridgeFilter({}, invalid)).toThrow();
+		}
+	});
+
+	it('registers a rule without inventing a workflow dispatch and rejects changed replay', async () => {
+		type Payload = FeatureModule.CloudEventsBridgePayload;
+		const repo = mock<PostgresBatch3FeatureRepository<Payload>>();
+		const ledger = mock<PostgresUsageLedgerRepository>();
+		const input = {
+			sourceEventType: 'workflow.completed',
+			targetWorkflowId: 'target',
+			filterExpression: '{"path":"status","equals":"complete"}',
+		};
+		const principal = { tenantId: 'tenant-a', actorId: 'actor-a' };
+		repo.findByIdempotencyKey.mockResolvedValue(null);
+		repo.createIdempotent.mockImplementation((params) => {
+			const row: FeatureStateRow<Payload> = {
+				...params, id: 'rule-a', version: 1,
+				createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z',
+			};
+			return Promise.resolve({ record: row, deduplicated: false });
+		});
+		const service = new FeatureModule.CloudEventsBridgeService(repo, ledger);
+		const created = await service.create(principal, 'one', input);
+		expect(created.record.payload.dispatchedCount).toBe(0);
+		expect(created.record.payload.cloudEvent.tenantid).toBe(principal.tenantId);
+		repo.findByIdempotencyKey.mockResolvedValue(created.record);
+		const replay = await service.create(principal, 'one', input);
+		expect(replay.deduplicated).toBe(true);
+		expect(ledger.append).toHaveBeenCalledTimes(1);
+		await expect(service.create(principal, 'one', { ...input, targetWorkflowId: 'other' }))
+			.rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+	});
+
+	it('rejects malformed or unexpected CloudEvent envelope fields', () => {
+		const valid = {
+			specversion: '1.0', id: 'event', source: '/source', type: 'workflow.completed',
+			tenantid: 'tenant-a', data: { status: 'complete' },
+		};
+		expect(FeatureModule.InboundBridgeEventSchema.safeParse(valid).success).toBe(true);
+		expect(FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, specversion: '0.3' }).success).toBe(false);
+		expect(FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, untrusted: true }).success).toBe(false);
 	});
 });

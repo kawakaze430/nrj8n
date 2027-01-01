@@ -1,21 +1,29 @@
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
+import {
+	canonicalNrj8nJson,
+	type Nrj8nMutationCoordinator,
+	PostgresNrj8nOutbox,
+	type Nrj8nJson,
+} from '../../prod-batch-1/db/nrj8n-mutation';
+import {
+	type FeatureStateRow,
 	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
+	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import {
 	buildCloudEventEnvelope,
 	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
+	type SlidingWindowCircuitBreaker,
 	sha256Canonical,
 } from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch3FeatureRepository } from '../db/batch3-postgres-repository';
+import { PostgresBatch3FeatureRepository } from '../db/batch3-postgres-repository';
 
 export const R03_F13_FEATURE_ID = 'R03-F13' as const;
 export const R03_F13_EVENT_TYPE =
 	'com.kestrel.r03.r03_cloudevents_durable_workflow_bridge.v1' as const;
 
-export const CreateBridgeRuleSchema = z.object({
+export const CreateBridgeRuleSchema = z.strictObject({
 	sourceEventType: z.string().trim().min(1).max(255),
 	targetWorkflowId: z.string().trim().min(1).max(255),
 	filterExpression: z.string().trim().min(1).max(1024).optional(),
@@ -29,7 +37,7 @@ export const BridgeRuleStatusSchema = z.enum(['active', 'paused', 'draining', 'd
 
 export type BridgeRuleStatus = z.infer<typeof BridgeRuleStatusSchema>;
 
-export const UpdateBridgeRuleSchema = z.object({
+export const UpdateBridgeRuleSchema = z.strictObject({
 	version: z.number().int().min(1),
 	status: BridgeRuleStatusSchema,
 	maxRetries: z.number().int().min(0).max(20).optional(),
@@ -49,6 +57,7 @@ export interface CloudEventsBridgePayload {
 	maxRetries: number;
 	deadLetterEnabled: boolean;
 	dispatchedCount: number;
+	requestDigestSha256: string;
 	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 	degradedFallbackUsed: boolean;
 }
@@ -96,24 +105,77 @@ function validatePrincipal(principal: BridgePrincipal): BridgePrincipal {
 	};
 }
 
+const FilterSchema = z.strictObject({
+	path: z.string().min(1).max(128),
+	equals: z.union([z.string().max(1024), z.number(), z.boolean(), z.null()]),
+});
+
+function parseFilter(filterExpression: string) {
+	try {
+		const filter = FilterSchema.parse(JSON.parse(filterExpression));
+		const parts = filter.path.split('.');
+		if (
+			parts.length > 8 ||
+						parts.some(
+				(part) =>
+					!/^[a-zA-Z0-9_-]+$/.test(part) ||
+					['__proto__', 'prototype', 'constructor'].includes(part),
+			)
+		) {
+			throw new Error('invalid path');
+		}
+		if (typeof filter.equals === 'number' && !Number.isFinite(filter.equals)) {
+			throw new Error('invalid number');
+		}
+		return filter;
+	} catch {
+		throw new CloudEventsBridgeError(
+			400,
+			'INVALID_BRIDGE_FILTER',
+			'Filter must be a JSON object with a safe dotted path and scalar equals value.',
+		);
+	}
+}
+
+/** No evaluation of arbitrary code or property traversal through prototypes. */
+export function matchesBridgeFilter(data: unknown, filterExpression?: string): boolean {
+	if (!filterExpression) return true;
+	const filter = parseFilter(filterExpression);
+	let current: unknown = data;
+	for (const part of filter.path.split('.')) {
+		if (!current || typeof current !== 'object' || Array.isArray(current) || !Object.hasOwn(current, part)) {
+			return false;
+		}
+		current = (current as Record<string, unknown>)[part];
+	}
+	return current === filter.equals;
+}
+
+export const InboundBridgeEventSchema = z.strictObject({
+	specversion: z.literal('1.0'),
+	id: z.string().min(1).max(255),
+	source: z.string().min(1).max(1024),
+	type: z.string().min(1).max(255),
+	tenantid: z.string().min(1).max(128),
+	subject: z.string().max(512).optional(),
+	time: z.string().datetime().optional(),
+	datacontenttype: z.literal('application/json').optional(),
+	data: z.record(z.string(), z.unknown()),
+});
+
+type TargetAuthorizer = (db: SqlQueryExecutor, tenantId: string, workflowId: string) => Promise<boolean>;
+
 export class CloudEventsBridgeService {
 	private readonly repository: PostgresBatch3FeatureRepository<CloudEventsBridgePayload>;
 	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly dispatchBridgeFn?: (
-		sourceEventType: string,
-		targetWorkflowId: string,
-	) => Promise<void>;
 
 	constructor(
 		repository: PostgresBatch3FeatureRepository<CloudEventsBridgePayload>,
 		ledger: PostgresUsageLedgerRepository,
-		options?: CloudEventsBridgeServiceOptions,
+		_options?: CloudEventsBridgeServiceOptions,
 	) {
 		this.repository = repository;
 		this.ledger = ledger;
-		this.circuitBreaker = options?.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		this.dispatchBridgeFn = options?.dispatchBridgeFn;
 	}
 
 	async create(
@@ -137,6 +199,25 @@ export class CloudEventsBridgeService {
 			);
 		}
 		const input = parsedResult.data;
+		if (normalizedKey.length > 256) {
+			throw new CloudEventsBridgeError(
+				400,
+				'INVALID_IDEMPOTENCY_KEY',
+				'Idempotency key exceeds 256 characters.',
+			);
+		}
+		const filterExpression = input.filterExpression
+			? canonicalNrj8nJson(parseFilter(input.filterExpression))
+			: undefined;
+		const requestDigestSha256 = sha256Canonical({
+			tenantId: validatedPrincipal.tenantId,
+			actorId: validatedPrincipal.actorId,
+			sourceEventType: input.sourceEventType,
+			targetWorkflowId: input.targetWorkflowId,
+			filterExpression: filterExpression ?? null,
+			maxRetries: input.maxRetries,
+			deadLetterEnabled: input.deadLetterEnabled,
+		});
 		const startedAt = Date.now();
 
 		const existing = await this.repository.findByIdempotencyKey(
@@ -144,14 +225,13 @@ export class CloudEventsBridgeService {
 			normalizedKey,
 		);
 		if (existing) {
-			await this.ledger.append({
-				tenantId: validatedPrincipal.tenantId,
-				actorId: validatedPrincipal.actorId,
-				featureId: R03_F13_FEATURE_ID,
-				entityId: existing.id,
-				action: 'create_deduplicated',
-				latencyMs: Math.max(0, Date.now() - startedAt),
-			});
+			if (existing.payload.requestDigestSha256 !== requestDigestSha256) {
+				throw new CloudEventsBridgeError(
+					409,
+					'IDEMPOTENCY_PAYLOAD_CONFLICT',
+					'The key identifies another bridge rule.',
+				);
+			}
 			return {
 				record: existing,
 				deduplicated: true,
@@ -159,19 +239,9 @@ export class CloudEventsBridgeService {
 			};
 		}
 
-		const dispatchExecution = await this.circuitBreaker.execute(
-			async () => {
-				if (this.dispatchBridgeFn) {
-					await this.dispatchBridgeFn(input.sourceEventType, input.targetWorkflowId);
-					return 'dispatched';
-				}
-				return 'registered';
-			},
-			() => 'queued-local',
-		);
-
-		const status: BridgeRuleStatus = dispatchExecution.degradedFallbackUsed ? 'degraded' : 'active';
-		const dispatchedCount = dispatchExecution.result === 'dispatched' ? 1 : 0;
+		// Registration is not a dispatch. Real event ingress records a durable outbox intent.
+		const status: BridgeRuleStatus = 'active';
+		const dispatchedCount = 0;
 
 		const cloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
 			type: R03_F13_EVENT_TYPE,
@@ -181,24 +251,25 @@ export class CloudEventsBridgeService {
 			data: {
 				sourceEventType: input.sourceEventType,
 				targetWorkflowId: input.targetWorkflowId,
-				filterExpression: input.filterExpression ?? null,
+				filterExpression: filterExpression ?? null,
 				maxRetries: input.maxRetries,
 				deadLetterEnabled: input.deadLetterEnabled,
 				dispatchedCount,
-				dispatchOutcome: dispatchExecution.result,
-				degradedFallbackUsed: dispatchExecution.degradedFallbackUsed,
+				dispatchOutcome: 'registered-local',
+				degradedFallbackUsed: true,
 			},
 		});
 
 		const payload: CloudEventsBridgePayload = {
 			sourceEventType: input.sourceEventType,
 			targetWorkflowId: input.targetWorkflowId,
-			...(input.filterExpression !== undefined ? { filterExpression: input.filterExpression } : {}),
+			...(filterExpression !== undefined ? { filterExpression } : {}),
 			maxRetries: input.maxRetries,
 			deadLetterEnabled: input.deadLetterEnabled,
 			dispatchedCount,
+			requestDigestSha256,
 			cloudEvent,
-			degradedFallbackUsed: dispatchExecution.degradedFallbackUsed,
+			degradedFallbackUsed: true,
 		};
 
 		const auditChecksum = sha256Canonical({
@@ -216,19 +287,33 @@ export class CloudEventsBridgeService {
 			auditChecksum,
 		});
 
+		if (created.deduplicated) {
+			if (created.record.payload.requestDigestSha256 !== requestDigestSha256) {
+				throw new CloudEventsBridgeError(
+					409,
+					'IDEMPOTENCY_PAYLOAD_CONFLICT',
+					'The key identifies another bridge rule.',
+				);
+			}
+			return {
+				record: created.record,
+				deduplicated: true,
+				degradedFallbackUsed: created.record.payload.degradedFallbackUsed,
+			};
+		}
 		await this.ledger.append({
 			tenantId: validatedPrincipal.tenantId,
 			actorId: validatedPrincipal.actorId,
 			featureId: R03_F13_FEATURE_ID,
 			entityId: created.record.id,
-			action: created.deduplicated ? 'create_deduplicated' : 'create',
+			action: 'create',
 			latencyMs: Math.max(0, Date.now() - startedAt),
 		});
 
 		return {
 			record: created.record,
 			deduplicated: created.deduplicated,
-			degradedFallbackUsed: dispatchExecution.degradedFallbackUsed,
+			degradedFallbackUsed: true,
 		};
 	}
 
@@ -351,13 +436,21 @@ export class CloudEventsBridgeService {
 		const normalizedId = assertNonEmptyString(id, 'id', 'INVALID_ID');
 		const startedAt = Date.now();
 
-		const deleted = await this.repository.deleteById(validatedPrincipal.tenantId, normalizedId);
-		if (!deleted) {
+		const existing = await this.getById(validatedPrincipal.tenantId, normalizedId);
+		if (existing.status !== 'paused') {
 			throw new CloudEventsBridgeError(
-				404,
-				'BRIDGE_RULE_NOT_FOUND',
-				`CloudEvents bridge rule not found: ${normalizedId}`,
+				409,
+				'BRIDGE_RULE_ACTIVE',
+				'Pause the rule before removing it.',
 			);
+		}
+		const deleted = await this.repository.deleteVersioned(
+			validatedPrincipal.tenantId,
+			normalizedId,
+			existing.version,
+		);
+		if (!deleted) {
+			throw new CloudEventsBridgeError(409, 'VERSION_CONFLICT', 'Bridge rule changed before removal.');
 		}
 
 		await this.ledger.append({
@@ -374,4 +467,164 @@ export class CloudEventsBridgeService {
 			id: normalizedId,
 		};
 	}
+}
+
+/** Verify workflow ownership inside the transaction before registering a rule. */
+export async function createCloudEventsBridgeRule(
+	coordinator: Nrj8nMutationCoordinator,
+	principal: BridgePrincipal,
+	idempotencyKey: string,
+	rawInput: unknown,
+	authorizeTarget: TargetAuthorizer,
+) {
+	const input = CreateBridgeRuleSchema.parse(rawInput);
+	const normalizedFilter = input.filterExpression
+		? canonicalNrj8nJson(parseFilter(input.filterExpression))
+		: null;
+	return await coordinator.execute(
+		{
+			tenantId: principal.tenantId,
+			actorId: principal.actorId,
+			operation: 'nrj8n.bridge.register',
+			idempotencyKey,
+			request: { ...input, filterExpression: normalizedFilter },
+		},
+		async (db) => {
+			if (!(await authorizeTarget(db, principal.tenantId, input.targetWorkflowId))) {
+				throw new CloudEventsBridgeError(
+					403,
+					'WORKFLOW_TARGET_FORBIDDEN',
+					'Workflow target is not authorized.',
+				);
+			}
+			const service = new CloudEventsBridgeService(
+				new PostgresBatch3FeatureRepository<CloudEventsBridgePayload>(db, 'nrj8n_cloudevents_bridge_f13'),
+				new PostgresUsageLedgerRepository(db),
+			);
+			const created = await service.create(principal, idempotencyKey, input);
+			return { ruleId: created.record.id, status: created.record.status, version: created.record.version };
+		},
+	);
+}
+
+/** Tenant-scoped event deduplication, safe filtering and durable workflow-dispatch intent. */
+export async function enqueueCloudEventsBridgeEvent(
+	coordinator: Nrj8nMutationCoordinator,
+	principal: BridgePrincipal,
+	ruleId: string,
+	rawEvent: unknown,
+	authorizeTarget: TargetAuthorizer,
+) {
+	const event = InboundBridgeEventSchema.parse(rawEvent);
+	if (event.tenantid !== principal.tenantId) {
+		throw new CloudEventsBridgeError(
+			403,
+			'EVENT_TENANT_MISMATCH',
+			'Event tenant does not match the authorized project.',
+		);
+	}
+	let canonical: string;
+	try {
+		canonical = canonicalNrj8nJson(event);
+	} catch {
+		throw new CloudEventsBridgeError(400, 'INVALID_EVENT_DATA', 'Event data must be finite JSON.');
+	}
+	if (Buffer.byteLength(canonical, 'utf8') > 1_048_576) {
+		throw new CloudEventsBridgeError(
+			400,
+			'EVENT_TOO_LARGE',
+			'Event exceeds the 1 MiB ingress limit.',
+		);
+	}
+	const eventKey = sha256Canonical({ ruleId, source: event.source, id: event.id });
+	const eventDigest = sha256Canonical(canonical);
+	return await coordinator.execute(
+		{
+			tenantId: principal.tenantId,
+			actorId: principal.actorId,
+			operation: 'nrj8n.bridge.ingress',
+			idempotencyKey: eventKey,
+			request: { ruleId, digest: eventDigest },
+		},
+		async (db) => {
+			const startedAt = Date.now();
+			const repo = new PostgresBatch3FeatureRepository<CloudEventsBridgePayload>(
+				db,
+				'nrj8n_cloudevents_bridge_f13',
+			);
+			const record = await repo.findById(principal.tenantId, ruleId);
+			if (!record) {
+				throw new CloudEventsBridgeError(404, 'BRIDGE_RULE_NOT_FOUND', 'Bridge rule not found.');
+			}
+			if (!(await authorizeTarget(db, principal.tenantId, record.payload.targetWorkflowId))) {
+				throw new CloudEventsBridgeError(
+					403,
+					'WORKFLOW_TARGET_FORBIDDEN',
+					'Workflow target is not authorized.',
+				);
+			}
+
+			const table = qualifyNrj8nTable(db, 'nrj8n_f13_event_receipts');
+			const reservation = await db.query(
+				`INSERT INTO ${table} (tenant_id, event_key, request_digest)
+				 VALUES ($1, $2, $3) ON CONFLICT (tenant_id, event_key) DO NOTHING RETURNING event_key`,
+				[principal.tenantId, eventKey, eventDigest],
+			);
+			if (reservation.rowCount === 0) {
+				const previous = await db.query<{
+					request_digest: string;
+					matched: boolean | null;
+					outbox_id: string | null;
+				}>(
+					`SELECT request_digest, matched, outbox_id FROM ${table} WHERE tenant_id=$1 AND event_key=$2`,
+					[principal.tenantId, eventKey],
+				);
+				const receipt = previous.rows[0];
+				if (!receipt || receipt.request_digest !== eventDigest || receipt.matched === null) {
+					throw new CloudEventsBridgeError(
+						409,
+						'EVENT_IDENTITY_CONFLICT',
+						'Event identity already identifies another event.',
+					);
+				}
+				return { matched: receipt.matched, outboxId: receipt.outbox_id };
+			}
+			if (reservation.rowCount !== 1) throw new Error('Invalid bridge event reservation.');
+			if (record.status !== 'active') {
+				throw new CloudEventsBridgeError(409, 'BRIDGE_RULE_INACTIVE', 'Bridge rule is not active.');
+			}
+			const matched = event.type === record.payload.sourceEventType &&
+				matchesBridgeFilter(event.data, record.payload.filterExpression);
+			let outboxId: string | null = null;
+			if (matched) {
+				outboxId = await new PostgresNrj8nOutbox(db).enqueue({
+					tenantId: principal.tenantId,
+					eventKey: `bridge:${eventKey}`,
+					topic: 'nrj8n.cloudevents.bridge.dispatch',
+					payload: {
+						ruleId,
+						targetWorkflowId: record.payload.targetWorkflowId,
+						maxRetries: record.payload.maxRetries,
+						deadLetterEnabled: record.payload.deadLetterEnabled,
+						event: JSON.parse(canonical) as Nrj8nJson,
+					},
+				});
+				await new PostgresUsageLedgerRepository(db).append({
+					tenantId: principal.tenantId,
+					actorId: principal.actorId,
+					featureId: R03_F13_FEATURE_ID,
+					entityId: record.id,
+					action: 'enqueue_event',
+					latencyMs: Math.max(0, Date.now() - startedAt),
+				});
+			}
+			const completed = await db.query(
+				`UPDATE ${table} SET matched=$3, outbox_id=$4, completed_at=clock_timestamp()
+				 WHERE tenant_id=$1 AND event_key=$2 AND completed_at IS NULL RETURNING event_key`,
+				[principal.tenantId, eventKey, matched, outboxId],
+			);
+			if (completed.rowCount !== 1) throw new Error('Bridge event receipt completion conflict.');
+			return { matched, outboxId };
+		},
+	);
 }

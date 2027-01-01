@@ -39,3 +39,11 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	CloudEventsBridgeService,
+	createCloudEventsBridgeRule,
+	enqueueCloudEventsBridgeEvent,
+	type CloudEventsBridgePayload,
+} from './prod-batch-3/features/r03-f13-cloudevents-bridge';
+export { PostgresBatch3FeatureRepository } from './prod-batch-3/db/batch3-postgres-repository';
