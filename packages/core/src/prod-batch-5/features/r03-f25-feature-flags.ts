@@ -64,7 +64,7 @@ export interface FeatureFlagPayload {
 	readonly rolloutPercent: number;
 	readonly killSwitch: boolean;
 	readonly salt: string;
-	readonly variants: ReadonlyArray<FlagVariant>;
+	readonly variants: readonly FlagVariant[];
 	readonly sampleSubjectId: string;
 	readonly sampleEvaluation: StickyBucketEvaluation;
 	readonly cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
@@ -142,7 +142,7 @@ export function evaluateStickyBucket(
 	};
 }
 
-function assertVariantWeightsSumTo100(variants: ReadonlyArray<FlagVariant>): void {
+function assertVariantWeightsSumTo100(variants: readonly FlagVariant[]): void {
 	const totalWeight = variants.reduce((sum, variant) => sum + variant.weightPercent, 0);
 	if (totalWeight !== 100) {
 		throw new FeatureFlagError(
