@@ -183,6 +183,7 @@ export class CdcIngestorService {
 			type: CDC_INGESTOR_EVENT_TYPE,
 			source: `/tenants/${principal.tenantId}/cdc-ingestor/${sourceType}`,
 			subject: input.streamName,
+			tenantId: principal.tenantId,
 			data: {
 				sourceType,
 				streamName: input.streamName,
@@ -273,6 +274,7 @@ export class CdcIngestorService {
 				type: CDC_INGESTOR_EVENT_TYPE,
 				source: `/tenants/${principal.tenantId}/cdc-ingestor/${existing.payload.sourceType}`,
 				subject: existing.payload.streamName,
+				tenantId: principal.tenantId,
 				data: {
 					streamStatus: input.streamStatus,
 					queuePressurePercent: nextPressure,
