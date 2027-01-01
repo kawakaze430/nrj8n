@@ -213,6 +213,7 @@ export class DlpRedactionService {
 			type: DLP_REDACTION_EVENT_TYPE,
 			source: `/tenants/${principal.tenantId}/dlp-pipe/${input.workflowId}`,
 			subject: input.destinationType,
+			tenantId: principal.tenantId,
 			data: {
 				workflowId: input.workflowId,
 				destinationType: input.destinationType,
@@ -298,6 +299,7 @@ export class DlpRedactionService {
 				type: DLP_REDACTION_EVENT_TYPE,
 				source: `/tenants/${principal.tenantId}/dlp-pipe/${existing.payload.workflowId}`,
 				subject: existing.payload.destinationType,
+				tenantId: principal.tenantId,
 				data: {
 					auditStatus: input.auditStatus,
 					mode: input.mode ?? existing.payload.mode,
