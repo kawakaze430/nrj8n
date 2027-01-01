@@ -26,7 +26,7 @@ describe('F04 durable grounded extraction worker', () => {
 	it('queues encrypted work exactly once then runs an authorized read-only tool and grounds results', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID();
