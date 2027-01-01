@@ -33,8 +33,8 @@ export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigratio
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Canonical usage evidence is immutable'; END IF;
-				IF NEW.version<>OLD.version+1 OR (to_jsonb(NEW)-ARRAY['status','version','updated_at','acknowledged_at','acknowledged_by','export_receipt_json']) IS DISTINCT FROM
-					(to_jsonb(OLD)-ARRAY['status','version','updated_at','acknowledged_at','acknowledged_by','export_receipt_json']) OR
+				IF NEW.version<>OLD.version+1 OR ROW(NEW.id,NEW.tenant_id,NEW.idempotency_key,NEW.payload_json,NEW.audit_checksum,NEW.event_digest,NEW.usage_day,NEW.duration_ms,NEW.signer_key_id,NEW.signature_hex,NEW.created_at) IS DISTINCT FROM
+					ROW(OLD.id,OLD.tenant_id,OLD.idempotency_key,OLD.payload_json,OLD.audit_checksum,OLD.event_digest,OLD.usage_day,OLD.duration_ms,OLD.signer_key_id,OLD.signature_hex,OLD.created_at) OR
 					(OLD.status='exported' AND NEW.status<>'exported') OR
 					(OLD.export_receipt_json IS NOT NULL AND NEW.export_receipt_json IS DISTINCT FROM OLD.export_receipt_json) OR
 					(OLD.acknowledged_at IS NOT NULL AND (NEW.acknowledged_at IS DISTINCT FROM OLD.acknowledged_at OR NEW.acknowledged_by IS DISTINCT FROM OLD.acknowledged_by))
@@ -51,7 +51,7 @@ export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigratio
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${rollups}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Usage rollback blocked: preserve billing evidence.');
 		await runQuery(`DROP TABLE ${rollups}`);
 		await runQuery(`DROP TABLE ${events}`);
