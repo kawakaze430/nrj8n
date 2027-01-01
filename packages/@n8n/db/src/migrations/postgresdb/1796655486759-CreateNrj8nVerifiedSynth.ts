@@ -2,7 +2,7 @@ import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nVerifiedSynth1796655486759 implements ReversibleMigration {
 	async up({ escape, runQuery }: MigrationContext) {
-		const t=escape.tableName('nrj8n_verified_dag_synth_f59');
+		const t = escape.tableName('nrj8n_verified_dag_synth_f59');
 		await runQuery(`CREATE TABLE ${t}(
 			id UUID PRIMARY KEY,tenant_id TEXT NOT NULL,workspace_id TEXT NOT NULL,prepared_json JSONB NOT NULL,
 			status TEXT NOT NULL CHECK(status IN('pending_generation','compiled','verified','failed','instantiated','archived')),
@@ -21,7 +21,7 @@ export class CreateNrj8nVerifiedSynth1796655486759 implements ReversibleMigratio
 			CHECK(status<>'failed' OR (generation_json IS NOT NULL AND failure_reason IS NOT NULL)),
 			CHECK(status<>'instantiated' OR workflow_id IS NOT NULL)
 		)`);
-		const guard=escape.functionName('nrj8n_f59_synth_guard');
+		const guard = escape.functionName('nrj8n_f59_synth_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='archived' THEN RAISE EXCEPTION 'Synthesis evidence is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.prepared_json) IS DISTINCT FROM ROW(OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.prepared_json)
@@ -35,11 +35,18 @@ export class CreateNrj8nVerifiedSynth1796655486759 implements ReversibleMigratio
 				THEN RAISE EXCEPTION 'Invalid synthesis transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f59_synth_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f59_synth_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const t=escape.tableName('nrj8n_verified_dag_synth_f59'),r=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`);
-		if(!Object.is(r[0]?.has_data,false))throw Error('Synthesis rollback blocked: retain model and sandbox evidence.');
-		await runQuery(`DROP TABLE ${t}`);await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f59_synth_guard')}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const t = escape.tableName('nrj8n_verified_dag_synth_f59'),
+			r = await runQuery<Array<{ has_data: boolean }>>(
+				`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`,
+			);
+		if (!Object.is(r[0]?.has_data, false))
+			throw Error('Synthesis rollback blocked: retain model and sandbox evidence.');
+		await runQuery(`DROP TABLE ${t}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f59_synth_guard')}()`);
 	}
 }

@@ -1,4 +1,10 @@
-import { compileVerifiedDag,compileSafeExpression,mockRunVerifiedDag,type CandidateDag,type OperationContract } from '../../../prod-batch-12/features/r03-f59-verified-dag';
+import {
+	compileVerifiedDag,
+	compileSafeExpression,
+	mockRunVerifiedDag,
+	type CandidateDag,
+	type OperationContract,
+} from '../../../prod-batch-12/features/r03-f59-verified-dag';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,16 +44,60 @@ describe('R03-F59 (nl-dag-synthesizer) isolated branch verification', () => {
 	});
 });
 
-describe('F59 restricted typed DAG',()=>{
-	it('compiles symbolic ancestor references and rejects cross-branch and executable literals',()=>{
-		const contracts:OperationContract[]=[{operationRef:'read',nodeType:'n8n-nodes-base.set',nodeVersion:1,effect:'pure',inputs:{n:'integer'},requiredInputs:['n'],outputs:{value:'integer'},requiredCredentialTypes:[]},{operationRef:'write',nodeType:'n8n-nodes-base.slack',nodeVersion:1,effect:'write',inputs:{n:'integer'},requiredInputs:['n'],outputs:{ok:'boolean'},requiredCredentialTypes:['slack']}];
-		const c:CandidateDag={nodes:[{id:'root',operationRef:'read',parameters:{n:{kind:'sample',field:'count'}}},{id:'child',operationRef:'write',parameters:{n:{kind:'step',stepId:'root',field:'value'}}}],edges:[{from:'root',to:'child'}]};
-		const graph=compileVerifiedDag(c,contracts,{count:'integer'});
-		expect(graph.topologicalOrder).toEqual(['root','child']);expect(graph.requiredCredentialTypes).toEqual(['slack']);
-		expect(mockRunVerifiedDag(graph,{count:1},{read:{value:2},write:{ok:true}}).trace).toHaveLength(2);
-		expect(()=>compileVerifiedDag({...c,edges:[]},contracts,{count:'integer'})).toThrow();
-		expect(()=>compileVerifiedDag({...c,edges:[...c.edges,{from:'child',to:'root'}]},contracts,{count:'integer'})).toThrow();
-		expect(()=>compileSafeExpression({kind:'literal',value:'={{ process.exit() }}'})).toThrow();
-		expect(()=>mockRunVerifiedDag(graph,{count:'1'},{read:{value:2},write:{ok:true}})).toThrow();
+describe('F59 restricted typed DAG', () => {
+	it('compiles symbolic ancestor references and rejects cross-branch and executable literals', () => {
+		const contracts: OperationContract[] = [
+			{
+				operationRef: 'read',
+				nodeType: 'n8n-nodes-base.set',
+				nodeVersion: 1,
+				effect: 'pure',
+				inputs: { n: 'integer' },
+				requiredInputs: ['n'],
+				outputs: { value: 'integer' },
+				requiredCredentialTypes: [],
+			},
+			{
+				operationRef: 'write',
+				nodeType: 'n8n-nodes-base.slack',
+				nodeVersion: 1,
+				effect: 'write',
+				inputs: { n: 'integer' },
+				requiredInputs: ['n'],
+				outputs: { ok: 'boolean' },
+				requiredCredentialTypes: ['slack'],
+			},
+		];
+		const c: CandidateDag = {
+			nodes: [
+				{ id: 'root', operationRef: 'read', parameters: { n: { kind: 'sample', field: 'count' } } },
+				{
+					id: 'child',
+					operationRef: 'write',
+					parameters: { n: { kind: 'step', stepId: 'root', field: 'value' } },
+				},
+			],
+			edges: [{ from: 'root', to: 'child' }],
+		};
+		const graph = compileVerifiedDag(c, contracts, { count: 'integer' });
+		expect(graph.topologicalOrder).toEqual(['root', 'child']);
+		expect(graph.requiredCredentialTypes).toEqual(['slack']);
+		expect(
+			mockRunVerifiedDag(graph, { count: 1 }, { read: { value: 2 }, write: { ok: true } }).trace,
+		).toHaveLength(2);
+		expect(() =>
+			compileVerifiedDag({ ...c, edges: [] }, contracts, { count: 'integer' }),
+		).toThrow();
+		expect(() =>
+			compileVerifiedDag({ ...c, edges: [...c.edges, { from: 'child', to: 'root' }] }, contracts, {
+				count: 'integer',
+			}),
+		).toThrow();
+		expect(() =>
+			compileSafeExpression({ kind: 'literal', value: '={{ process.exit() }}' }),
+		).toThrow();
+		expect(() =>
+			mockRunVerifiedDag(graph, { count: '1' }, { read: { value: 2 }, write: { ok: true } }),
+		).toThrow();
 	});
 });

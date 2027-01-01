@@ -40,5 +40,22 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { NlDagSynthesizerService,NlDagSynthesizerError,type NlDagAuthority } from './prod-batch-12/features/r03-f59-nl-dag-synthesizer';
-export { compileVerifiedDag,compileSafeExpression,mockRunVerifiedDag,dagDigest,signGenerationReceipt,verifyGenerationReceipt,signDagSandboxReceipt,verifyDagSandboxReceipt,type CandidateDag,type OperationContract,type GenerationReceipt,type DagSandboxReceipt } from './prod-batch-12/features/r03-f59-verified-dag';
+export {
+	NlDagSynthesizerService,
+	NlDagSynthesizerError,
+	type NlDagAuthority,
+} from './prod-batch-12/features/r03-f59-nl-dag-synthesizer';
+export {
+	compileVerifiedDag,
+	compileSafeExpression,
+	mockRunVerifiedDag,
+	dagDigest,
+	signGenerationReceipt,
+	verifyGenerationReceipt,
+	signDagSandboxReceipt,
+	verifyDagSandboxReceipt,
+	type CandidateDag,
+	type OperationContract,
+	type GenerationReceipt,
+	type DagSandboxReceipt,
+} from './prod-batch-12/features/r03-f59-verified-dag';
