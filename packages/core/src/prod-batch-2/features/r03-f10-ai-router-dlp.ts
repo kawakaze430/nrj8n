@@ -620,7 +620,11 @@ export class AiRouterDlpService {
 	}
 	private inputExpired(quote: AiRouteQuote, inputGuard: GuardedDlpReceipt, budgetDay: string) {
 		const now = Date.now();
-		return quote.expiresAtMs <= now || inputGuard.expiresAtMs <= now || new Date(now).toISOString().slice(0, 10) !== budgetDay;
+		return (
+			quote.expiresAtMs <= now ||
+			inputGuard.expiresAtMs <= now ||
+			new Date(now).toISOString().slice(0, 10) !== budgetDay
+		);
 	}
 	/** Internal safe output retrieval through F56, never raw provider output. */
 	async readOutput(p: AiRouterDlpPrincipal, id: string) {

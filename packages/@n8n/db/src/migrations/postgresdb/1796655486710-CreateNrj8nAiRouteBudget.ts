@@ -54,7 +54,7 @@ export class CreateNrj8nAiRouteBudget1796655486710 implements ReversibleMigratio
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${routes}) OR EXISTS(SELECT 1 FROM ${budgets}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('AI routing rollback blocked: preserve spend and receipt history.');
 		await runQuery(`DROP TABLE ${routes}`);
 		await runQuery(`DROP TABLE ${budgets}`);
