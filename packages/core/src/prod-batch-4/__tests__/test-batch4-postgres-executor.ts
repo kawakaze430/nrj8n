@@ -36,7 +36,7 @@ export class TestBatch4PostgresSqlExecutor
 	extends TestPostgresSqlExecutor
 	implements SqlQueryExecutor
 {
-	public readonly batch4Tables: Record<Batch4TableName, StoredFeatureRow[]> = {
+	readonly batch4Tables: Record<Batch4TableName, StoredFeatureRow[]> = {
 		nrj8n_frozen_sdk_contracts_f16: [],
 		nrj8n_storage_partition_catalog_f17: [],
 		nrj8n_zk_e2ee_vault_f18: [],
@@ -44,14 +44,14 @@ export class TestBatch4PostgresSqlExecutor
 		nrj8n_stripe_billing_metering_f20: [],
 	};
 
-	public override async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+	override async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<TRow>> {
 		const normalized = sql.replace(/\s+/g, ' ').trim();
 		const table = extractBatch4Table(normalized);
 		if (!table) {
-			return super.query<TRow>(sql, params);
+			return await super.query<TRow>(sql, params);
 		}
 		const rows = this.batch4Tables[table];
 
