@@ -157,7 +157,7 @@ describe('F02 native transactional CloudEvents bus', () => {
 				expect(context.attempt).toBe(2);
 				expect(bus.verifyEnvelopeSignature(envelope, signature)).toBe(true);
 				delivered += 1;
-				return Promise.resolve();
+				return;
 			},
 		);
 		expect(delivered).toBe(1);
