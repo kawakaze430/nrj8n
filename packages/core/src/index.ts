@@ -39,3 +39,14 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	TelemetryMeteringService,
+	usageSigningBytes,
+	type UsageAuthorizer,
+	type UsageEvidenceProvider,
+	type UsageExporter,
+	type UsageEvidence,
+	type SignedUsageEvidence,
+	type UsageExportReceipt,
+} from './prod-batch-3/features/r03-f11-telemetry-metering';

@@ -1,3 +1,4 @@
+import { generateKeyPairSync,sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -34,5 +35,26 @@ describe('R03-F11 (telemetry-metering) isolated branch verification', () => {
 		const source = readFileSync(featurePath, 'utf8');
 		expect(source).not.toMatch(/x-tenant-id|x-actor-id|x-actor-roles|x-actor-permissions/i);
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
+	});
+});
+
+describe('F11 signed measured usage evidence',()=>{
+	const now=Date.now(),expected={tenantId:'tenant',source:'r38-ai' as const,eventId:'event'};
+	const event:FeatureModule.UsageEvidence={...expected,workflowId:'work',executionId:'exec',traceId:'a'.repeat(32),spanId:'b'.repeat(16),spanName:'llm.invoke',
+		severity:'info',unitKind:'tokens',units:1234,billable:true,startedAtMs:now-50,endedAtMs:now,errorCode:null,attributes:{cachedTokens:500,cacheHit:true}};
+	it('verifies measured signed source identity and ignores arbitrary extras',()=>{
+		const keys=generateKeyPairSync('ed25519');
+		const signed={evidence:event,keyId:'fixture',signatureHex:sign(null,FeatureModule.usageSigningBytes(event),keys.privateKey).toString('hex')};
+		const result=FeatureModule.verifyUsageEvidence(signed,keys.publicKey,expected,now);
+		expect(result).toMatchObject({durationMs:50,event:{units:1234,billable:true}});
+		expect(()=>FeatureModule.verifyUsageEvidence({...signed,evidence:{...event,units:999}},keys.publicKey,expected,now)).toThrow();
+		expect(()=>FeatureModule.verifyUsageEvidence(signed,keys.publicKey,{...expected,tenantId:'other'},now)).toThrow();
+		expect(FeatureModule.CreateTelemetryEventSchema.safeParse({...expected,meteredUnits:999}).success).toBe(false);
+	});
+	it('rejects invalid trace, unit kind, private attributes and fake span names',()=>{
+		expect(()=>FeatureModule.normalizeUsage({...event,traceId:'0'.repeat(32)})).toThrow();
+		expect(()=>FeatureModule.normalizeUsage({...event,unitKind:'bytes'})).toThrow();
+		expect(()=>FeatureModule.normalizeUsage({...event,attributes:{prompt:'private'}})).toThrow();
+		expect(()=>FeatureModule.normalizeUsage({...event,spanName:'arbitrary'})).toThrow();
 	});
 });
