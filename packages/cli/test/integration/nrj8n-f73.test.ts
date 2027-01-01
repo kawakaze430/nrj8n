@@ -123,7 +123,7 @@ describe('F73 actual revision-derived Markdown/Mermaid runbook evidence', () => 
 		).rejects.toMatchObject({ code: 'RUNBOOK_ACCESS_DENIED' });
 		const candidates = await Promise.all(
 			Array.from({ length: 12 }, async (_, i) =>
-				service.create(i % 2 ? owner : other, 'new-' + i, request),
+				await service.create(i % 2 ? owner : other, 'new-' + i, request),
 			),
 		);
 		expect(candidates.filter((x) => !x.result.eventDeduplicated)).toHaveLength(1);
