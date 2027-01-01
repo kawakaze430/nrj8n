@@ -95,7 +95,7 @@ export class PortfolioBusService{
 			const id=randomUUID();
 			const inserted=await db.query(`INSERT INTO ${dedup(db)}(tenant_id,event_identity,delivery_id,event_digest,expires_at)
 			 VALUES($1,$2,$3,$4,clock_timestamp()+interval '7 days') ON CONFLICT DO NOTHING RETURNING delivery_id`,[p.tenantId,identity,id,eventDigest]);
-			let deliveryId=id,newAdmission=inserted.rowCount===1;
+			let deliveryId:string=id,newAdmission=inserted.rowCount===1;
 			if(!newAdmission){
 				const prior=(await db.query<DedupRow>(`SELECT delivery_id,event_digest,expires_at>clock_timestamp() AS active FROM ${dedup(db)} WHERE tenant_id=$1 AND event_identity=$2 FOR UPDATE`,[p.tenantId,identity])).rows[0];
 				if(!prior)throw fail('PORTFOLIO_DEDUP_CONFLICT','Dedup identity unavailable; retry.');
