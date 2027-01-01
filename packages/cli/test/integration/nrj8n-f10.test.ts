@@ -21,7 +21,7 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 	it('reserves before dispatch, recovers lost receipts, guards outputs and freezes new spend on provider overage', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -30,19 +30,17 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 			worker = { tenantId, actorId: 'worker' },
 			workflowId = 'workflow-a';
 		const authorizer: AiRouteAuthorizer = async (p, w, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					w === workflowId &&
-					(p.actorId === 'owner'
-						? action !== 'dispatch'
-						: p.actorId === 'worker' && action === 'dispatch'),
-			);
+			p.tenantId === tenantId &&
+				w === workflowId &&
+				(p.actorId === 'owner'
+					? action !== 'dispatch'
+					: p.actorId === 'worker' && action === 'dispatch');
 		let cap = 10000,
 			quoteCost = 5000,
 			providerCalls = 0;
-		const budget: AiBudgetProvider = async (t) => Promise.resolve(t === tenantId ? cap : 0);
+		const budget: AiBudgetProvider = async (t) => t === tenantId ? cap : 0;
 		const quotes: AiQuoteProvider = async (_p, scope, limits) =>
-			Promise.resolve([
+			[
 				{
 					...scope,
 					quoteId: randomUUID(),
@@ -56,7 +54,7 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 					expiresAtMs: Date.now() + 60_000,
 					policyDigest: 'b'.repeat(64),
 				},
-			]);
+			];
 		const guarded = new Map<string, string>();
 		const dlp: AiDlpProvider = {
 			prepare: async (_p, scope, operationId, purpose, text) => {
@@ -67,7 +65,7 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 						runId,
 						purpose === 'input' ? 'sanitized-input-fixture' : 'sanitized-output-fixture',
 					);
-				return Promise.resolve({
+				return {
 					...scope,
 					operationId,
 					runId,
@@ -76,18 +74,17 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 					status: blocked ? 'blocked' : 'ready',
 					policyDigest: 'c'.repeat(64),
 					expiresAtMs: Date.now() + 300_000,
-				});
+				};
 			},
 			readSanitized: async (_p, receipt) => {
 				const safe = guarded.get(receipt.runId);
-				return safe
-					? Promise.resolve(Buffer.from(safe))
-					: Promise.reject(new Error('DLP value unavailable'));
+				if (!safe) throw new Error('DLP value unavailable');
+				return Buffer.from(safe);
 			},
 		};
 		const receipts = new Map<string, ModelExecutionReceipt>();
 		const gateway: R38Gateway = {
-			lookup: async (_p, request) => Promise.resolve(receipts.get(request.operationId) ?? null),
+			lookup: async (_p, request) => receipts.get(request.operationId) ?? null,
 			apply: async (_p, request, sanitized) => {
 				providerCalls++;
 				expect(sanitized.toString()).toBe('sanitized-input-fixture');
@@ -106,9 +103,8 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 					outputText: 'private-provider-output-fixture',
 				};
 				receipts.set(request.operationId, receipt);
-				return providerCalls === 1
-					? Promise.reject(new Error('provider response lost'))
-					: Promise.resolve(receipt);
+				if (providerCalls === 1) throw new Error('provider response lost');
+				return receipt;
 			},
 		};
 		const db = createNrj8nQueryExecutor(
