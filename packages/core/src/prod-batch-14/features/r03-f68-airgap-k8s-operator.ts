@@ -18,8 +18,8 @@ const FORBIDDEN_PUBLIC_REGISTRIES = ['docker.io', 'ghcr.io', 'gcr.io', 'quay.io'
 
 export class AirgapK8sOperatorError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -186,7 +186,7 @@ export class AirgapK8sOperatorService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<AirgapK8sPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<AirgapK8sPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
