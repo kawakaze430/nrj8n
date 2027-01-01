@@ -70,8 +70,8 @@ export interface PdfExportJobPayload {
 }
 
 export class PdfExportError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -140,7 +140,7 @@ export class PdfExportService {
 		this.renderPdfFn = params.renderPdfFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreatePdfExportJobInput,
@@ -263,22 +263,22 @@ export class PdfExportService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<PdfExportJobPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<PdfExportJobPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<PdfExportJobPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdatePdfExportJobInput,
@@ -340,7 +340,7 @@ export class PdfExportService {
 		return updated;
 	}
 
-	public async delete(
+	async delete(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
