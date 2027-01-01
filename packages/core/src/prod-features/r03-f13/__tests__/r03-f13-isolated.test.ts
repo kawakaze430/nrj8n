@@ -76,7 +76,7 @@ describe('F13 safe rule and event-filter behavior', () => {
 		};
 		const principal = { tenantId: 'tenant-a', actorId: 'actor-a' };
 		repo.findByIdempotencyKey.mockResolvedValue(null);
-		repo.createIdempotent.mockImplementation((params) => {
+		repo.createIdempotent.mockImplementation(async (params) => {
 			const row: FeatureStateRow<Payload> = {
 				...params,
 				id: 'rule-a',
@@ -84,7 +84,7 @@ describe('F13 safe rule and event-filter behavior', () => {
 				createdAt: '2027-01-01T00:00:00.000Z',
 				updatedAt: '2027-01-01T00:00:00.000Z',
 			};
-			return Promise.resolve({ record: row, deduplicated: false });
+			return { record: row, deduplicated: false };
 		});
 		const service = new FeatureModule.CloudEventsBridgeService(repo, ledger);
 		const created = await service.create(principal, 'one', input);

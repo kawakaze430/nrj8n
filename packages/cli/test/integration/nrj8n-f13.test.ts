@@ -36,7 +36,7 @@ describe('F13 registered PostgreSQL bridge', () => {
 		});
 		// The production CLI adapter must supply its native project/workflow authorization.
 		const authorize = async (_db: SqlQueryExecutor, tenantId: string, workflowId: string) =>
-			Promise.resolve(tenantId === project.id && workflowId === 'authorized-target');
+			tenantId === project.id && workflowId === 'authorized-target';
 		const input = {
 			sourceEventType: 'workflow.completed',
 			targetWorkflowId: 'authorized-target',
