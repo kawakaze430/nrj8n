@@ -50,7 +50,7 @@ export function matchesMeshReceipt(
 	template: MeshArtifact,
 ) {
 	return (
-		receipt.applied === true &&
+		Object.is(receipt.applied, true) &&
 		receipt.operationId === operationId &&
 		receipt.targetTenantId === grant.targetTenantId &&
 		receipt.workspaceId === grant.workspaceId &&
