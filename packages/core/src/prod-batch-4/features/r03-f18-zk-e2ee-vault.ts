@@ -1,407 +1,238 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
+
 import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch4FeatureRepository } from '../db/batch4-postgres-repository';
+	Nrj8nMutationCoordinator,
+	PostgresNrj8nOutbox,
+	canonicalNrj8nJson,
+} from '../../prod-batch-1/db/nrj8n-mutation';
+import {
+	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
+	type SqlQueryExecutor,
+} from '../../prod-batch-1/db/postgres-repository';
 
 export const ZK_VAULT_EVENT_TYPE =
 	'com.kestrel.r03.r08_zero_knowledge_e2ee_sensitive_vault_mode.v1' as const;
-
-const FEATURE_ID = 'R03-F18' as const;
-const EVENT_SOURCE = '/prod-batch-4/r03-f18-zk-e2ee-vault' as const;
-const AES_256_KEY_HEX_REGEX = /^[0-9a-fA-F]{64}$/;
-const AES_GCM_IV_BYTES = 12;
-const AES_GCM_AUTH_TAG_BYTES = 16;
+const FEATURE_ID = 'R03-F18';
+const idSchema = z.string().uuid().refine((id) => id === id.toLowerCase());
+const versionSchema = z.number().int().min(1).max(2147483646);
+const sealedFields = {
+	algorithm: z.literal('aes-256-gcm'),
+	keyVersion: versionSchema,
+	nonceHex: z.string().regex(/^[a-f0-9]{24}$/),
+	// Authenticated ciphertext includes the 16-byte GCM tag.
+	ciphertextHex: z.string().min(34).max(16416).regex(/^(?:[a-f0-9]{2})+$/),
+};
 
 export const CreateZkVaultItemSchema = z.object({
-	vaultName: z.string().trim().min(2).max(128),
-	keyVersion: z.number().int().min(1).default(1),
-	plaintextSecret: z.string().min(1).max(8192),
-	aadContext: z.string().trim().min(1).max(256).default('nrj8n-r08-zk'),
-});
-
+	vaultId: idSchema,
+	...sealedFields,
+	keyVersion: z.literal(1),
+}).strict();
 export const UpdateZkVaultItemSchema = z.object({
-	version: z.number().int().min(1),
-	status: z.enum(['sealed', 'rotating', 'revoked']),
-	plaintextSecret: z.string().min(1).max(8192).optional(),
-	keyVersion: z.number().int().min(1).optional(),
-});
+	version: versionSchema,
+	...sealedFields,
+}).strict();
+const revokeSchema = z.object({ version: versionSchema }).strict();
 
 export class ZkVaultError extends Error {
-	readonly statusCode: number;
-	readonly code: string;
-
-	constructor(statusCode: number, code: string, message: string) {
+	constructor(readonly statusCode: number, readonly code: string, message: string) {
 		super(message);
 		this.name = 'ZkVaultError';
-		this.statusCode = statusCode;
-		this.code = code;
 	}
-}
-
-export interface ZkVaultPayload {
-	readonly vaultName: string;
-	readonly keyVersion: number;
-	readonly algorithm: 'aes-256-gcm';
-	readonly ivHex: string;
-	readonly authTagHex: string;
-	readonly ciphertextHex: string;
-	readonly aadContext: string;
-	readonly ciphertextSha256: string;
-	readonly cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	readonly degradedFallbackUsed: boolean;
 }
 
 export interface ZkVaultPrincipal {
-	readonly tenantId: string;
-	readonly actorId: string;
+	tenantId: string;
+	actorId: string;
+}
+export type ZkVaultAction = 'create' | 'read' | 'write' | 'revoke';
+
+/** OWN-19: the host supplies authoritative authenticated scope and live R08
+ * relationship decisions. Never accept a caller-provided allow or use stale
+ * permits if the relationship service is unavailable. */
+export interface ZkVaultAuthority {
+	authorize(principal: ZkVaultPrincipal, vaultId: string, action: ZkVaultAction): Promise<boolean>;
 }
 
-export interface ZkE2eeVaultServiceOptions {
-	readonly encryptionKeyHex: string;
-	readonly circuitBreaker?: SlidingWindowCircuitBreaker;
-	readonly kmsSyncFn?: (vaultName: string, keyVersion: number) => Promise<void>;
+interface VaultRow extends Record<string, unknown> {
+	vault_id: string;
+	version: number;
+	key_version: number;
+	status: 'sealed' | 'revoked';
+	nonce_hex: string | null;
+	ciphertext_hex: string | null;
+	ciphertext_sha256: string;
 }
 
-function parseEncryptionKey(keyHex: string): Buffer {
-	if (!AES_256_KEY_HEX_REGEX.test(keyHex)) {
-		throw new ZkVaultError(
-			500,
-			'INVALID_ENCRYPTION_KEY',
-			'Encryption key must be a 64-character hex string (32 bytes).',
-		);
-	}
-	return Buffer.from(keyHex, 'hex');
-}
-
-export function encryptAes256Gcm(
-	plaintext: string,
-	keyHex: string,
-	aad: string,
-): { ivHex: string; authTagHex: string; ciphertextHex: string } {
-	const key = parseEncryptionKey(keyHex);
-	const iv = randomBytes(AES_GCM_IV_BYTES);
-	const cipher = createCipheriv('aes-256-gcm', key, iv);
-	cipher.setAAD(Buffer.from(aad, 'utf8'));
-	const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-	const authTag = cipher.getAuthTag();
+function metadata(row: VaultRow) {
 	return {
-		ivHex: iv.toString('hex'),
-		authTagHex: authTag.toString('hex'),
-		ciphertextHex: encrypted.toString('hex'),
+		vaultId: row.vault_id,
+		version: row.version,
+		keyVersion: row.key_version,
+		status: row.status,
+		ciphertextSha256: row.ciphertext_sha256,
+		algorithm: 'aes-256-gcm' as const,
 	};
 }
 
-export function decryptAes256Gcm(
-	params: { ivHex: string; authTagHex: string; ciphertextHex: string; aad: string },
-	keyHex: string,
-): string {
-	const key = parseEncryptionKey(keyHex);
-	const iv = Buffer.from(params.ivHex, 'hex');
-	if (iv.length !== AES_GCM_IV_BYTES) {
-		throw new ZkVaultError(
-			400,
-			'INVALID_IV',
-			'AES-256-GCM IV must be 12 bytes (24 hex characters).',
-		);
-	}
-	const authTag = Buffer.from(params.authTagHex, 'hex');
-	if (authTag.length !== AES_GCM_AUTH_TAG_BYTES) {
-		throw new ZkVaultError(
-			400,
-			'INVALID_AUTH_TAG',
-			'AES-256-GCM authentication tag must be 16 bytes (32 hex characters).',
-		);
-	}
-	try {
-		const decipher = createDecipheriv('aes-256-gcm', key, iv);
-		decipher.setAAD(Buffer.from(params.aad, 'utf8'));
-		decipher.setAuthTag(authTag);
-		const decrypted = Buffer.concat([
-			decipher.update(Buffer.from(params.ciphertextHex, 'hex')),
-			decipher.final(),
-		]);
-		return decrypted.toString('utf8');
-	} catch {
-		throw new ZkVaultError(
-			400,
-			'DECRYPTION_FAILED',
-			'Failed to authenticate or decrypt AES-256-GCM vault ciphertext.',
-		);
-	}
+function checksum(input: unknown): string {
+	return createHash('sha256').update(canonicalNrj8nJson(input)).digest('hex');
 }
 
+function vaultId(value: string): string {
+	const parsed = idSchema.safeParse(value);
+	if (!parsed.success) throw new ZkVaultError(400, 'INVALID_VAULT', 'Invalid vault identifier.');
+	return parsed.data;
+}
+
+/** The service has no encryption key, decryption function, plaintext input
+ * schema, KMS credentials or fallback key. The client alone creates and opens
+ * authenticated ciphertext bound to its trusted tenant, vault and revision.
+ * Reads require an independent live relationship decision on every request. */
 export class ZkE2eeVaultService {
-	private readonly repo: PostgresBatch4FeatureRepository<ZkVaultPayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly encryptionKeyHex: string;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly kmsSyncFn: (vaultName: string, keyVersion: number) => Promise<void>;
-
 	constructor(
-		repo: PostgresBatch4FeatureRepository<ZkVaultPayload>,
-		ledger: PostgresUsageLedgerRepository,
-		options: ZkE2eeVaultServiceOptions,
+		private readonly db: SqlQueryExecutor,
+		private readonly coordinator: Nrj8nMutationCoordinator,
+		private readonly authority: ZkVaultAuthority,
+	) {}
+
+	private async authorize(p: ZkVaultPrincipal, id: string, action: ZkVaultAction) {
+		if (!p.tenantId.trim() || !p.actorId.trim()) {
+			throw new ZkVaultError(401, 'VAULT_UNAUTHENTICATED', 'Authenticated scope required.');
+		}
+		let allowed: boolean;
+		try {
+			allowed = await this.authority.authorize(p, id, action);
+		} catch {
+			throw new ZkVaultError(503, 'VAULT_AUTHORITY_UNAVAILABLE', 'Vault access unavailable.');
+		}
+		if (!Object.is(allowed, true)) {
+			throw new ZkVaultError(403, 'VAULT_ACCESS_DENIED', 'Vault access denied.');
+		}
+	}
+
+	private async row(db: SqlQueryExecutor, p: ZkVaultPrincipal, id: string, lock = false) {
+		const table = qualifyNrj8nTable(db, 'nrj8n_sealed_vault_f18');
+		const result = await db.query<VaultRow>(
+			`SELECT vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256
+			 FROM ${table} WHERE tenant_id=$1 AND vault_id=$2 ${lock ? 'FOR UPDATE' : ''}`,
+			[p.tenantId, id],
+		);
+		const row = result.rows[0];
+		if (!row || row.status === 'revoked') {
+			throw new ZkVaultError(404, 'VAULT_NOT_FOUND', 'Vault not found.');
+		}
+		return row;
+	}
+
+	private async reserveNonce(
+		db: SqlQueryExecutor, p: ZkVaultPrincipal, id: string, keyVersion: number, nonce: string,
 	) {
-		parseEncryptionKey(options.encryptionKeyHex);
-		this.repo = repo;
-		this.ledger = ledger;
-		this.encryptionKeyHex = options.encryptionKeyHex;
-		this.circuitBreaker = options.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		this.kmsSyncFn = options.kmsSyncFn ?? (async () => undefined);
-	}
-
-	async create(
-		principal: ZkVaultPrincipal,
-		idempotencyKey: string,
-		rawInput: unknown,
-	): Promise<{ record: FeatureStateRow<ZkVaultPayload>; deduplicated: boolean }> {
-		const startedAt = Date.now();
-		const cleanIdempotencyKey = idempotencyKey.trim();
-		if (cleanIdempotencyKey.length < 4) {
-			throw new ZkVaultError(
-				400,
-				'INVALID_IDEMPOTENCY_KEY',
-				'Idempotency key must be at least 4 characters.',
-			);
-		}
-
-		const parsed = CreateZkVaultItemSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			throw new ZkVaultError(
-				400,
-				'VALIDATION_ERROR',
-				parsed.error.issues.map((issue) => issue.message).join('; '),
-			);
-		}
-
-		const input = parsed.data;
-		const encrypted = encryptAes256Gcm(
-			input.plaintextSecret,
-			this.encryptionKeyHex,
-			input.aadContext,
+		const table = qualifyNrj8nTable(db, 'nrj8n_sealed_vault_nonces_f18');
+		const result = await db.query(
+			`INSERT INTO ${table}(tenant_id,vault_id,key_version,nonce_hex)
+			 VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING nonce_hex`,
+			[p.tenantId, id, keyVersion, nonce],
 		);
-		const ciphertextSha256 = sha256Canonical({
-			ivHex: encrypted.ivHex,
-			authTagHex: encrypted.authTagHex,
-			ciphertextHex: encrypted.ciphertextHex,
-			aadContext: input.aadContext,
-		});
-
-		const { degradedFallbackUsed } = await this.circuitBreaker.execute(
-			async () => {
-				await this.kmsSyncFn(input.vaultName, input.keyVersion);
-				return true;
-			},
-			() => false,
-		);
-
-		const cloudEvent = buildCloudEventEnvelope<Record<string, unknown>>({
-			type: ZK_VAULT_EVENT_TYPE,
-			source: EVENT_SOURCE,
-			subject: `vault:${input.vaultName}`,
-			tenantId: principal.tenantId,
-			data: {
-				action: 'create',
-				vaultName: input.vaultName,
-				keyVersion: input.keyVersion,
-				algorithm: 'aes-256-gcm',
-				aadContext: input.aadContext,
-				ciphertextSha256,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: ZkVaultPayload = {
-			vaultName: input.vaultName,
-			keyVersion: input.keyVersion,
-			algorithm: 'aes-256-gcm',
-			ivHex: encrypted.ivHex,
-			authTagHex: encrypted.authTagHex,
-			ciphertextHex: encrypted.ciphertextHex,
-			aadContext: input.aadContext,
-			ciphertextSha256,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId: principal.tenantId,
-			idempotencyKey: cleanIdempotencyKey,
-			status: 'sealed',
-			payload,
-		});
-
-		const created = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey: cleanIdempotencyKey,
-			status: 'sealed',
-			payload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: FEATURE_ID,
-			entityId: created.record.id,
-			action: created.deduplicated ? 'create_deduplicated' : 'create',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return created;
-	}
-
-	async list(
-		tenantId: string,
-		limit?: number,
-		offset?: number,
-	): Promise<ReadonlyArray<FeatureStateRow<ZkVaultPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ZkVaultPayload>> {
-		const record = await this.repo.findById(tenantId, id);
-		if (!record) {
-			throw new ZkVaultError(404, 'NOT_FOUND', `ZK vault item ${id} not found.`);
+		if (result.rowCount !== 1) {
+			throw new ZkVaultError(409, 'VAULT_NONCE_REUSE', 'Nonce already used for this key version.');
 		}
-		return record;
 	}
 
-	async update(
-		principal: ZkVaultPrincipal,
-		id: string,
-		rawInput: unknown,
-	): Promise<FeatureStateRow<ZkVaultPayload>> {
-		const startedAt = Date.now();
-		const parsed = UpdateZkVaultItemSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			throw new ZkVaultError(
-				400,
-				'VALIDATION_ERROR',
-				parsed.error.issues.map((issue) => issue.message).join('; '),
+	private async evidence(db: SqlQueryExecutor, p: ZkVaultPrincipal, row: VaultRow, action: ZkVaultAction) {
+		const data = metadata(row);
+		await new PostgresUsageLedgerRepository(db).append({
+			tenantId: p.tenantId, actorId: p.actorId, featureId: FEATURE_ID,
+			entityId: row.vault_id, action, latencyMs: 0,
+		});
+		await new PostgresNrj8nOutbox(db).enqueue({
+			tenantId: p.tenantId,
+			eventKey: `f18:${row.vault_id}:${row.version}`,
+			topic: ZK_VAULT_EVENT_TYPE,
+			payload: { ...data, action },
+		});
+		return data;
+	}
+
+	async create(p: ZkVaultPrincipal, idempotencyKey: string, rawInput: unknown) {
+		const input = CreateZkVaultItemSchema.parse(rawInput);
+		await this.authorize(p, input.vaultId, 'create');
+		const digest = checksum({ tenantId: p.tenantId, version: 1, ...input });
+		const ciphertextSha256 = createHash('sha256').update(Buffer.from(input.ciphertextHex,'hex')).digest('hex');
+		return await this.coordinator.execute({
+			tenantId: p.tenantId, actorId: p.actorId, operation: 'f18.create',
+			idempotencyKey, request: { vaultId: input.vaultId, digest },
+		}, async (db) => {
+			const table = qualifyNrj8nTable(db, 'nrj8n_sealed_vault_f18');
+			const result = await db.query<VaultRow>(
+				`INSERT INTO ${table}(tenant_id,vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256)
+				 VALUES($1,$2,1,1,'sealed',$3,$4,$5) ON CONFLICT DO NOTHING
+				 RETURNING vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256`,
+				[p.tenantId,input.vaultId,input.nonceHex,input.ciphertextHex,ciphertextSha256],
 			);
-		}
-
-		const input = parsed.data;
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			throw new ZkVaultError(404, 'NOT_FOUND', `ZK vault item ${id} not found.`);
-		}
-
-		const nextKeyVersion = input.keyVersion ?? existing.payload.keyVersion;
-		const aadContext = existing.payload.aadContext;
-
-		let ivHex = existing.payload.ivHex;
-		let authTagHex = existing.payload.authTagHex;
-		let ciphertextHex = existing.payload.ciphertextHex;
-		let ciphertextSha256 = existing.payload.ciphertextSha256;
-
-		if (input.plaintextSecret !== undefined) {
-			const reencrypted = encryptAes256Gcm(
-				input.plaintextSecret,
-				this.encryptionKeyHex,
-				aadContext,
-			);
-			ivHex = reencrypted.ivHex;
-			authTagHex = reencrypted.authTagHex;
-			ciphertextHex = reencrypted.ciphertextHex;
-			ciphertextSha256 = sha256Canonical({
-				ivHex,
-				authTagHex,
-				ciphertextHex,
-				aadContext,
-			});
-		}
-
-		const { degradedFallbackUsed } = await this.circuitBreaker.execute(
-			async () => {
-				await this.kmsSyncFn(existing.payload.vaultName, nextKeyVersion);
-				return true;
-			},
-			() => false,
-		);
-
-		const cloudEvent = buildCloudEventEnvelope<Record<string, unknown>>({
-			type: ZK_VAULT_EVENT_TYPE,
-			source: EVENT_SOURCE,
-			subject: `vault:${existing.payload.vaultName}`,
-			tenantId: principal.tenantId,
-			data: {
-				action: 'update',
-				vaultName: existing.payload.vaultName,
-				keyVersion: nextKeyVersion,
-				status: input.status,
-				algorithm: 'aes-256-gcm',
-				aadContext,
-				ciphertextSha256,
-				degradedFallbackUsed,
-			},
+			const row = result.rows[0];
+			if (!row) throw new ZkVaultError(409, 'VAULT_EXISTS', 'Vault identifier already reserved.');
+			await this.reserveNonce(db,p,input.vaultId,1,input.nonceHex);
+			return await this.evidence(db,p,row,'create');
 		});
-
-		const nextPayload: ZkVaultPayload = {
-			vaultName: existing.payload.vaultName,
-			keyVersion: nextKeyVersion,
-			algorithm: 'aes-256-gcm',
-			ivHex,
-			authTagHex,
-			ciphertextHex,
-			aadContext,
-			ciphertextSha256,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId: principal.tenantId,
-			id,
-			version: input.version + 1,
-			status: input.status,
-			payload: nextPayload,
-		});
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			status: input.status,
-			payload: nextPayload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: FEATURE_ID,
-			entityId: updated.id,
-			action: 'update',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return updated;
 	}
 
-	async remove(principal: ZkVaultPrincipal, id: string): Promise<boolean> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: FEATURE_ID,
-				entityId: id,
-				action: 'delete',
-				latencyMs: Date.now() - startedAt,
-			});
-		}
-		return deleted;
+	async getById(p: ZkVaultPrincipal, id: string) {
+		vaultId(id);
+		await this.authorize(p,id,'read');
+		const row = await this.row(this.db,p,id);
+		await new PostgresUsageLedgerRepository(this.db).append({ tenantId:p.tenantId,actorId:p.actorId,featureId:FEATURE_ID,entityId:id,action:'read',latencyMs:0 });
+		return { ...metadata(row), nonceHex: row.nonce_hex, ciphertextHex: row.ciphertext_hex };
+	}
+
+	async update(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
+		vaultId(id);
+		const input = UpdateZkVaultItemSchema.parse(rawInput);
+		await this.authorize(p,id,'write');
+		const digest = checksum({ tenantId:p.tenantId,vaultId:id,...input });
+		const ciphertextSha256 = createHash('sha256').update(Buffer.from(input.ciphertextHex,'hex')).digest('hex');
+		return await this.coordinator.execute({
+			tenantId:p.tenantId,actorId:p.actorId,operation:'f18.update',
+			idempotencyKey,request:{vaultId:id,digest},
+		},async(db)=>{
+			const current=await this.row(db,p,id,true);
+			if(current.version!==input.version || input.keyVersion<current.key_version || input.keyVersion>current.key_version+1){
+				throw new ZkVaultError(409,'VAULT_VERSION_CONFLICT','Vault revision or key version conflict.');
+			}
+			await this.reserveNonce(db,p,id,input.keyVersion,input.nonceHex);
+			const table=qualifyNrj8nTable(db,'nrj8n_sealed_vault_f18');
+			const result=await db.query<VaultRow>(
+				`UPDATE ${table} SET version=version+1,key_version=$4,nonce_hex=$5,ciphertext_hex=$6,ciphertext_sha256=$7
+				 WHERE tenant_id=$1 AND vault_id=$2 AND version=$3 AND status='sealed'
+				 RETURNING vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256`,
+				[p.tenantId,id,input.version,input.keyVersion,input.nonceHex,input.ciphertextHex,ciphertextSha256],
+			);
+			const row=result.rows[0];
+			if(!row)throw new ZkVaultError(409,'VAULT_VERSION_CONFLICT','Vault revision conflict.');
+			return await this.evidence(db,p,row,'write');
+		});
+	}
+
+	async remove(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
+		vaultId(id);
+		const input=revokeSchema.parse(rawInput);
+		await this.authorize(p,id,'revoke');
+		return await this.coordinator.execute({
+			tenantId:p.tenantId,actorId:p.actorId,operation:'f18.revoke',
+			idempotencyKey,request:{vaultId:id,version:input.version},
+		},async(db)=>{
+			const table=qualifyNrj8nTable(db,'nrj8n_sealed_vault_f18');
+			const result=await db.query<VaultRow>(
+				`UPDATE ${table} SET version=version+1,status='revoked',nonce_hex=NULL,ciphertext_hex=NULL
+				 WHERE tenant_id=$1 AND vault_id=$2 AND version=$3 AND status='sealed'
+				 RETURNING vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256`,
+				[p.tenantId,id,input.version],
+			);
+			const row=result.rows[0];
+			if(!row)throw new ZkVaultError(409,'VAULT_VERSION_CONFLICT','Vault missing or revision conflict.');
+			return await this.evidence(db,p,row,'revoke');
+		});
 	}
 }

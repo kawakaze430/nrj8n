@@ -1,0 +1,28 @@
+import { webcrypto } from 'node:crypto';
+import { afterEach,describe,expect,it,vi } from 'vitest';
+
+import { generateVaultKey,openVaultSecret,sealVaultSecret } from './zk-vault-crypto';
+
+describe('F18 user-held ciphertext protocol',()=>{
+	afterEach(()=>vi.unstubAllGlobals());
+	it('authenticates a Unicode secret and never includes the plaintext or key in envelope',async()=>{
+		vi.stubGlobal('crypto',webcrypto);
+		const key=await generateVaultKey();
+		const scope={tenantId:'tenant-one',vaultId:'ce02257d-6891-4be1-87eb-4c28fc4c9558',keyVersion:1,version:1};
+		const secret='private-秘密-🔒';
+		const first=await sealVaultSecret(key,scope,secret),second=await sealVaultSecret(key,scope,secret);
+		expect(first.nonceHex).not.toBe(second.nonceHex);
+		expect(JSON.stringify(first)).not.toContain(secret);
+		expect(Object.keys(first).sort()).toEqual(['algorithm','ciphertextHex','keyVersion','nonceHex']);
+		expect(key.extractable).toBe(false);
+		expect(await openVaultSecret(key,scope,first)).toBe(secret);
+		for(const changed of [{...scope,tenantId:'tenant-two'},{...scope,vaultId:'13afef15-a5ac-42dc-84ac-dcc07baa7350'},{...scope,version:2},{...scope,keyVersion:2}]){
+			await expect(openVaultSecret(key,changed,first)).rejects.toThrow();
+		}
+		const tampered={...first,ciphertextHex:(first.ciphertextHex.startsWith('00')?'01':'00')+first.ciphertextHex.slice(2)};
+		await expect(openVaultSecret(key,scope,tampered)).rejects.toThrow();
+		await expect(openVaultSecret(await generateVaultKey(),scope,first)).rejects.toThrow();
+		await expect(sealVaultSecret(key,scope,'')).rejects.toThrow();
+		await expect(sealVaultSecret(key,scope,'x'.repeat(8193))).rejects.toThrow();
+	});
+});
