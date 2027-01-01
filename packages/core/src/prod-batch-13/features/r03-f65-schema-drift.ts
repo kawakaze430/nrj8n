@@ -1,367 +1,195 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch13FeatureRepository } from '../db/batch13-postgres-repository';
+import { type Nrj8nMutationCoordinator, PostgresNrj8nOutbox } from '../../prod-batch-1/db/nrj8n-mutation';
+import { qualifyNrj8nTable, type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { detectSchemaDrift, driftHash, verifyDriftRenames } from './r03-f65-contract';
 
-export const SCHEMA_DRIFT_EVENT_TYPE =
-	'com.kestrel.r03.automated_schema_drift_detector_self_healing_field_mapper.v1';
-
-export class SchemaDriftError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'SchemaDriftError';
-	}
+export const SCHEMA_DRIFT_EVENT_TYPE = 'com.kestrel.r03.automated_schema_drift_detector_self_healing_field_mapper.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/);
+const Hex=z.string().regex(/^[a-f0-9]{64}$/);
+export const CreateSchemaDriftSchema=z.object({workflowId:Ref,triggerSource:Ref,observationId:Ref}).strict();
+export const UpdateSchemaDriftSchema=z.object({id:Hex,version:z.number().int().positive(),approvalId:Ref}).strict();
+export type CreateSchemaDriftInput=z.infer<typeof CreateSchemaDriftSchema>;
+export type UpdateSchemaDriftInput=z.infer<typeof UpdateSchemaDriftSchema>;
+type Principal={tenantId:string;actorId:string};
+type Action='observe'|'review'|'apply'|'read';
+export type SchemaDriftPayload={workflowId:string;triggerSource:string;observationId:string};
+export type DriftSource={
+	tenantId:string;workflowId:string;triggerSource:string;observationId:string;revision:string;
+	payloadRef:string;payload:unknown;contract:unknown;
+};
+type ProposalContext={tenantId:string;workflowId:string;triggerSource:string;revision:string;contractDigest:string;violations:Array<{path:string;reason:string}>;observedFields:string[]};
+export type DriftApproval={tenantId:string;workflowId:string;triggerSource:string;revision:string;id:string;reviewerId:string;patchDigest:string;approved:boolean;human:boolean};
+export type DriftApplyReceipt={tenantId:string;workflowId:string;triggerSource:string;operationId:string;patchDigest:string;priorRevision:string;newRevision:string;receiptId:string;applied:boolean};
+type DriftPauseReceipt={tenantId:string;workflowId:string;triggerSource:string;observationId:string;operationId:string;receiptId:string;paused:boolean};
+export type SchemaDriftAuthority={
+	authorize(p:Principal,workflowId:string,action:Action):Promise<boolean>;
+	/** Resolve the authenticated ingress observation and pinned revision from the
+	 * execution store. Never trust client-supplied contract or payload fields. */
+	readObservation(p:Principal,input:CreateSchemaDriftInput):Promise<DriftSource|null>;
+	/** Receives schema metadata, not customer payload values. Must be a DLP-checked R38 adapter. */
+	proposeRenames?(context:ProposalContext):Promise<unknown>;
+	/** F03 HITL adapter: lookup a distinct authenticated human's decision. */
+	readApproval(p:Principal,approvalId:string):Promise<DriftApproval|null>;
+	/** Exact revision compare-and-swap, idempotent by operationId, and verified current
+	 * authorization/approval. Implementations must NOT apply on a stale revision. */
+	applyMapping(request:{tenantId:string;workflowId:string;triggerSource:string;operationId:string;revision:string;approvalId:string;patchDigest:string;mappings:Array<{fromObserved:string;toExpected:string}>}):Promise<DriftApplyReceipt|null>;
+	/** F57 DLQ adapter: durably hold the original observation idempotently. */
+	pauseObservation(request:{tenantId:string;workflowId:string;triggerSource:string;observationId:string;payloadRef:string;operationId:string}):Promise<DriftPauseReceipt|null>;
+};
+type Row=Record<string,unknown>&{
+	id:string;tenant_id:string;workflow_id:string;trigger_source:string;observation_id:string;revision:string;
+	observer_id:string;payload_ref:string;contract_digest:string;payload_digest:string;violations_json:Array<{path:string;reason:string}>;
+	mappings_json:Array<{fromObserved:string;toExpected:string}>;patch_digest:string|null;status:'healthy'|'pause_pending'|'paused_dlq'|'approved'|'healed';
+	version:number;approval_id:string|null;reviewer_id:string|null;pause_receipt:string|null;apply_receipt:string|null;new_revision:string|null;
+};
+export class SchemaDriftError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='SchemaDriftError';}
 }
-
-export const CreateSchemaDriftSchema = z.object({
-	workflowId: z.string().min(3).max(128),
-	triggerSource: z.string().min(2).max(128),
-	expectedSchemaFields: z.array(z.string().min(1).max(128)).min(1).max(100),
-	observedPayloadFields: z.array(z.string().min(1).max(128)).min(1).max(100),
-});
-
-export const UpdateSchemaDriftSchema = z.object({
-	version: z.number().int().min(1),
-	patchApprovalToken: z.string().min(32).max(256),
-	humanApproved: z.boolean(),
-	applyAction: z.enum(['apply_live_mapping', 'dismiss']),
-});
-
-export type CreateSchemaDriftInput = z.infer<typeof CreateSchemaDriftSchema>;
-export type UpdateSchemaDriftInput = z.infer<typeof UpdateSchemaDriftSchema>;
-
-export interface SchemaDriftPayload {
-	workflowId: string;
-	triggerSource: string;
-	expectedSchemaFields: string[];
-	observedPayloadFields: string[];
-	missingFields: string[];
-	unexpectedFields: string[];
-	proposedMappings: Array<{ fromObserved: string; toExpected: string }>;
-	breakingDriftDetected: boolean;
-	status: 'healthy' | 'paused_dlq' | 'healed' | 'dismissed';
-	humanApproved: boolean;
-	driftDigestSha256: string;
-	patchApprovalToken: string;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+const fail=(code:string,message:string,status=409)=>new SchemaDriftError(status,code,message);
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_schema_drift_mapper_f65');
+const scope=(p:Principal)=>{Ref.parse(p.tenantId);Ref.parse(p.actorId);};
+const observationKey=(p:Principal,input:CreateSchemaDriftInput)=>driftHash(['f65-observation-v1',p.tenantId,input.workflowId,input.triggerSource,input.observationId]);
+const operation=(id:string,kind:string)=>driftHash(['f65',id,kind]);
+async function authorized(a:SchemaDriftAuthority,p:Principal,workflowId:string,action:Action){
+	scope(p);Ref.parse(workflowId);
+	if(!await a.authorize(p,workflowId,action))throw fail('DRIFT_FORBIDDEN','Schema drift access denied.',403);
 }
-
-function computePatchApprovalToken(params: {
-	tenantId: string;
-	workflowId: string;
-	driftDigestSha256: string;
-	signingSecret: string;
-}): string {
-	const material = `${params.tenantId}:${params.workflowId}:${params.driftDigestSha256}`;
-	return createHmac('sha256', params.signingSecret).update(material).digest('hex');
+async function readRow(db:SqlQueryExecutor,p:Principal,id:string,lock=false){
+	return (await db.query<Row>(`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;
 }
-
-function verifyPatchApprovalToken(expectedToken: string, providedToken: string): void {
-	const expectedBuf = Buffer.from(expectedToken, 'utf8');
-	const providedBuf = Buffer.from(providedToken, 'utf8');
-	if (expectedBuf.length !== providedBuf.length || !timingSafeEqual(expectedBuf, providedBuf)) {
-		throw new SchemaDriftError(
-			403,
-			'SCHEMA_DRIFT_TOKEN_INVALID',
-			'Patch approval token verification failed.',
-		);
-	}
+function dto(row:Row){
+	return {id:row.id,workflowId:row.workflow_id,triggerSource:row.trigger_source,observationId:row.observation_id,
+		revision:row.revision,contractDigest:row.contract_digest,violations:row.violations_json,mappings:row.mappings_json,
+		patchDigest:row.patch_digest,status:row.status,version:row.version,pauseReceipt:row.pause_receipt,approvalId:row.approval_id,
+		applyReceipt:row.apply_receipt,newRevision:row.new_revision,allowDownstream:row.status==='healthy'};
 }
-
-export class SchemaDriftService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch13FeatureRepository<SchemaDriftPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly signingSecret: string,
-	) {
-		if (!signingSecret || signingSecret.length < 16) {
-			throw new SchemaDriftError(
-				500,
-				'SCHEMA_DRIFT_SIGNING_SECRET_INVALID',
-				'signingSecret must be at least 16 characters.',
-			);
-		}
-	}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateSchemaDriftInput,
-	): Promise<{
-		record: FeatureStateRow<SchemaDriftPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateSchemaDriftSchema.parse(rawInput);
-
-		const expectedSet = new Set(input.expectedSchemaFields);
-		const observedSet = new Set(input.observedPayloadFields);
-		const missingFields = [...expectedSet].filter((field) => !observedSet.has(field)).sort();
-		const unexpectedFields = [...observedSet].filter((field) => !expectedSet.has(field)).sort();
-		const breakingDriftDetected = missingFields.length > 0;
-
-		const pairCount = Math.min(missingFields.length, unexpectedFields.length);
-		const proposedMappings: Array<{ fromObserved: string; toExpected: string }> = [];
-		for (let i = 0; i < pairCount; i += 1) {
-			const fromObserved = unexpectedFields[i];
-			const toExpected = missingFields[i];
-			if (fromObserved !== undefined && toExpected !== undefined) {
-				proposedMappings.push({ fromObserved, toExpected });
-			}
-		}
-
-		const status: SchemaDriftPayload['status'] = breakingDriftDetected ? 'paused_dlq' : 'healthy';
-
-		const driftDigestSha256 = sha256Canonical({
-			tenantId: principal.tenantId,
-			workflowId: input.workflowId,
-			triggerSource: input.triggerSource,
-			missingFields,
-			unexpectedFields,
-			proposedMappings,
+function verifiedSource(p:Principal,input:CreateSchemaDriftInput,s:DriftSource|null):s is DriftSource{
+	return !!s&&s.tenantId===p.tenantId&&s.workflowId===input.workflowId&&s.triggerSource===input.triggerSource&&s.observationId===input.observationId&&
+		Ref.safeParse(s.revision).success&&Ref.safeParse(s.payloadRef).success;
+}
+async function candidate(a:SchemaDriftAuthority,p:Principal,s:DriftSource,contractDigest:string,violations:ReturnType<typeof detectSchemaDrift>){
+	if(!a.proposeRenames||!violations.length)return [];
+	const observedFields=s.payload&&typeof s.payload==='object'&&!Array.isArray(s.payload)?Object.keys(s.payload).sort():[];
+	try{
+		const proposal=await a.proposeRenames({tenantId:p.tenantId,workflowId:s.workflowId,triggerSource:s.triggerSource,revision:s.revision,contractDigest,violations,observedFields});
+		return verifyDriftRenames(s.contract,s.payload,proposal);
+	}catch{return [];}
+}
+function sameObservation(row:Row,s:DriftSource,contractDigest:string,payloadDigest:string){
+	if(row.revision!==s.revision||row.payload_ref!==s.payloadRef||row.contract_digest!==contractDigest||row.payload_digest!==payloadDigest)
+		throw fail('DRIFT_OBSERVATION_CONFLICT','The verified observation identity changed.');
+}
+function approvalMatches(row:Row,receipt:DriftApproval|null):receipt is DriftApproval{
+	if(!receipt||!Object.is(receipt.approved,true)||!Object.is(receipt.human,true)||receipt.reviewerId===row.observer_id)return false;
+	return receipt.tenantId===row.tenant_id&&receipt.workflowId===row.workflow_id&&receipt.triggerSource===row.trigger_source&&receipt.revision===row.revision&&receipt.patchDigest===row.patch_digest&&Ref.safeParse(receipt.reviewerId).success;
+}
+function pauseMatches(row:Row,receipt:DriftPauseReceipt|null):receipt is DriftPauseReceipt{
+	return !!receipt&&Object.is(receipt.paused,true)&&receipt.tenantId===row.tenant_id&&receipt.workflowId===row.workflow_id&&receipt.triggerSource===row.trigger_source&&
+		receipt.observationId===row.observation_id&&receipt.operationId===operation(row.id,'pause')&&Ref.safeParse(receipt.receiptId).success;
+}
+function applyMatches(row:Row,receipt:DriftApplyReceipt|null):receipt is DriftApplyReceipt{
+	if(!receipt||!Object.is(receipt.applied,true)||receipt.priorRevision!==row.revision||receipt.newRevision===row.revision)return false;
+	return receipt.tenantId===row.tenant_id&&receipt.workflowId===row.workflow_id&&receipt.triggerSource===row.trigger_source&&receipt.operationId===operation(row.id,'apply')&&
+		receipt.patchDigest===row.patch_digest&&Ref.safeParse(receipt.receiptId).success&&Ref.safeParse(receipt.newRevision).success;
+}
+/** Fail-closed pre-sink admission. A breaking observation is never returned as
+ * allowed, even if DLQ or R38 is offline. The database transaction records one
+ * immutable observation and durable pause intent. External work is retried
+ * with stable operation identities; only verified receipts change status. */
+export class SchemaDriftService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:SchemaDriftAuthority){}
+	async create(p:Principal,raw:CreateSchemaDriftInput){
+		const input=CreateSchemaDriftSchema.parse(raw);
+		await authorized(this.authority,p,input.workflowId,'observe');
+		const s=await this.authority.readObservation(p,input);
+		if(!verifiedSource(p,input,s))throw fail('DRIFT_SOURCE_UNVERIFIED','Observation unavailable or outside authorized scope.',403);
+		const violations=detectSchemaDrift(s.contract,s.payload),contractDigest=driftHash(s.contract),payloadDigest=driftHash(s.payload),id=observationKey(p,input);
+		const prior=await readRow(this.db,p,id);
+		if(prior){sameObservation(prior,s,contractDigest,payloadDigest);return dto(prior);}
+		const mappings=await candidate(this.authority,p,s,contractDigest,violations);
+		const patchDigest=mappings.length?driftHash({id,revision:s.revision,contractDigest,mappings}):null;
+		const status=violations.length?'pause_pending':'healthy';
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f65.observe',idempotencyKey:id,request:{...input,revision:s.revision,contractDigest,payloadDigest}},async db=>{
+			const inserted=await db.query(`INSERT INTO ${table(db)} (id,tenant_id,workflow_id,trigger_source,observation_id,revision,observer_id,payload_ref,contract_digest,payload_digest,violations_json,mappings_json,patch_digest,status)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14) ON CONFLICT (id) DO NOTHING RETURNING id`,[id,p.tenantId,input.workflowId,input.triggerSource,input.observationId,s.revision,p.actorId,s.payloadRef,contractDigest,payloadDigest,JSON.stringify(violations),JSON.stringify(mappings),patchDigest,status]);
+			const row=await readRow(db,p,id,true);
+			if(!row)throw new Error('Observation missing.');
+			sameObservation(row,s,contractDigest,payloadDigest);
+			if(inserted.rowCount===1&&violations.length)await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:operation(id,'pause'),topic:'nrj8n.drift.pause',payload:{id,workflowId:input.workflowId,observationId:input.observationId}});
+			return {id};
 		});
-
-		const patchApprovalToken = computePatchApprovalToken({
-			tenantId: principal.tenantId,
-			workflowId: input.workflowId,
-			driftDigestSha256,
-			signingSecret: this.signingSecret,
+		const saved=await readRow(this.db,p,id);
+		if(!saved)throw new Error('Observation missing.');
+		return dto(saved);
+	}
+	async getById(p:Principal,id:string){
+		Hex.parse(id);scope(p);const row=await readRow(this.db,p,id);if(!row)return null;
+		await authorized(this.authority,p,row.workflow_id,'read');return dto(row);
+	}
+	/** Worker can retry the same pause even after a crash before receipt persistence. */
+	async pause(p:Principal,id:string){
+		const row=await this.required(p,id,'apply');
+		if(row.status!=='pause_pending')return dto(row);
+		const receipt=await this.authority.pauseObservation({tenantId:p.tenantId,workflowId:row.workflow_id,triggerSource:row.trigger_source,observationId:row.observation_id,payloadRef:row.payload_ref,operationId:operation(id,'pause')});
+		if(!pauseMatches(row,receipt))throw fail('DRIFT_DLQ_UNCONFIRMED','DLQ pause not confirmed; downstream remains blocked.',503);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f65.pause',idempotencyKey:id,request:{id,receiptId:receipt.receiptId}},async db=>{
+			const result=await db.query(`UPDATE ${table(db)} SET status='paused_dlq',pause_receipt=$3,version=version+1 WHERE tenant_id=$1 AND id=$2 AND status='pause_pending' RETURNING id`,[p.tenantId,id,receipt.receiptId]);
+			if(result.rowCount!==1){const current=await readRow(db,p,id,true);if(current?.pause_receipt!==receipt.receiptId)throw fail('DRIFT_PAUSE_CONFLICT','Conflicting pause evidence.');}
+			return {id};
 		});
-
-		const { result: createResult, degradedFallbackUsed } = await this.circuitBreaker.execute(
-			async () => {
-				const cloudEvent = buildCloudEventEnvelope({
-					type: SCHEMA_DRIFT_EVENT_TYPE,
-					source: `/nrj8n/r03-schema-drift/${input.workflowId}`,
-					subject: input.workflowId,
-					tenantId: principal.tenantId,
-					data: {
-						workflowId: input.workflowId,
-						triggerSource: input.triggerSource,
-						missingFields,
-						unexpectedFields,
-						proposedMappings,
-						breakingDriftDetected,
-						status,
-						driftDigestSha256,
-					},
-				});
-
-				const payload: SchemaDriftPayload = {
-					workflowId: input.workflowId,
-					triggerSource: input.triggerSource,
-					expectedSchemaFields: [...expectedSet],
-					observedPayloadFields: [...observedSet],
-					missingFields,
-					unexpectedFields,
-					proposedMappings,
-					breakingDriftDetected,
-					status,
-					humanApproved: false,
-					driftDigestSha256,
-					patchApprovalToken,
-					degradedFallbackUsed: false,
-					cloudEvent,
-				};
-
-				return await this.repo.createIdempotent({
-					tenantId: principal.tenantId,
-					idempotencyKey,
-					payload,
-					createdBy: principal.actorId,
-				});
-			},
-			async () => {
-				throw new SchemaDriftError(
-					503,
-					'SCHEMA_DRIFT_CIRCUIT_OPEN',
-					'Schema drift repository is temporarily unavailable.',
-				);
-			},
-		);
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!createResult.deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F65',
-				entityId: createResult.row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-
-		const record = degradedFallbackUsed
-			? {
-					...createResult.row,
-					payload: { ...createResult.row.payload, degradedFallbackUsed: true },
-				}
-			: createResult.row;
-
-		return { record, deduplicated: createResult.deduplicated, latencyMs };
+		return dto(await this.required(p,id,'apply'));
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<SchemaDriftPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<SchemaDriftPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateSchemaDriftInput,
-	): Promise<{ record: FeatureStateRow<SchemaDriftPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateSchemaDriftSchema.parse(rawInput);
-
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		const expectedToken = computePatchApprovalToken({
-			tenantId: principal.tenantId,
-			workflowId: existing.payload.workflowId,
-			driftDigestSha256: existing.payload.driftDigestSha256,
-			signingSecret: this.signingSecret,
+	/** Only the trusted F03 approval lookup can authorize a verified rename patch.
+	 * A writer cannot self-approve by supplying a boolean or a disclosed token. */
+	async update(p:Principal,raw:UpdateSchemaDriftInput){
+		const input=UpdateSchemaDriftSchema.parse(raw),row=await this.required(p,input.id,'review');
+		if(!row.patch_digest||!row.mappings_json.length)throw fail('DRIFT_NO_VERIFIED_PATCH','No verified mapping exists.');
+		const receipt=await this.authority.readApproval(p,input.approvalId);
+		if(!approvalMatches(row,receipt)||receipt.id!==input.approvalId||receipt.reviewerId!==p.actorId)throw fail('DRIFT_APPROVAL_REQUIRED','Independent human approval is required.',403);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f65.approve',idempotencyKey:input.approvalId,request:{...input,patchDigest:row.patch_digest}},async db=>{
+			const result=await db.query(`UPDATE ${table(db)} SET status='approved',approval_id=$4,reviewer_id=$5,version=version+1
+				WHERE tenant_id=$1 AND id=$2 AND version=$3 AND status='paused_dlq' RETURNING id`,[p.tenantId,input.id,input.version,input.approvalId,p.actorId]);
+			if(result.rowCount!==1)throw fail('DRIFT_VERSION_CONFLICT','Observation version or status changed.');
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:operation(input.id,'apply'),topic:'nrj8n.drift.apply',payload:{id:input.id,workflowId:row.workflow_id,patchDigest:row.patch_digest}});
+			return {id:input.id};
 		});
-		verifyPatchApprovalToken(expectedToken, input.patchApprovalToken);
-
-		if (input.applyAction === 'apply_live_mapping' && !input.humanApproved) {
-			throw new SchemaDriftError(
-				409,
-				'SCHEMA_DRIFT_APPROVAL_REQUIRED',
-				'Human approval is required before applying a live schema mapping patch.',
-			);
-		}
-
-		const nextStatus: SchemaDriftPayload['status'] =
-			input.applyAction === 'apply_live_mapping' ? 'healed' : 'dismissed';
-
-		const { result: updated } = await this.circuitBreaker.execute(
-			async () => {
-				const nextPayload: SchemaDriftPayload = {
-					...existing.payload,
-					status: nextStatus,
-					humanApproved: input.humanApproved,
-					cloudEvent: buildCloudEventEnvelope({
-						type: SCHEMA_DRIFT_EVENT_TYPE,
-						source: `/nrj8n/r03-schema-drift/${existing.payload.workflowId}`,
-						subject: id,
-						tenantId: principal.tenantId,
-						data: {
-							workflowId: existing.payload.workflowId,
-							triggerSource: existing.payload.triggerSource,
-							applyAction: input.applyAction,
-							humanApproved: input.humanApproved,
-							status: nextStatus,
-							proposedMappings: existing.payload.proposedMappings,
-							driftDigestSha256: existing.payload.driftDigestSha256,
-						},
-					}),
-				};
-
-				return await this.repo.updateWithOptimisticLock({
-					tenantId: principal.tenantId,
-					id,
-					expectedVersion: input.version,
-					payload: nextPayload,
-				});
-			},
-			async () => {
-				throw new SchemaDriftError(
-					503,
-					'SCHEMA_DRIFT_CIRCUIT_OPEN',
-					'Schema drift repository is temporarily unavailable.',
-				);
-			},
-		);
-
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F65',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
+		return dto(await this.required(p,input.id,'review'));
+	}
+	async apply(p:Principal,id:string){
+		const row=await this.required(p,id,'apply');
+		if(row.status==='healed')return dto(row);
+		if(row.status!=='approved'||!row.approval_id||!row.patch_digest)throw fail('DRIFT_APPROVAL_REQUIRED','Mapping not approved.');
+		const approval=await this.authority.readApproval(p,row.approval_id);
+		if(!approvalMatches(row,approval)||approval.id!==row.approval_id||approval.reviewerId!==row.reviewer_id)throw fail('DRIFT_APPROVAL_REVOKED','Approval is no longer valid.',403);
+		const receipt=await this.authority.applyMapping({tenantId:p.tenantId,workflowId:row.workflow_id,triggerSource:row.trigger_source,operationId:operation(id,'apply'),revision:row.revision,approvalId:row.approval_id,patchDigest:row.patch_digest,mappings:row.mappings_json});
+		if(!applyMatches(row,receipt))throw fail('DRIFT_APPLY_UNCONFIRMED','Mapping revision change not confirmed.',503);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f65.apply',idempotencyKey:id,request:{id,receiptId:receipt.receiptId,newRevision:receipt.newRevision}},async db=>{
+			const result=await db.query(`UPDATE ${table(db)} SET status='healed',apply_receipt=$3,new_revision=$4,version=version+1
+				WHERE tenant_id=$1 AND id=$2 AND status='approved' RETURNING id`,[p.tenantId,id,receipt.receiptId,receipt.newRevision]);
+			if(result.rowCount!==1){const current=await readRow(db,p,id,true);if(!current||current.apply_receipt!==receipt.receiptId||current.new_revision!==receipt.newRevision)throw fail('DRIFT_APPLY_CONFLICT','Conflicting apply evidence.');}
+			return {id};
 		});
-
-		return { record: updated, latencyMs };
+		return dto(await this.required(p,id,'apply'));
 	}
-
-	async remove(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F65',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
+	/** Topic-scoped worker; never claims unrelated F03/F57 events. */
+	async dispatch(p:Principal,kind:'pause'|'apply'){
+		scope(p);
+		const outbox=new PostgresNrj8nOutbox(this.db),topic='nrj8n.drift.'+kind;
+		const [event]=await outbox.claim(p.tenantId,1,30,topic);
+		if(!event)return null;
+		try{
+			const payload=z.object({id:Hex}).passthrough().parse(event.payload);
+			const result=kind==='pause'?await this.pause(p,payload.id):await this.apply(p,payload.id);
+			if(!await outbox.complete(p.tenantId,event.id,event.leaseId))throw fail('DRIFT_LEASE_LOST','Worker lease expired.');
+			return result;
+		}catch(error){
+			await outbox.retry(p.tenantId,event.id,event.leaseId,5);
+			throw error;
 		}
-		return { deleted, latencyMs };
 	}
-
-	formatSseSnapshot(records: ReadonlyArray<FeatureStateRow<SchemaDriftPayload>>): string {
-		const snapshot = {
-			count: records.length,
-			items: records.map((row) => ({
-				id: row.id,
-				tenantId: row.tenantId,
-				version: row.version,
-				workflowId: row.payload.workflowId,
-				triggerSource: row.payload.triggerSource,
-				breakingDriftDetected: row.payload.breakingDriftDetected,
-				missingFields: row.payload.missingFields,
-				unexpectedFields: row.payload.unexpectedFields,
-				proposedMappings: row.payload.proposedMappings,
-				status: row.payload.status,
-				humanApproved: row.payload.humanApproved,
-				driftDigestSha256: row.payload.driftDigestSha256,
-				updatedAt: row.updatedAt,
-			})),
-		};
-		return `event: schema-drift-snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
+	private async required(p:Principal,id:string,action:Action){
+		Hex.parse(id);scope(p);const row=await readRow(this.db,p,id);
+		if(!row)throw fail('DRIFT_NOT_FOUND','Observation not found.',404);
+		await authorized(this.authority,p,row.workflow_id,action);return row;
 	}
 }
