@@ -189,7 +189,7 @@ export function verifyHaltReceipt(
 		receipt.executionId !== executionId ||
 		receipt.tripId !== tripId ||
 		!uid(receipt.receiptId) ||
-		receipt.engineStopped !== true ||
+		!Object.is(receipt.engineStopped, true) ||
 		!int(trippedAtMs, 1, now) ||
 		!int(receipt.stoppedAtMs, trippedAtMs, now) ||
 		typeof receipt.alertDelivered !== 'boolean' ||

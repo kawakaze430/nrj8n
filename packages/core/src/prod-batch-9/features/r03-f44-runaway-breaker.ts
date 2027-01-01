@@ -183,7 +183,7 @@ async function findStep(db: SqlQueryExecutor, p: Principal, id: string, stepId: 
 }
 async function clockMs(db: SqlQueryExecutor) {
 	const res = await db.query<{ now_ms: string | number }>(
-		`SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS now_ms`,
+		'SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS now_ms',
 	);
 	const now = Number(res.rows[0]?.now_ms);
 	if (!Number.isSafeInteger(now) || now < 1) throw new Error('Database clock unavailable.');
