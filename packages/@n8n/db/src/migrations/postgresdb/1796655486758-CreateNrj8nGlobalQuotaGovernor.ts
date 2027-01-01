@@ -56,7 +56,7 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${groups}) OR EXISTS(SELECT 1 FROM ${requests}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Quota governor rollback blocked: preserve upstream request history.');
 		await runQuery(`DROP TABLE ${requests}`);
 		await runQuery(`DROP TABLE ${groups}`);

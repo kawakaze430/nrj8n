@@ -39,20 +39,16 @@ describe('F58 shared PostgreSQL upstream quota and receipt cooldown', () => {
 			agePriorityMs: 10000,
 		};
 		const authorizer: GovernorAuthorizer = async (p, ref, t) =>
-			Promise.resolve(
-				t === 'stripe' &&
-					((p.tenantId === a.tenantId && ref === credentialA) ||
-						(p.tenantId === b.tenantId && ref === credentialB)),
-			);
+			t === 'stripe' &&
+			((p.tenantId === a.tenantId && ref === credentialA) ||
+				(p.tenantId === b.tenantId && ref === credentialB));
 		const resolve: QuotaBindingProvider = async (p, ref, t) =>
-			Promise.resolve(
-				t === 'stripe'
-					? { tenantId: p.tenantId, credentialRef: ref, policy, highestPriorityRank: 0 }
-					: null,
-			);
+			t === 'stripe'
+				? { tenantId: p.tenantId, credentialRef: ref, policy, highestPriorityRank: 0 }
+				: null;
 		const receipts = new Map<string, GovernorReceipt>();
 		const readReceipt: GovernorReceiptProvider = async (_p, _r, _permit, id) =>
-			Promise.resolve(receipts.get(id) ?? null);
+			receipts.get(id) ?? null;
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
