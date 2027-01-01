@@ -16,8 +16,8 @@ export const LIVE_CANVAS_CRDT_EVENT_TYPE =
 
 export class LiveCanvasCrdtError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -158,14 +158,14 @@ export class LiveCanvasCrdtService {
 	}
 
 	async list(tenantId: string, limit = 50): Promise<FeatureStateRow<LiveCanvasCrdtPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit);
+		return await this.repo.listByTenant(tenantId, limit);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<LiveCanvasCrdtPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
@@ -184,7 +184,7 @@ export class LiveCanvasCrdtService {
 			resolved: c.resolved || resolvedSet.has(c.commentId),
 		}));
 
-		return this.repo.updateWithOptimisticLock({
+		return await this.repo.updateWithOptimisticLock({
 			tenantId: principal.tenantId,
 			id,
 			expectedVersion: input.version,
@@ -198,6 +198,6 @@ export class LiveCanvasCrdtService {
 	}
 
 	async remove(tenantId: string, id: string): Promise<boolean> {
-		return this.repo.deleteById(tenantId, id);
+		return await this.repo.deleteById(tenantId, id);
 	}
 }
