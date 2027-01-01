@@ -17,8 +17,8 @@ export const SSO_SCIM_AUDIT_EVENT_TYPE =
 
 export class SsoScimAuditError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -73,23 +73,23 @@ export interface SsoScimAuditPayload {
 	acsOrRedirectUri: string;
 	scimExternalId: string;
 	suspended: boolean;
-	rebacTuples: readonly RebacTuple[];
+	rebacTuples: ReadonlyArray<RebacTuple>;
 	propagationLatencyMs: number;
 	slaTargetMet: boolean;
 	degradedFallbackUsed: boolean;
-	auditChain: readonly ImmutableAuditEntry[];
+	auditChain: ReadonlyArray<ImmutableAuditEntry>;
 	auditChainHeadHash: string;
 	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 }
 
 export type RebacTuplePropagateFn = (
 	tenantId: string,
-	tuples: readonly RebacTuple[],
+	tuples: ReadonlyArray<RebacTuple>,
 ) => Promise<{ propagationLatencyMs: number }>;
 
 export function mapScimGroupsToRebacTuples(
 	tenantId: string,
-	groupMappings: readonly z.infer<typeof ScimGroupMappingSchema>[],
+	groupMappings: ReadonlyArray<z.infer<typeof ScimGroupMappingSchema>>,
 ): RebacTuple[] {
 	const tuples: RebacTuple[] = [];
 	const seen = new Set<string>();
@@ -111,7 +111,7 @@ export function mapScimGroupsToRebacTuples(
 }
 
 export function appendImmutableAuditEntry(
-	existingChain: readonly ImmutableAuditEntry[],
+	existingChain: ReadonlyArray<ImmutableAuditEntry>,
 	params: { action: string; actorId: string; detailsDigest: string; timestamp?: string },
 ): ImmutableAuditEntry {
 	const sequence = existingChain.length + 1;
@@ -135,7 +135,7 @@ export function appendImmutableAuditEntry(
 	};
 }
 
-export function verifyAuditChainIntegrity(chain: readonly ImmutableAuditEntry[]): boolean {
+export function verifyAuditChainIntegrity(chain: ReadonlyArray<ImmutableAuditEntry>): boolean {
 	if (chain.length === 0) {
 		return false;
 	}
@@ -193,7 +193,7 @@ export class SsoScimAuditService {
 		}>(
 			async () => {
 				if (this.propagateTuplesFn) {
-					return this.propagateTuplesFn(principal.tenantId, rebacTuples);
+					return await this.propagateTuplesFn(principal.tenantId, rebacTuples);
 				}
 				return { propagationLatencyMs: input.simulatedPropagationMs };
 			},
@@ -271,15 +271,15 @@ export class SsoScimAuditService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<SsoScimAuditPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<SsoScimAuditPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<SsoScimAuditPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
