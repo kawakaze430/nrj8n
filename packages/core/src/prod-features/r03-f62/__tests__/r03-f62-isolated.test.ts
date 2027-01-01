@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import * as FeatureModule from '../../prod-batch-13/features/r03-f62-streaming-iterator';
+import * as FeatureModule from '../../../prod-batch-13/features/r03-f62-streaming-iterator';
+
+const repositoryRoot = resolve(__dirname, '../../../../../..');
 
 describe('R03-F62 (streaming-iterator) isolated branch verification', () => {
 	it('exports domain schemas and service symbols cleanly', () => {
@@ -15,7 +17,7 @@ describe('R03-F62 (streaming-iterator) isolated branch verification', () => {
 
 	it('ships idempotent PostgreSQL migration DDL with tenant_id and version columns', () => {
 		const migrationPath = resolve(
-			process.cwd(),
+			repositoryRoot,
 			'packages/@n8n/db/src/migrations/postgres/177000016200-CreateNrj8nR03F62Table.sql',
 		);
 		const sql = readFileSync(migrationPath, 'utf8');
@@ -26,7 +28,7 @@ describe('R03-F62 (streaming-iterator) isolated branch verification', () => {
 
 	it('contains zero spoofable identity headers or toy hashes in feature module', () => {
 		const featurePath = resolve(
-			process.cwd(),
+			repositoryRoot,
 			'packages/core/src/prod-batch-13/features/r03-f62-streaming-iterator.ts',
 		);
 		const source = readFileSync(featurePath, 'utf8');
