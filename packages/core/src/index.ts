@@ -41,4 +41,16 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export * from './prod-batch-9/features/r03-f41-durable-execution';
-export {buildJournalEvent,verifyDurableJournal,journalHash,JOURNAL_GENESIS,normalizeDurablePlan,stepSigningBytes,verifyStepReceipt,type DurablePlan,type DurableStep,type JournalEvent,type StepReceipt} from './prod-batch-9/features/r03-f41-journal';
+export {
+	buildJournalEvent,
+	verifyDurableJournal,
+	journalHash,
+	JOURNAL_GENESIS,
+	normalizeDurablePlan,
+	stepSigningBytes,
+	verifyStepReceipt,
+	type DurablePlan,
+	type DurableStep,
+	type JournalEvent,
+	type StepReceipt,
+} from './prod-batch-9/features/r03-f41-journal';
