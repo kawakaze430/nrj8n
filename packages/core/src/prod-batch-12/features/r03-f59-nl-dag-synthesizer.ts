@@ -64,8 +64,8 @@ type CandidateEdge = z.infer<typeof CandidateEdgeSchema>;
 export interface NlDagSynthPayload {
 	prompt: string;
 	samplePayloadJson: string;
-	candidateNodes: ReadonlyArray<CandidateNode>;
-	candidateEdges: ReadonlyArray<CandidateEdge>;
+	candidateNodes: readonly CandidateNode[];
+	candidateEdges: readonly CandidateEdge[];
 	topologicalOrder: readonly string[];
 	connectedCredentials: readonly string[];
 	missingCredentials: readonly string[];
@@ -88,7 +88,7 @@ function validateSamplePayloadJson(rawJson: string): void {
 	}
 }
 
-function validateNodeExpressions(nodes: ReadonlyArray<CandidateNode>): void {
+function validateNodeExpressions(nodes: readonly CandidateNode[]): void {
 	for (const node of nodes) {
 		if (node.expression !== undefined && UNSAFE_EXPRESSION_PATTERN.test(node.expression)) {
 			throw new NlDagSynthesizerError(
@@ -101,8 +101,8 @@ function validateNodeExpressions(nodes: ReadonlyArray<CandidateNode>): void {
 }
 
 function validateDagAndSort(
-	nodes: ReadonlyArray<CandidateNode>,
-	edges: ReadonlyArray<CandidateEdge>,
+	nodes: readonly CandidateNode[],
+	edges: readonly CandidateEdge[],
 ): string[] {
 	const nodeIds = new Set<string>();
 	for (const node of nodes) {
@@ -170,7 +170,7 @@ function validateDagAndSort(
 }
 
 function computeMissingCredentials(
-	nodes: ReadonlyArray<CandidateNode>,
+	nodes: readonly CandidateNode[],
 	connectedCredentials: readonly string[],
 ): string[] {
 	const connectedSet = new Set<string>(connectedCredentials);
