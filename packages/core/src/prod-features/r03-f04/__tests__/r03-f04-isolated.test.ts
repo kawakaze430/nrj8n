@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { heuristicStructuredExtract, validateGroundedInference } from '../../../prod-batch-1/features/r03-f04-grounding';
-import { agentRequestDigest, openAgentData, sealAgentData } from '../../../prod-batch-1/features/r03-f04-sealed-data';
+import {
+	heuristicStructuredExtract,
+	validateGroundedInference,
+} from '../../../prod-batch-1/features/r03-f04-grounding';
+import {
+	agentRequestDigest,
+	openAgentData,
+	sealAgentData,
+} from '../../../prod-batch-1/features/r03-f04-sealed-data';
 import * as FeatureModule from '../../../prod-batch-1/features/r03-f04-langchain-mcp';
 
 const repositoryRoot = resolve(__dirname, '../../../../../..');
@@ -42,19 +49,41 @@ describe('R03-F04 (langchain-mcp) isolated branch verification', () => {
 describe('F04 exact grounding, encryption and strict request rules', () => {
 	it('extracts exact source spans and measures coverage instead of fixed confidence', () => {
 		const prompt = 'price: 42, city: "New Delhi", missing: \nname: Alice';
-		const result = heuristicStructuredExtract(prompt, ['price','city','missing','name','absent']);
+		const result = heuristicStructuredExtract(prompt, [
+			'price',
+			'city',
+			'missing',
+			'name',
+			'absent',
+		]);
 		expect(result.fields).toEqual({ price: '42', city: 'New Delhi', name: 'Alice' });
 		expect(result.confidence).toBe(0.6);
-		for (const span of result.spans) expect(prompt.slice(span.start, span.end)).toBe(result.fields[span.key]);
+		for (const span of result.spans)
+			expect(prompt.slice(span.start, span.end)).toBe(result.fields[span.key]);
 		expect(heuristicStructuredExtract('a: "unclosed', ['a']).fields).toEqual({});
 		expect(heuristicStructuredExtract('no evidence', ['city']).confidence).toBe(0);
 	});
 	it('rejects hallucinations, output schema violations and prototype keys', () => {
-		expect(() => validateGroundedInference('city: Delhi', ['city'], { fields: { city: 'Paris' }, confidence: 0.9 })).toThrow();
-		expect(() => validateGroundedInference('city: Delhi', ['city'], { fields: { extra: 'Delhi' }, confidence: 0.9 })).toThrow();
+		expect(() =>
+			validateGroundedInference('city: Delhi', ['city'], {
+				fields: { city: 'Paris' },
+				confidence: 0.9,
+			}),
+		).toThrow();
+		expect(() =>
+			validateGroundedInference('city: Delhi', ['city'], {
+				fields: { extra: 'Delhi' },
+				confidence: 0.9,
+			}),
+		).toThrow();
 		expect(() => heuristicStructuredExtract('x', ['__proto__'])).toThrow();
-		expect(() => heuristicStructuredExtract('x', ['x','x'])).toThrow();
-		expect(validateGroundedInference('city: Delhi', ['city','price'], { fields: { city: 'Delhi' }, confidence: 0.99 }).confidence).toBe(0.5);
+		expect(() => heuristicStructuredExtract('x', ['x', 'x'])).toThrow();
+		expect(
+			validateGroundedInference('city: Delhi', ['city', 'price'], {
+				fields: { city: 'Delhi' },
+				confidence: 0.99,
+			}).confidence,
+		).toBe(0.5);
 	});
 	it('binds ciphertext to tenant, actor, request identity and purpose', () => {
 		const key = 'ab'.repeat(32);
@@ -62,7 +91,11 @@ describe('F04 exact grounding, encryption and strict request rules', () => {
 		const data = sealAgentData(key, scope, 'prompt', 'secret');
 		expect(openAgentData(key, scope, 'prompt', data)).toBe('secret');
 		expect(data.ciphertext).not.toBe(sealAgentData(key, scope, 'prompt', 'secret').ciphertext);
-		for (const change of [{ tenantId: 'other' }, { actorId: 'other' }, { idempotencyKey: 'other' }]) {
+		for (const change of [
+			{ tenantId: 'other' },
+			{ actorId: 'other' },
+			{ idempotencyKey: 'other' },
+		]) {
 			expect(() => openAgentData(key, { ...scope, ...change }, 'prompt', data)).toThrow();
 		}
 		expect(() => openAgentData(key, scope, 'result', data)).toThrow();
@@ -70,8 +103,22 @@ describe('F04 exact grounding, encryption and strict request rules', () => {
 		expect(agentRequestDigest(key, 'one')).not.toBe(agentRequestDigest(key, 'two'));
 	});
 	it('does not allow callers to forge terminal results or traces', () => {
-		expect(FeatureModule.UpdateAgentRunSchema.safeParse({ version: 1, status: 'completed' }).success).toBe(false);
-		expect(FeatureModule.UpdateAgentRunSchema.safeParse({ version: 1, status: 'cancelled', toolTrace: [] }).success).toBe(false);
-		expect(FeatureModule.CreateAgentRunSchema.safeParse({ agentName: 'a', prompt: 'p', actorId: 'spoof' }).success).toBe(false);
+		expect(
+			FeatureModule.UpdateAgentRunSchema.safeParse({ version: 1, status: 'completed' }).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateAgentRunSchema.safeParse({
+				version: 1,
+				status: 'cancelled',
+				toolTrace: [],
+			}).success,
+		).toBe(false);
+		expect(
+			FeatureModule.CreateAgentRunSchema.safeParse({
+				agentName: 'a',
+				prompt: 'p',
+				actorId: 'spoof',
+			}).success,
+		).toBe(false);
 	});
 });

@@ -70,7 +70,8 @@ export class CreateNrj8nAgentRunState1796655486704 implements ReversibleMigratio
 			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
 		);
 		const data: unknown = rows[0]?.has_data;
-		if (typeof data !== 'boolean' || data) throw new Error('Agent run rollback blocked: preserve immutable encrypted history first.');
+		if (typeof data !== 'boolean' || data)
+			throw new Error('Agent run rollback blocked: preserve immutable encrypted history first.');
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f04_run_guard')}()`);
 	}
