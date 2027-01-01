@@ -53,22 +53,25 @@ describe('F58 shared PostgreSQL upstream quota and receipt cooldown', () => {
 		const receipts = new Map<string, GovernorReceipt>();
 		const readReceipt: GovernorReceiptProvider = async (_p, _r, _permit, id) =>
 			Promise.resolve(receipts.get(id) ?? null);
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const coordinator = new Nrj8nMutationCoordinator({
-					databaseType: source.options.type,
-					createRunner: () => source.createQueryRunner(),
-					tablePrefix: prefix,
-				});
+				databaseType: source.options.type,
+				createRunner: () => source.createQueryRunner(),
+				tablePrefix: prefix,
+			});
 			const service = new RateGovernorService(
 				db,
 				coordinator,
