@@ -1,8 +1,8 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nRebacRestrictions1796655486709 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const policies=escape.tableName('nrj8n_reliability_incidents_f09');
+export class CreateNrj8nRebacRestrictions1796655486709 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const policies = escape.tableName('nrj8n_reliability_incidents_f09');
 		await runQuery(`CREATE TABLE ${policies}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DENIED','REMOTE_REQUIRED')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -18,8 +18,10 @@ export class CreateNrj8nRebacRestrictions1796655486709 implements ReversibleMigr
 				((status='DENIED' AND payload_json->>'effect'='deny') OR(status='REMOTE_REQUIRED' AND payload_json->>'effect'='allow')) AND
 				NOT(payload_json ?| ARRAY['zedToken','evaluatedDecision','writeOperation']))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f09_policy_recent')} ON ${policies}(tenant_id,updated_at DESC)`);
-		const guard=escape.functionName('nrj8n_f09_policy_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f09_policy_recent')} ON ${policies}(tenant_id,updated_at DESC)`,
+		);
+		const guard = escape.functionName('nrj8n_f09_policy_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'ReBAC restriction deletion prohibited; revoke with deny'; END IF;
@@ -31,10 +33,13 @@ export class CreateNrj8nRebacRestrictions1796655486709 implements ReversibleMigr
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f09_policy_immutable_scope')} BEFORE UPDATE OR DELETE ON ${policies}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const policies=escape.tableName('nrj8n_reliability_incidents_f09');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${policies}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('ReBAC rollback blocked: retain tenant restrictions.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const policies = escape.tableName('nrj8n_reliability_incidents_f09');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${policies}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('ReBAC rollback blocked: retain tenant restrictions.');
 		await runQuery(`DROP TABLE ${policies}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f09_policy_guard')}()`);
 	}

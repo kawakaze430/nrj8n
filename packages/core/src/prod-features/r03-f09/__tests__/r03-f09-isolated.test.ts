@@ -37,24 +37,55 @@ describe('R03-F09 (authzed-rebac) isolated branch verification', () => {
 	});
 });
 
-describe('F09 fail-closed tenant permission checks',()=>{
-	const principal={tenantId:'tenant-a',actorId:'actor'},target={resourceType:'workflow',resourceId:'workflow-a',relation:'read'};
-	it('namespaces both sides and rejects arbitrary subjects or fake tokens',()=>{
-		const request=FeatureModule.buildScopedRebacRequest(principal,target);
-		const other=FeatureModule.buildScopedRebacRequest({...principal,tenantId:'tenant-b'},target);
+describe('F09 fail-closed tenant permission checks', () => {
+	const principal = { tenantId: 'tenant-a', actorId: 'actor' },
+		target = { resourceType: 'workflow', resourceId: 'workflow-a', relation: 'read' };
+	it('namespaces both sides and rejects arbitrary subjects or fake tokens', () => {
+		const request = FeatureModule.buildScopedRebacRequest(principal, target);
+		const other = FeatureModule.buildScopedRebacRequest(
+			{ ...principal, tenantId: 'tenant-b' },
+			target,
+		);
 		expect(request.resourceId).not.toBe(other.resourceId);
 		expect(request.subjectId).not.toBe(other.subjectId);
-		expect(FeatureModule.RebacTargetSchema.safeParse({...target,subjectId:'other'}).success).toBe(false);
-		expect(FeatureModule.CreateRebacPolicySchema.safeParse({...target,subjectId:'actor',effect:'allow',zedToken:'fake'}).success).toBe(false);
+		expect(
+			FeatureModule.RebacTargetSchema.safeParse({ ...target, subjectId: 'other' }).success,
+		).toBe(false);
+		expect(
+			FeatureModule.CreateRebacPolicySchema.safeParse({
+				...target,
+				subjectId: 'actor',
+				effect: 'allow',
+				zedToken: 'fake',
+			}).success,
+		).toBe(false);
 	});
-	it('allows only a fully consistent matching provider receipt, never a cached local allow',async()=>{
-		const remote:FeatureModule.RemoteRebacCheckFn=(request)=>Promise.resolve({request,permission:'HAS_PERMISSION',zedToken:'fixture-token'});
-		expect(await FeatureModule.evaluateRebac(principal,target,'allow',remote)).toMatchObject({decision:'ALLOW'});
-		expect(await FeatureModule.evaluateRebac(principal,target,'allow',null)).toMatchObject({decision:'DENY',degradedFallbackUsed:true});
-		expect(await FeatureModule.evaluateRebac(principal,target,'deny',remote)).toMatchObject({decision:'DENY'});
-		const outage:FeatureModule.RemoteRebacCheckFn=()=>Promise.reject(new Error('outage'));
-		expect(await FeatureModule.evaluateRebac(principal,target,'allow',outage)).toMatchObject({decision:'DENY',reason:'remote_unavailable'});
-		const mismatched:FeatureModule.RemoteRebacCheckFn=(request)=>Promise.resolve({request:{...request,tenantId:'other'},permission:'HAS_PERMISSION',zedToken:'fixture'});
-		expect(await FeatureModule.evaluateRebac(principal,target,'allow',mismatched)).toMatchObject({decision:'DENY',reason:'invalid_receipt'});
+	it('allows only a fully consistent matching provider receipt, never a cached local allow', async () => {
+		const remote: FeatureModule.RemoteRebacCheckFn = async (request) =>
+			Promise.resolve({ request, permission: 'HAS_PERMISSION', zedToken: 'fixture-token' });
+		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', remote)).toMatchObject({
+			decision: 'ALLOW',
+		});
+		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', null)).toMatchObject({
+			decision: 'DENY',
+			degradedFallbackUsed: true,
+		});
+		expect(await FeatureModule.evaluateRebac(principal, target, 'deny', remote)).toMatchObject({
+			decision: 'DENY',
+		});
+		const outage: FeatureModule.RemoteRebacCheckFn = async () => Promise.reject(new Error('outage'));
+		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', outage)).toMatchObject({
+			decision: 'DENY',
+			reason: 'remote_unavailable',
+		});
+		const mismatched: FeatureModule.RemoteRebacCheckFn = async (request) =>
+			Promise.resolve({
+				request: { ...request, tenantId: 'other' },
+				permission: 'HAS_PERMISSION',
+				zedToken: 'fixture',
+			});
+		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', mismatched)).toMatchObject(
+			{ decision: 'DENY', reason: 'invalid_receipt' },
+		);
 	});
 });
