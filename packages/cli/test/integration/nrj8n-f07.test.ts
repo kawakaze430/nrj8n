@@ -17,7 +17,7 @@ describe('F07 encrypted credential lifecycle and tenant isolation', () => {
 	it('stores only authenticated envelopes, deduplicates changes, rotates KEK and permanently revokes', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -25,30 +25,26 @@ describe('F07 encrypted credential lifecycle and tenant isolation', () => {
 			owner = { tenantId, actorId: 'owner' },
 			worker = { tenantId, actorId: 'worker' };
 		const authorize: VaultAuthorizer = async (p, provider, _id, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					provider === 'oauth' &&
-					(p.actorId === 'owner' ? action !== 'use' : p.actorId === 'worker' && action === 'use'),
-			);
+			p.tenantId === tenantId &&
+				provider === 'oauth' &&
+				(p.actorId === 'owner' ? action !== 'use' : p.actorId === 'worker' && action === 'use');
 		const firstKey = { id: 'key-v1', key: randomBytes(32) },
 			secondKey = { id: 'key-v2', key: randomBytes(32) };
 		let activeKey = firstKey,
 			available = true;
 		const keys: VaultKeyProvider = {
-			activeKey: async (tenant) =>
-				tenant === tenantId && available
-					? Promise.resolve(activeKey)
-					: Promise.reject(new Error('key provider unavailable')),
+			activeKey: async (tenant) => {
+				if (tenant !== tenantId || !available) throw new Error('key provider unavailable');
+				return activeKey;
+			},
 			resolveKey: async (tenant, id) =>
-				Promise.resolve(
-					tenant === tenantId && available
-						? id === firstKey.id
-							? firstKey
-							: id === secondKey.id
-								? secondKey
-								: null
-						: null,
-				),
+				tenant === tenantId && available
+					? id === firstKey.id
+						? firstKey
+						: id === secondKey.id
+							? secondKey
+							: null
+					: null,
 		};
 		const db = createNrj8nQueryExecutor(
 			{
