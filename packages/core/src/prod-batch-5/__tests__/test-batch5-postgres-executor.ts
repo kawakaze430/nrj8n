@@ -45,7 +45,7 @@ export class TestBatch5PostgresExecutor extends TestPostgresSqlExecutor {
 		}
 	}
 
-	public override async query<T extends Record<string, unknown> = Record<string, unknown>>(
+	override async query<T extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<T>> {
