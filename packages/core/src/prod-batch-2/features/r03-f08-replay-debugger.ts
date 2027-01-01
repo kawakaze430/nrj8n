@@ -72,8 +72,8 @@ export interface CreateReplayJobResult {
 }
 
 export class ReplayDebuggerError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message?: string) {
 		super(message ?? code);
@@ -109,7 +109,7 @@ export class ReplayDebuggerService {
 		this.isolateReplayFn = options.isolateReplayFn ?? (async () => undefined);
 	}
 
-	public async create(
+	async create(
 		principal: ReplayDebuggerPrincipal,
 		idempotencyKey: string,
 		input: CreateReplayJobInput,
@@ -200,22 +200,22 @@ export class ReplayDebuggerService {
 		};
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit?: number,
 		offset?: number,
-	): Promise<readonly FeatureStateRow<ReplayDebuggerPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<ReplayDebuggerPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<ReplayDebuggerPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: ReplayDebuggerPrincipal,
 		id: string,
 		input: UpdateReplayJobInput,
@@ -327,7 +327,7 @@ export class ReplayDebuggerService {
 		return updated;
 	}
 
-	public async remove(principal: ReplayDebuggerPrincipal, id: string): Promise<boolean> {
+	async remove(principal: ReplayDebuggerPrincipal, id: string): Promise<boolean> {
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
 			await this.ledger.append({
