@@ -66,7 +66,7 @@ export class CreateNrj8nStripeEvidence1796655486720 implements ReversibleMigrati
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${meters}) OR EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${invoices}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Billing rollback blocked: preserve Stripe evidence.');
 		for (const t of [invoices, events, meters]) await runQuery(`DROP TABLE ${t}`);
 		for (const name of [

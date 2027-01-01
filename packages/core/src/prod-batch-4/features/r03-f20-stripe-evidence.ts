@@ -43,7 +43,13 @@ function expandable(value: unknown, prefix: string) {
 	const candidate = typeof value === 'string' ? value : record(value)?.id;
 	return id(candidate, prefix) ? candidate : null;
 }
-function validSignatureInput(raw: Buffer, header: string, secrets: readonly string[], nowSeconds: number, toleranceSeconds: number) {
+function validSignatureInput(
+	raw: Buffer,
+	header: string,
+	secrets: readonly string[],
+	nowSeconds: number,
+	toleranceSeconds: number,
+) {
 	return !(
 		!Buffer.isBuffer(raw) ||
 		raw.length < 1 ||
@@ -101,7 +107,7 @@ export function verifyStripeWebhookSignature(
 	}
 	return matched;
 }
-function readStripeEnvelope(raw:Buffer,profile:StripeEndpointProfile,nowSeconds:number){
+function readStripeEnvelope(raw: Buffer, profile: StripeEndpointProfile, nowSeconds: number) {
 	const decoded = new TextDecoder('utf-8', { fatal: true }).decode(raw),
 		event = record(JSON.parse(decoded));
 	if (
@@ -117,9 +123,9 @@ function readStripeEnvelope(raw:Buffer,profile:StripeEndpointProfile,nowSeconds:
 			: event.account !== profile.connectedAccountId)
 	)
 		throw new Error('Invalid Stripe event envelope.');
-	return {event, eventId:event.id, eventType:event.type, createdSeconds:event.created};
+	return { event, eventId: event.id, eventType: event.type, createdSeconds: event.created };
 }
-function readInvoiceSnapshot(event:Record<string,unknown>,profile:StripeEndpointProfile){
+function readInvoiceSnapshot(event: Record<string, unknown>, profile: StripeEndpointProfile) {
 	const invoice = record(record(event.data)?.object);
 	if (
 		!invoice ||
@@ -135,7 +141,16 @@ function readInvoiceSnapshot(event:Record<string,unknown>,profile:StripeEndpoint
 		!int(invoice.period_end, invoice.period_start, Number.MAX_SAFE_INTEGER)
 	)
 		throw new Error('Invalid invoice snapshot.');
-	return {invoice,invoiceId:invoice.id,currency:invoice.currency,amountDueMinor:invoice.amount_due,amountPaidMinor:invoice.amount_paid,totalMinor:invoice.total,periodStart:invoice.period_start,periodEnd:invoice.period_end};
+	return {
+		invoice,
+		invoiceId: invoice.id,
+		currency: invoice.currency,
+		amountDueMinor: invoice.amount_due,
+		amountPaidMinor: invoice.amount_paid,
+		totalMinor: invoice.total,
+		periodStart: invoice.period_start,
+		periodEnd: invoice.period_end,
+	};
 }
 /** Normalize only supported invoice snapshot events from a pinned webhook
  * endpoint API version. Customer metadata and raw invoice text are discarded. */
@@ -144,7 +159,11 @@ export function parseStripeInvoiceEvidence(
 	profile: StripeEndpointProfile,
 	nowSeconds = Math.floor(Date.now() / 1000),
 ): StripeInvoiceEvidence | null {
-	const {event,eventId,eventType,createdSeconds}=readStripeEnvelope(raw,profile,nowSeconds);
+	const { event, eventId, eventType, createdSeconds } = readStripeEnvelope(
+		raw,
+		profile,
+		nowSeconds,
+	);
 	const supported = [
 		'invoice.finalized',
 		'invoice.paid',
@@ -153,7 +172,8 @@ export function parseStripeInvoiceEvidence(
 		'invoice.marked_uncollectible',
 	];
 	if (!supported.includes(eventType)) return null;
-	const snapshot=readInvoiceSnapshot(event,profile);const {invoice}=snapshot;
+	const snapshot = readInvoiceSnapshot(event, profile);
+	const { invoice } = snapshot;
 	const customerId = expandable(invoice.customer, 'cus_');
 	const legacy = expandable(invoice.subscription, 'sub_');
 	const parent = record(invoice.parent),
@@ -205,7 +225,7 @@ export function parseStripeInvoiceEvidence(
 	};
 }
 const terminal = (state: InvoiceState) => state === 'paid' || state === 'void';
-function assertInvoiceIdentity(current:StripeInvoiceEvidence,next:StripeInvoiceEvidence){
+function assertInvoiceIdentity(current: StripeInvoiceEvidence, next: StripeInvoiceEvidence) {
 	if (
 		current.accountKey !== next.accountKey ||
 		current.livemode !== next.livemode ||
@@ -225,7 +245,7 @@ export function projectInvoice(
 ): InvoiceProjection {
 	if (!previous) return { invoice: next, reviewRequired: false };
 	const current = previous.invoice;
-	assertInvoiceIdentity(current,next);
+	assertInvoiceIdentity(current, next);
 	if (previous.reviewRequired) return previous;
 	if (terminal(current.state)) {
 		if (terminal(next.state) && next.state !== current.state)

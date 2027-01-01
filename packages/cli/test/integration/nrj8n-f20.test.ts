@@ -133,8 +133,9 @@ describe('F20 actual durable Stripe billing evidence without external charges', 
 		});
 		validPrice = true;
 		const attempts = await Promise.all(
-			Array.from({ length: 12 }, async (_, i) => await
-				service.create(i % 2 ? owner : other, 'intent-' + i, input),
+			Array.from(
+				{ length: 12 },
+				async (_, i) => await service.create(i % 2 ? owner : other, 'intent-' + i, input),
 			),
 		);
 		expect(attempts.filter((x) => !x.result.eventDeduplicated)).toHaveLength(1);
