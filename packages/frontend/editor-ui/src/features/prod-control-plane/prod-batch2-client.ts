@@ -261,7 +261,7 @@ export class ProdBatch2Client {
 	constructor(options: ProdBatch2ClientOptions = {}) {
 		this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
 		this.auth = { ...(options.auth ?? {}) };
-		this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+		this.fetchFn = options.fetchFn ?? (async (input, init) => await globalThis.fetch(input, init));
 	}
 
 	setAuth(auth: ProdBatch2AuthConfig): void {
@@ -381,7 +381,7 @@ export class ProdBatch2Client {
 		const query = searchParams.toString();
 		const url = query.length > 0 ? `${this.getEndpoint(slug)}?${query}` : this.getEndpoint(slug);
 
-		return this.executeRequest<ControlPlaneRecord[]>(
+		return await this.executeRequest<ControlPlaneRecord[]>(
 			url,
 			{
 				method: 'GET',
@@ -404,7 +404,7 @@ export class ProdBatch2Client {
 			config: input.config ?? {},
 		};
 
-		return this.executeRequest<ControlPlaneRecord>(
+		return await this.executeRequest<ControlPlaneRecord>(
 			this.getEndpoint(slug),
 			{
 				method: 'POST',
@@ -437,7 +437,7 @@ export class ProdBatch2Client {
 			payload.config = input.config;
 		}
 
-		return this.executeRequest<ControlPlaneRecord>(
+		return await this.executeRequest<ControlPlaneRecord>(
 			url,
 			{
 				method: 'PATCH',
@@ -457,7 +457,7 @@ export class ProdBatch2Client {
 	): Promise<NormalizedApiResult<DeleteRecordResult>> {
 		const url = `${this.getEndpoint(slug)}/${encodeURIComponent(id)}`;
 
-		return this.executeRequest<DeleteRecordResult>(
+		return await this.executeRequest<DeleteRecordResult>(
 			url,
 			{
 				method: 'DELETE',
