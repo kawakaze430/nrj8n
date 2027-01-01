@@ -40,4 +40,23 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { TamperEvidentAuditService,GENESIS_AUDIT_HASH,auditSigningBytes,chainAuditEntry,verifyAuditChain,auditMerkleRoot,auditRetentionUntil,buildAuditManifest,packetSigningBytes,verifyAuditPacket,verifySourceAudit,type AuditAuthority,type AuditExporter,type AuditEvent,type SignedAuditEvent,type ChainedAuditEntry,type SignedAuditPacket,type AuditPacketManifest } from './prod-batch-14/features/r03-f70-tamper-evident-audit';
+export {
+	TamperEvidentAuditService,
+	GENESIS_AUDIT_HASH,
+	auditSigningBytes,
+	chainAuditEntry,
+	verifyAuditChain,
+	auditMerkleRoot,
+	auditRetentionUntil,
+	buildAuditManifest,
+	packetSigningBytes,
+	verifyAuditPacket,
+	verifySourceAudit,
+	type AuditAuthority,
+	type AuditExporter,
+	type AuditEvent,
+	type SignedAuditEvent,
+	type ChainedAuditEntry,
+	type SignedAuditPacket,
+	type AuditPacketManifest,
+} from './prod-batch-14/features/r03-f70-tamper-evident-audit';

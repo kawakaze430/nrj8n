@@ -1,8 +1,10 @@
-import type {MigrationContext,ReversibleMigration} from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nAuditChain1796655486770 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const entries=escape.tableName('nrj8n_audit_entries_f70'),heads=escape.tableName('nrj8n_audit_heads_f70'),packets=escape.tableName('nrj8n_tamper_evident_audit_f70');
+export class CreateNrj8nAuditChain1796655486770 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const entries = escape.tableName('nrj8n_audit_entries_f70'),
+			heads = escape.tableName('nrj8n_audit_heads_f70'),
+			packets = escape.tableName('nrj8n_tamper_evident_audit_f70');
 		await runQuery(`CREATE TABLE ${entries}(
 			tenant_id TEXT NOT NULL,sequence BIGINT NOT NULL CHECK(sequence>0),source TEXT NOT NULL,event_id TEXT NOT NULL,
 			event_digest CHAR(64) NOT NULL CHECK(event_digest~'^[a-f0-9]{64}$'),prev_hash CHAR(64) NOT NULL CHECK(prev_hash~'^[a-f0-9]{64}$'),
@@ -30,10 +32,18 @@ export class CreateNrj8nAuditChain1796655486770 implements ReversibleMigration{
 				receipt_json->>'merkleRoot'=packet_json->'manifest'->>'merkleRoot' AND (receipt_json->>'retainUntilMs')::bigint>=retain_until_ms AND
 				receipt_json->>'objectLockMode'='COMPLIANCE' AND (receipt_json->>'immutableVerified')::boolean AND (receipt_json->>'accepted')::boolean)) IS TRUE)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f70_packet_tenant')} ON ${packets}(tenant_id,created_at DESC)`);
-		const entryGuard=escape.functionName('nrj8n_f70_entry_guard'),headGuard=escape.functionName('nrj8n_f70_head_guard'),packetGuard=escape.functionName('nrj8n_f70_packet_guard');
-		await runQuery(`CREATE FUNCTION ${entryGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Audit source history is immutable'; END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_entry_immutable')} BEFORE UPDATE OR DELETE ON ${entries} FOR EACH ROW EXECUTE FUNCTION ${entryGuard}()`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f70_packet_tenant')} ON ${packets}(tenant_id,created_at DESC)`,
+		);
+		const entryGuard = escape.functionName('nrj8n_f70_entry_guard'),
+			headGuard = escape.functionName('nrj8n_f70_head_guard'),
+			packetGuard = escape.functionName('nrj8n_f70_packet_guard');
+		await runQuery(
+			`CREATE FUNCTION ${entryGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Audit source history is immutable'; END; $$`,
+		);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_entry_immutable')} BEFORE UPDATE OR DELETE ON ${entries} FOR EACH ROW EXECUTE FUNCTION ${entryGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${headGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Audit head is immutable'; END IF;
 			IF NEW.tenant_id<>OLD.tenant_id OR NEW.last_sequence<>OLD.last_sequence+1 OR NOT EXISTS(SELECT 1 FROM ${entries}
@@ -41,20 +51,30 @@ export class CreateNrj8nAuditChain1796655486770 implements ReversibleMigration{
 				THEN RAISE EXCEPTION 'Audit head must append the actual chained entry'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_head_append')} BEFORE UPDATE OR DELETE ON ${heads} FOR EACH ROW EXECUTE FUNCTION ${headGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_head_append')} BEFORE UPDATE OR DELETE ON ${heads} FOR EACH ROW EXECUTE FUNCTION ${headGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${packetGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Audit packet history is immutable'; END IF;
 			IF (to_jsonb(NEW)-ARRAY['status','receipt_json','updated_at']) IS DISTINCT FROM (to_jsonb(OLD)-ARRAY['status','receipt_json','updated_at'])
 				OR OLD.status<>'sealed' OR NEW.status<>'exported' THEN RAISE EXCEPTION 'Invalid audit packet evidence transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_packet_immutable')} BEFORE UPDATE OR DELETE ON ${packets} FOR EACH ROW EXECUTE FUNCTION ${packetGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f70_packet_immutable')} BEFORE UPDATE OR DELETE ON ${packets} FOR EACH ROW EXECUTE FUNCTION ${packetGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const entries=escape.tableName('nrj8n_audit_entries_f70'),heads=escape.tableName('nrj8n_audit_heads_f70'),packets=escape.tableName('nrj8n_tamper_evident_audit_f70');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${entries}) OR EXISTS(SELECT 1 FROM ${heads}) OR EXISTS(SELECT 1 FROM ${packets}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Audit rollback blocked: preserve compliance evidence.');
-		for(const t of [packets,heads,entries])await runQuery(`DROP TABLE ${t}`);
-		for(const f of ['nrj8n_f70_packet_guard','nrj8n_f70_head_guard','nrj8n_f70_entry_guard'])await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const entries = escape.tableName('nrj8n_audit_entries_f70'),
+			heads = escape.tableName('nrj8n_audit_heads_f70'),
+			packets = escape.tableName('nrj8n_tamper_evident_audit_f70');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${entries}) OR EXISTS(SELECT 1 FROM ${heads}) OR EXISTS(SELECT 1 FROM ${packets}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Audit rollback blocked: preserve compliance evidence.');
+		for (const t of [packets, heads, entries]) await runQuery(`DROP TABLE ${t}`);
+		for (const f of ['nrj8n_f70_packet_guard', 'nrj8n_f70_head_guard', 'nrj8n_f70_entry_guard'])
+			await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
 	}
 }
