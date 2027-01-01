@@ -22,7 +22,7 @@ describe('F03 PostgreSQL approval transaction', () => {
 	it('deduplicates creation, enforces assignments and merges concurrent distinct approval deltas', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID();
@@ -38,11 +38,9 @@ describe('F03 PostgreSQL approval transaction', () => {
 		// Trusted test authorization fixture. Production must bind the equivalent
 		// callback to actual project/workflow ACL and active approver membership.
 		const authorize: HitlWorkflowAuthorizer = async (_db, principal, workflowId, approvers) =>
-			Promise.resolve(
-				principal.tenantId === tenantId &&
-					workflowId === 'owned-workflow' &&
-					approvers.every((id) => ['reviewer-a', 'reviewer-b'].includes(id)),
-			);
+			principal.tenantId === tenantId &&
+				workflowId === 'owned-workflow' &&
+				approvers.every((id) => ['reviewer-a', 'reviewer-b'].includes(id));
 		const input = {
 			workflowId: 'owned-workflow',
 			nodeId: 'pause-node',
