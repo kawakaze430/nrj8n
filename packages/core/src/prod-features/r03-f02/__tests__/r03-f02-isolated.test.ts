@@ -72,7 +72,9 @@ function setup() {
 		const old = rows.get(id);
 		if (old) return Promise.resolve({ record: old, deduplicated: true });
 		const record: Row = {
-			...params, id, version: 1,
+			...params,
+			id,
+			version: 1,
 			createdAt: '2027-01-01T00:00:00.000Z',
 			updatedAt: '2027-01-01T00:00:00.000Z',
 		};
@@ -103,8 +105,12 @@ describe('F02 durable signed CloudEvent state', () => {
 		expect(transport).not.toHaveBeenCalled();
 		const { envelope, hmacSignatureHex } = result.record.payload;
 		expect(service.verifyEnvelopeSignature(envelope, hmacSignatureHex)).toBe(true);
-		expect(service.verifyEnvelopeSignature({ ...envelope, tenantid: 'other' }, hmacSignatureHex)).toBe(false);
-		expect(service.verifyEnvelopeSignature({ ...envelope, data: { count: 2 } }, hmacSignatureHex)).toBe(false);
+		expect(
+			service.verifyEnvelopeSignature({ ...envelope, tenantid: 'other' }, hmacSignatureHex),
+		).toBe(false);
+		expect(
+			service.verifyEnvelopeSignature({ ...envelope, data: { count: 2 } }, hmacSignatureHex),
+		).toBe(false);
 	});
 
 	it('returns the original event identity on replay and rejects changed data', async () => {
@@ -114,20 +120,23 @@ describe('F02 durable signed CloudEvent state', () => {
 		expect(replay.deduplicated).toBe(true);
 		expect(replay.record.payload.envelope.id).toBe(first.record.payload.envelope.id);
 		expect(ledger.append).toHaveBeenCalledTimes(1);
-		await expect(service.create(principal, 'same', { ...input, data: { count: 2 } }))
-			.rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(
+			service.create(principal, 'same', { ...input, data: { count: 2 } }),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 	});
 
 	it('rejects caller-forged delivery transitions, pending deletion and non-finite data', async () => {
 		const { service } = setup();
 		const { record } = await service.create(principal, 'state', input);
-		await expect(service.update(principal, record.id, { version: 1, status: 'delivered' }))
-			.rejects.toMatchObject({ code: 'DELIVERY_LEASE_REQUIRED' });
+		await expect(
+			service.update(principal, record.id, { version: 1, status: 'delivered' }),
+		).rejects.toMatchObject({ code: 'DELIVERY_LEASE_REQUIRED' });
 		await expect(service.remove(principal, record.id)).rejects.toMatchObject({
 			code: 'EVENT_DELIVERY_PENDING',
 		});
-		await expect(service.create(principal, 'bad', { ...input, data: { value: Infinity } }))
-			.rejects.toMatchObject({ code: 'INVALID_EVENT_DATA' });
+		await expect(
+			service.create(principal, 'bad', { ...input, data: { value: Infinity } }),
+		).rejects.toMatchObject({ code: 'INVALID_EVENT_DATA' });
 		expect(await service.getById('tenant-b', record.id)).toBeNull();
 	});
 });

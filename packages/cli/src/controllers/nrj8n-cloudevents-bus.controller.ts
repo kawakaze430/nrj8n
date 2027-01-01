@@ -88,9 +88,10 @@ export class Nrj8nCloudEventsBusController {
 
 	private async admit(projectId: string, bucket: string, res: Response) {
 		await this.withExecutor(async (db) => {
-			const limits = bucket === 'f02:stream'
-				? { capacity: 5, refillPerSecond: 0.2 }
-				: { capacity: 60, refillPerSecond: 1 };
+			const limits =
+				bucket === 'f02:stream'
+					? { capacity: 5, refillPerSecond: 0.2 }
+					: { capacity: 60, refillPerSecond: 1 };
 			const decision = await new PostgresTenantRateLimiter(db, limits).consume(projectId, bucket);
 			if (!decision.allowed) {
 				res.setHeader('Retry-After', String(decision.retryAfterSeconds));
@@ -100,11 +101,12 @@ export class Nrj8nCloudEventsBusController {
 	}
 
 	private async findEvent(projectId: string, jobId: string) {
-		return await this.withExecutor(async (db) =>
-			await new PostgresFeatureStateRepository<CloudEventsBusPayload>(
-				db,
-				'nrj8n_core_f02_state_f02',
-			).findById(projectId, jobId),
+		return await this.withExecutor(
+			async (db) =>
+				await new PostgresFeatureStateRepository<CloudEventsBusPayload>(
+					db,
+					'nrj8n_core_f02_state_f02',
+				).findById(projectId, jobId),
 		);
 	}
 
@@ -160,7 +162,10 @@ export class Nrj8nCloudEventsBusController {
 		await this.requireProject(req, projectId);
 		await this.admit(projectId, 'f02:read', res);
 		return await this.withExecutor(async (db) => {
-			const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(db, 'nrj8n_core_f02_state_f02');
+			const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
+				db,
+				'nrj8n_core_f02_state_f02',
+			);
 			return { entries: (await repo.listByTenant(projectId, 50)).map(publicEvent), limit: 50 };
 		});
 	}

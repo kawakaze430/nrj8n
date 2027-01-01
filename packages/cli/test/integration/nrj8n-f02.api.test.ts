@@ -41,12 +41,15 @@ const route = (projectId: string) => `/nrj8n/projects/${projectId}/cloudevents-c
 describe('F02 native transactional CloudEvents bus', () => {
 	it('enforces project authorization and rejects spoofed tenant headers', async () => {
 		const [member, stranger, owner] = await Promise.all([
-			createMember(), createMember(), createOwner(),
+			createMember(),
+			createMember(),
+			createOwner(),
 		]);
 		const project = await createTeamProject(undefined, member);
 		expect((await testServer.authlessAgent.get(route(project.id))).status).toBe(401);
 		expect((await testServer.authAgentFor(stranger).get(route(project.id))).status).toBe(403);
-		const spoofed = await testServer.authAgentFor(owner)
+		const spoofed = await testServer
+			.authAgentFor(owner)
 			.get(route(project.id))
 			.set('x-tenant-id', 'spoofed');
 		expect(spoofed.status).toBe(403);
@@ -55,7 +58,8 @@ describe('F02 native transactional CloudEvents bus', () => {
 	it('commits one signed event and outbox, retries through a real lease and streams actual delivery', async () => {
 		const owner = await createOwner();
 		const [project, other] = await Promise.all([
-			createTeamProject(undefined, owner), createTeamProject(undefined, owner),
+			createTeamProject(undefined, owner),
+			createTeamProject(undefined, owner),
 		]);
 		const agent = testServer.authAgentFor(owner);
 		const dataSource = Container.get(DataSource);
@@ -68,18 +72,23 @@ describe('F02 native transactional CloudEvents bus', () => {
 			return;
 		}
 		const responses = await Promise.all(
-			Array.from({ length: 4 }, async () =>
-				await testServer.authAgentFor(owner)
-					.post(route(project.id))
-					.set('Idempotency-Key', 'one')
-					.send(input),
+			Array.from(
+				{ length: 4 },
+				async () =>
+					await testServer
+						.authAgentFor(owner)
+						.post(route(project.id))
+						.set('Idempotency-Key', 'one')
+						.send(input),
 			),
 		);
 		expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
 		expect(responses.filter((response) => response.status === 200)).toHaveLength(3);
 		const jobId = String(responses[0].body.data.jobId);
 		expect(new Set(responses.map((response) => response.body.data.jobId)).size).toBe(1);
-		const conflict = await agent.post(route(project.id)).set('Idempotency-Key', 'one')
+		const conflict = await agent
+			.post(route(project.id))
+			.set('Idempotency-Key', 'one')
 			.send({ ...input, data: { count: 2 } });
 		expect(conflict.status).toBe(409);
 		const queued = await agent.get(`${route(project.id)}/${jobId}`);
@@ -111,21 +120,27 @@ describe('F02 native transactional CloudEvents bus', () => {
 			prefix,
 		);
 		const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
-			db, 'nrj8n_core_f02_state_f02',
+			db,
+			'nrj8n_core_f02_state_f02',
 		);
 		const ledger = new PostgresUsageLedgerRepository(db);
 		const bus = new CloudEventsBusService({ repo, ledger, signingSecret: secret });
 		await new PostgresNrj8nOutbox(db).enqueue({
-			tenantId: project.id, eventKey: 'other-intent', topic: 'unrelated-topic', payload: { unrelated: true },
+			tenantId: project.id,
+			eventKey: 'other-intent',
+			topic: 'unrelated-topic',
+			payload: { unrelated: true },
 		});
 		const claims = await claimCloudEventsDeliveryBatch(db, project.id, 10, 30);
 		expect(claims).toHaveLength(1);
 		expect(claims[0].payload).toMatchObject({ jobId });
 		const lease = { outboxId: claims[0].id, leaseId: claims[0].leaseId, jobId };
-		await expect(recordCloudEventDelivery(coordinator, { ...worker, tenantId: other.id }, lease, 'delivered'))
-			.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
-		await expect(recordCloudEventDelivery(coordinator, worker, { ...lease, jobId: 'other-job' }, 'delivered'))
-			.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
+		await expect(
+			recordCloudEventDelivery(coordinator, { ...worker, tenantId: other.id }, lease, 'delivered'),
+		).rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
+		await expect(
+			recordCloudEventDelivery(coordinator, worker, { ...lease, jobId: 'other-job' }, 'delivered'),
+		).rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
 		const retry = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
 		expect(retry.result).toMatchObject({ status: 'retrying', deliveryAttempts: 1 });
 		const replay = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
@@ -133,7 +148,10 @@ describe('F02 native transactional CloudEvents bus', () => {
 		await sleep(1100);
 		let delivered = 0;
 		const result = await dispatchCloudEventsBatch(
-			db, coordinator, worker, secret,
+			db,
+			coordinator,
+			worker,
+			secret,
 			async (envelope, signature, context) => {
 				expect(context.jobId).toBe(jobId);
 				expect(context.attempt).toBe(2);
@@ -145,7 +163,12 @@ describe('F02 native transactional CloudEvents bus', () => {
 		expect(delivered).toBe(1);
 		expect(result[0].result).toMatchObject({ status: 'delivered', deliveryAttempts: 2 });
 		expect(await ledger.listByTenant(project.id)).toHaveLength(3);
-		const unrelated = await new PostgresNrj8nOutbox(db).claim(project.id, 10, 30, 'unrelated-topic');
+		const unrelated = await new PostgresNrj8nOutbox(db).claim(
+			project.id,
+			10,
+			30,
+			'unrelated-topic',
+		);
 		expect(unrelated).toHaveLength(1);
 
 		const progress = await agent.get(`${route(project.id)}/${jobId}/progress`);

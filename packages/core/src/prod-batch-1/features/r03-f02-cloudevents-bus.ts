@@ -24,7 +24,12 @@ import {
 export const CLOUD_EVENTS_DELIVERY_TOPIC = 'nrj8n.cloudevents.publish';
 
 export const CreateCloudEventPublishSchema = z.strictObject({
-	eventType: z.string().trim().min(3).max(200).regex(/^[A-Za-z0-9_.-]+$/),
+	eventType: z
+		.string()
+		.trim()
+		.min(3)
+		.max(200)
+		.regex(/^[A-Za-z0-9_.-]+$/),
 	source: z.string().trim().min(1).max(256),
 	subject: z.string().trim().min(1).max(256),
 	targetChannel: z
@@ -53,7 +58,11 @@ export interface CloudEventsBusPayload {
 }
 
 export class CloudEventsBusError extends Error {
-	constructor(readonly statusCode: number, readonly code: string, message: string) {
+	constructor(
+		readonly statusCode: number,
+		readonly code: string,
+		message: string,
+	) {
 		super(message);
 		this.name = 'CloudEventsBusError';
 	}
@@ -93,12 +102,7 @@ function normalizeInput(rawInput: CreateCloudEventInput) {
 }
 
 function validateScope(principal: Principal, key: string): void {
-	if (
-		!principal.tenantId.trim() ||
-		!principal.actorId.trim() ||
-		!key.trim() ||
-		key.length > 256
-	) {
+	if (!principal.tenantId.trim() || !principal.actorId.trim() || !key.trim() || key.length > 256) {
 		throw new CloudEventsBusError(
 			400,
 			'INVALID_EVENT_SCOPE',
@@ -153,7 +157,11 @@ export class CloudEventsBusService {
 				'The key already identifies another event.',
 			);
 		}
-		return { record, deduplicated: true, degradedFallbackUsed: record.payload.degradedFallbackUsed };
+		return {
+			record,
+			deduplicated: true,
+			degradedFallbackUsed: record.payload.degradedFallbackUsed,
+		};
 	}
 
 	async create(principal: Principal, idempotencyKey: string, rawInput: CreateCloudEventInput) {
@@ -217,11 +225,7 @@ export class CloudEventsBusService {
 	}
 
 	/** Delivery transitions require an actual leased worker result; this operation only acknowledges delivery. */
-	async update(
-		principal: Principal,
-		id: string,
-		rawInput: z.input<typeof UpdateCloudEventSchema>,
-	) {
+	async update(principal: Principal, id: string, rawInput: z.input<typeof UpdateCloudEventSchema>) {
 		const startedAt = Date.now();
 		const input = UpdateCloudEventSchema.parse(rawInput);
 		const existing = await this.repo.findById(principal.tenantId, id);
@@ -229,7 +233,8 @@ export class CloudEventsBusService {
 		if (
 			existing.status !== 'delivered' ||
 			input.status !== 'acknowledged' ||
-			(input.deliveryAttempt !== undefined && input.deliveryAttempt !== existing.payload.deliveryAttempts)
+			(input.deliveryAttempt !== undefined &&
+				input.deliveryAttempt !== existing.payload.deliveryAttempts)
 		) {
 			throw new CloudEventsBusError(
 				409,
@@ -342,7 +347,12 @@ export async function claimCloudEventsDeliveryBatch(
 	limit = 10,
 	leaseSeconds = 30,
 ) {
-	return await new PostgresNrj8nOutbox(db).claim(tenantId, limit, leaseSeconds, CLOUD_EVENTS_DELIVERY_TOPIC);
+	return await new PostgresNrj8nOutbox(db).claim(
+		tenantId,
+		limit,
+		leaseSeconds,
+		CLOUD_EVENTS_DELIVERY_TOPIC,
+	);
 }
 
 type DeliveryLease = { outboxId: string; jobId: string; leaseId: string };
@@ -381,7 +391,13 @@ export async function recordCloudEventDelivery(
 				 WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND topic=$4
 				 AND payload_json->>'jobId'=$5 AND delivered_at IS NULL
 				 AND lease_until > clock_timestamp() FOR UPDATE`,
-				[principal.tenantId, lease.outboxId, lease.leaseId, CLOUD_EVENTS_DELIVERY_TOPIC, lease.jobId],
+				[
+					principal.tenantId,
+					lease.outboxId,
+					lease.leaseId,
+					CLOUD_EVENTS_DELIVERY_TOPIC,
+					lease.jobId,
+				],
 			);
 			const claim = owned.rows[0];
 			if (!claim || !Number.isSafeInteger(claim.attempts)) {
@@ -391,7 +407,10 @@ export async function recordCloudEventDelivery(
 					'Delivery lease is not active for this job and tenant.',
 				);
 			}
-			const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(db, 'nrj8n_core_f02_state_f02');
+			const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
+				db,
+				'nrj8n_core_f02_state_f02',
+			);
 			const record = await repo.findById(principal.tenantId, lease.jobId);
 			if (
 				!record ||
@@ -411,10 +430,12 @@ export async function recordCloudEventDelivery(
 						? 'dead_lettered'
 						: 'retrying';
 			const outbox = new PostgresNrj8nOutbox(db);
-			const leaseUpdated = status === 'retrying'
-				? await outbox.retry(principal.tenantId, lease.outboxId, lease.leaseId, retryDelaySeconds)
-				: await outbox.complete(principal.tenantId, lease.outboxId, lease.leaseId);
-			if (!leaseUpdated) throw new CloudEventsBusError(409, 'DELIVERY_LEASE_LOST', 'Delivery lease expired.');
+			const leaseUpdated =
+				status === 'retrying'
+					? await outbox.retry(principal.tenantId, lease.outboxId, lease.leaseId, retryDelaySeconds)
+					: await outbox.complete(principal.tenantId, lease.outboxId, lease.leaseId);
+			if (!leaseUpdated)
+				throw new CloudEventsBusError(409, 'DELIVERY_LEASE_LOST', 'Delivery lease expired.');
 			const updated = await repo.updateWithOptimisticLock({
 				tenantId: principal.tenantId,
 				id: record.id,
@@ -462,13 +483,29 @@ export async function dispatchCloudEventsBatch(
 ) {
 	requireSecret(signingSecret);
 	const claims = await claimCloudEventsDeliveryBatch(db, principal.tenantId, limit, leaseSeconds);
-	const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(db, 'nrj8n_core_f02_state_f02');
-	const service = new CloudEventsBusService({ repo, ledger: new PostgresUsageLedgerRepository(db), signingSecret });
+	const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
+		db,
+		'nrj8n_core_f02_state_f02',
+	);
+	const service = new CloudEventsBusService({
+		repo,
+		ledger: new PostgresUsageLedgerRepository(db),
+		signingSecret,
+	});
 	const outcomes = [];
 	for (const claim of claims) {
 		const data = claim.payload;
-		if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.jobId !== 'string') {
-			throw new CloudEventsBusError(409, 'INVALID_DISPATCH_INTENT', 'Outbox job identity is invalid.');
+		if (
+			!data ||
+			typeof data !== 'object' ||
+			Array.isArray(data) ||
+			typeof data.jobId !== 'string'
+		) {
+			throw new CloudEventsBusError(
+				409,
+				'INVALID_DISPATCH_INTENT',
+				'Outbox job identity is invalid.',
+			);
 		}
 		const record = await repo.findById(principal.tenantId, data.jobId);
 		if (
@@ -499,13 +536,15 @@ export async function dispatchCloudEventsBatch(
 				// Delivery is retried through the durable lease, never marked successful here.
 			}
 		}
-		outcomes.push(await recordCloudEventDelivery(
-			coordinator,
-			principal,
-			{ outboxId: claim.id, jobId: record.id, leaseId: claim.leaseId },
-			outcome,
-			Math.min(3600, 2 ** Math.min(claim.attempts, 10)),
-		));
+		outcomes.push(
+			await recordCloudEventDelivery(
+				coordinator,
+				principal,
+				{ outboxId: claim.id, jobId: record.id, leaseId: claim.leaseId },
+				outcome,
+				Math.min(3600, 2 ** Math.min(claim.attempts, 10)),
+			),
+		);
 	}
 	return outcomes;
 }
