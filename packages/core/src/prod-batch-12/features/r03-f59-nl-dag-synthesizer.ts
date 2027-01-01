@@ -18,8 +18,8 @@ const UNSAFE_EXPRESSION_PATTERN = /\b(?:eval|Function|process\.exit|child_proces
 
 export class NlDagSynthesizerError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -64,8 +64,8 @@ type CandidateEdge = z.infer<typeof CandidateEdgeSchema>;
 export interface NlDagSynthPayload {
 	prompt: string;
 	samplePayloadJson: string;
-	candidateNodes: readonly CandidateNode[];
-	candidateEdges: readonly CandidateEdge[];
+	candidateNodes: ReadonlyArray<CandidateNode>;
+	candidateEdges: ReadonlyArray<CandidateEdge>;
 	topologicalOrder: readonly string[];
 	connectedCredentials: readonly string[];
 	missingCredentials: readonly string[];
@@ -88,7 +88,7 @@ function validateSamplePayloadJson(rawJson: string): void {
 	}
 }
 
-function validateNodeExpressions(nodes: readonly CandidateNode[]): void {
+function validateNodeExpressions(nodes: ReadonlyArray<CandidateNode>): void {
 	for (const node of nodes) {
 		if (node.expression !== undefined && UNSAFE_EXPRESSION_PATTERN.test(node.expression)) {
 			throw new NlDagSynthesizerError(
@@ -101,8 +101,8 @@ function validateNodeExpressions(nodes: readonly CandidateNode[]): void {
 }
 
 function validateDagAndSort(
-	nodes: readonly CandidateNode[],
-	edges: readonly CandidateEdge[],
+	nodes: ReadonlyArray<CandidateNode>,
+	edges: ReadonlyArray<CandidateEdge>,
 ): string[] {
 	const nodeIds = new Set<string>();
 	for (const node of nodes) {
@@ -170,7 +170,7 @@ function validateDagAndSort(
 }
 
 function computeMissingCredentials(
-	nodes: readonly CandidateNode[],
+	nodes: ReadonlyArray<CandidateNode>,
 	connectedCredentials: readonly string[],
 ): string[] {
 	const connectedSet = new Set<string>(connectedCredentials);
@@ -295,12 +295,12 @@ export class NlDagSynthesizerService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<NlDagSynthPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<NlDagSynthPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<NlDagSynthPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
