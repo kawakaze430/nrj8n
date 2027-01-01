@@ -1,8 +1,10 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const executions=escape.tableName('nrj8n_runaway_circuit_breakers_f44'),steps=escape.tableName('nrj8n_breaker_steps_f44'),budgets=escape.tableName('nrj8n_breaker_tenant_budget_f44');
+export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const executions = escape.tableName('nrj8n_runaway_circuit_breakers_f44'),
+			steps = escape.tableName('nrj8n_breaker_steps_f44'),
+			budgets = escape.tableName('nrj8n_breaker_tenant_budget_f44');
 		await runQuery(`CREATE TABLE ${budgets}(
 			tenant_id TEXT NOT NULL,budget_day DATE NOT NULL,spent_micros BIGINT NOT NULL CHECK(spent_micros>=0),
 			reserved_micros BIGINT NOT NULL CHECK(reserved_micros>=0),used_tokens BIGINT NOT NULL CHECK(used_tokens>=0),
@@ -35,8 +37,10 @@ export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigrati
 				OR(status='started' AND started_at_ms IS NOT NULL AND permit_deadline_ms IS NOT NULL AND permit_deadline_ms>started_at_ms AND receipt_json IS NULL AND receipt_digest IS NULL)
 				OR(status IN('settled','overage') AND started_at_ms IS NOT NULL AND permit_deadline_ms IS NOT NULL AND permit_deadline_ms>started_at_ms AND receipt_json IS NOT NULL AND receipt_digest IS NOT NULL))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f44_budget_overage')} ON ${steps}(tenant_id,budget_day) WHERE status='overage'`);
-		const stepGuard=escape.functionName('nrj8n_f44_step_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f44_budget_overage')} ON ${steps}(tenant_id,budget_day) WHERE status='overage'`,
+		);
+		const stepGuard = escape.functionName('nrj8n_f44_step_guard');
 		await runQuery(`CREATE FUNCTION ${stepGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Runtime step history is immutable'; END IF;
@@ -48,8 +52,10 @@ export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigrati
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f44_step_immutable')} BEFORE UPDATE OR DELETE ON ${steps} FOR EACH ROW EXECUTE FUNCTION ${stepGuard}()`);
-		const executionGuard=escape.functionName('nrj8n_f44_execution_guard');
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f44_step_immutable')} BEFORE UPDATE OR DELETE ON ${steps} FOR EACH ROW EXECUTE FUNCTION ${stepGuard}()`,
+		);
+		const executionGuard = escape.functionName('nrj8n_f44_execution_guard');
 		await runQuery(`CREATE FUNCTION ${executionGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Runtime breaker history cannot be deleted'; END IF;
@@ -63,13 +69,23 @@ export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigrati
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f44_execution_transition')} BEFORE UPDATE OR DELETE ON ${executions} FOR EACH ROW EXECUTE FUNCTION ${executionGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f44_execution_transition')} BEFORE UPDATE OR DELETE ON ${executions} FOR EACH ROW EXECUTE FUNCTION ${executionGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const executions=escape.tableName('nrj8n_runaway_circuit_breakers_f44'),steps=escape.tableName('nrj8n_breaker_steps_f44'),budgets=escape.tableName('nrj8n_breaker_tenant_budget_f44');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${executions}) OR EXISTS(SELECT 1 FROM ${steps}) OR EXISTS(SELECT 1 FROM ${budgets}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Runtime breaker rollback blocked: preserve spend and execution history.');
-		await runQuery(`DROP TABLE ${steps}`);await runQuery(`DROP TABLE ${executions}`);await runQuery(`DROP TABLE ${budgets}`);
-		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f44_step_guard')}()`);await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f44_execution_guard')}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const executions = escape.tableName('nrj8n_runaway_circuit_breakers_f44'),
+			steps = escape.tableName('nrj8n_breaker_steps_f44'),
+			budgets = escape.tableName('nrj8n_breaker_tenant_budget_f44');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${executions}) OR EXISTS(SELECT 1 FROM ${steps}) OR EXISTS(SELECT 1 FROM ${budgets}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Runtime breaker rollback blocked: preserve spend and execution history.');
+		await runQuery(`DROP TABLE ${steps}`);
+		await runQuery(`DROP TABLE ${executions}`);
+		await runQuery(`DROP TABLE ${budgets}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f44_step_guard')}()`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f44_execution_guard')}()`);
 	}
 }
