@@ -70,12 +70,10 @@ describe('F39 real PostgreSQL encrypted desktop operation store', () => {
 			tablePrefix: prefix,
 		});
 		const authorize: DesktopSyncAuthorizer = async (actor, device, _action, doc) =>
-			(
-				actor.tenantId === tenantId &&
-					actor.actorId === principal.actorId &&
-					['desktop-a', 'desktop-b'].includes(device) &&
-					(doc === undefined || doc === 'workflow')
-			);
+			actor.tenantId === tenantId &&
+			actor.actorId === principal.actorId &&
+			['desktop-a', 'desktop-b'].includes(device) &&
+			(doc === undefined || doc === 'workflow');
 		const aInput = {
 			deviceId: 'desktop-a',
 			osTarget: 'windows-11' as const,
