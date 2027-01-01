@@ -44,7 +44,7 @@ const scope=(p:Principal)=>{Ref.parse(p.tenantId);Ref.parse(p.actorId);};
 async function authorize(a:DurableAuthority,p:Principal,workflowId:string,action:Action){scope(p);if(!await a.authorize(p,workflowId,action))throw fail('DURABLE_FORBIDDEN','Execution access denied.',403);}
 async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){return (await db.query<Run>(`SELECT * FROM ${runs(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;}
 async function readSteps(db:SqlQueryExecutor,p:Principal,id:string){return (await db.query<StepRow>(`SELECT * FROM ${steps(db)} WHERE tenant_id=$1 AND run_id=$2`,[p.tenantId,id])).rows;}
-function dto(row:Run,stepRows:StepRow[]){
+function dto(row:Run,stepRows:readonly StepRow[]){
 	const order=validateStepDagOrder(row.plan_json.steps).topologicalOrder;
 	return {id:row.id,workflowId:row.workflow_id,executionId:row.execution_id,revision:row.plan_json.revision,status:row.status,sequence:row.sequence,tailHash:row.tail_hash,completedSteps:stepRows.filter(s=>s.state==='completed').length,stepCount:order.length,
 		resumeFromStepId:row.status==='completed'?null:order.find(id=>!stepRows.some(s=>s.step_id===id&&s.state==='completed'))??null};
@@ -56,7 +56,7 @@ async function append(db:SqlQueryExecutor,row:Run,kind:JournalKind,stepId:string
 	if(!result.rows[0])throw fail('DURABLE_JOURNAL_CONFLICT','Execution journal advanced.');
 	return result.rows[0];
 }
-function dependencyCheckpoints(step:DurableStep,rows:StepRow[]):DependencyCheckpoint[]{
+function dependencyCheckpoints(step:DurableStep,rows:readonly StepRow[]):DependencyCheckpoint[]{
 	return step.dependsOn.map(id=>{const dep=rows.find(r=>r.step_id===id&&r.state==='completed');if(!dep?.output_ref||!dep.output_digest)throw fail('DURABLE_DEPENDENCY_PENDING','Dependency has no completed checkpoint.');return {stepId:id,outputRef:dep.output_ref,outputDigest:dep.output_digest};});
 }
 function requestFor(r:Run,step:DurableStep,state:StepRow):StepRequest{
