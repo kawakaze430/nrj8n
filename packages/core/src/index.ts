@@ -39,3 +39,13 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	OpenWeightAiStrategyService,
+	benchmarkSigningBytes,
+	type ModelStrategyAuthorizer,
+	type ModelApprovalProvider,
+	type BenchmarkEvidenceProvider,
+	type BenchmarkEvidence,
+	type SignedBenchmark,
+} from './prod-batch-16/features/r03-f79-open-weight-ai-strategy';
