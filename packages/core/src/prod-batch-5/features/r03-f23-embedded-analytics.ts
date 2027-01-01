@@ -73,8 +73,8 @@ export interface EmbeddedAnalyticsPayload {
 }
 
 export class EmbeddedAnalyticsError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -242,7 +242,7 @@ export class EmbeddedAnalyticsService {
 		this.queryBiEngineFn = params.queryBiEngineFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreateEmbeddedAnalyticsInput,
@@ -257,7 +257,7 @@ export class EmbeddedAnalyticsService {
 		const { result: engineResult, degradedFallbackUsed } = await this.circuitBreaker.execute(
 			async () => {
 				if (this.queryBiEngineFn) {
-					return this.queryBiEngineFn(input.dashboardName, principal.tenantId);
+					return await this.queryBiEngineFn(input.dashboardName, principal.tenantId);
 				}
 				return { renderLatencyMs: Math.min(input.targetRenderP95Ms, 120) };
 			},
@@ -340,22 +340,22 @@ export class EmbeddedAnalyticsService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<EmbeddedAnalyticsPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<EmbeddedAnalyticsPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<EmbeddedAnalyticsPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdateEmbeddedAnalyticsInput,
@@ -424,7 +424,7 @@ export class EmbeddedAnalyticsService {
 		return updated;
 	}
 
-	public async delete(
+	async delete(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
@@ -443,7 +443,7 @@ export class EmbeddedAnalyticsService {
 		return deleted;
 	}
 
-	public verifyToken(
+	verifyToken(
 		token: string,
 	): { valid: true; payload: EmbedJwtPayload } | { valid: false; reason: string } {
 		return verifyEmbedJwt(token, this.signingSecret);
