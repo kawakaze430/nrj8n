@@ -16,8 +16,8 @@ export const MULTI_AGENT_CONSENSUS_EVENT_TYPE =
 
 export class MultiAgentConsensusError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -199,7 +199,7 @@ export class MultiAgentConsensusService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<MultiAgentConsensusPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<MultiAgentConsensusPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
