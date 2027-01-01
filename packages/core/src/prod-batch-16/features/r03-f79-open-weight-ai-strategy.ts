@@ -64,7 +64,7 @@ export interface ModelApproval {
 	licenseArtifactDigest: string;
 	hardwareId: string;
 	vramCapacityMiB: number;
-	approvedFineTuningMethods: Config['fineTuningMethod'][];
+	approvedFineTuningMethods: Array<Config['fineTuningMethod']>;
 	policy: BenchmarkPolicy;
 }
 export type ModelApprovalProvider = (
