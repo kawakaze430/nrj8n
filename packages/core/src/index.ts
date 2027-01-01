@@ -39,3 +39,9 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	FrozenSdkContractService,
+	type FrozenSdkContractPayload,
+} from './prod-batch-4/features/r03-f16-frozen-sdk';
+export { PostgresBatch4FeatureRepository } from './prod-batch-4/db/batch4-postgres-repository';
