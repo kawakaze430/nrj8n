@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export * from './prod-batch-3/features/r03-f12-mcp-tool-contract';
+export * from './prod-batch-3/features/r03-f12-strict-schema';
