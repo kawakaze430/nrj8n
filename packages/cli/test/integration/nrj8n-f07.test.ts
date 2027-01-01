@@ -26,8 +26,8 @@ describe('F07 encrypted credential lifecycle and tenant isolation', () => {
 			worker = { tenantId, actorId: 'worker' };
 		const authorize: VaultAuthorizer = async (p, provider, _id, action) =>
 			p.tenantId === tenantId &&
-				provider === 'oauth' &&
-				(p.actorId === 'owner' ? action !== 'use' : p.actorId === 'worker' && action === 'use');
+			provider === 'oauth' &&
+			(p.actorId === 'owner' ? action !== 'use' : p.actorId === 'worker' && action === 'use');
 		const firstKey = { id: 'key-v1', key: randomBytes(32) },
 			secondKey = { id: 'key-v2', key: randomBytes(32) };
 		let activeKey = firstKey,
