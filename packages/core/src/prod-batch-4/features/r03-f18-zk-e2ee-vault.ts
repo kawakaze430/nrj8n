@@ -36,8 +36,8 @@ export const UpdateZkVaultItemSchema = z.object({
 });
 
 export class ZkVaultError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -159,7 +159,7 @@ export class ZkE2eeVaultService {
 		this.kmsSyncFn = options.kmsSyncFn ?? (async () => undefined);
 	}
 
-	public async create(
+	async create(
 		principal: ZkVaultPrincipal,
 		idempotencyKey: string,
 		rawInput: unknown,
@@ -260,15 +260,15 @@ export class ZkE2eeVaultService {
 		return created;
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit?: number,
 		offset?: number,
-	): Promise<readonly FeatureStateRow<ZkVaultPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<ZkVaultPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(tenantId: string, id: string): Promise<FeatureStateRow<ZkVaultPayload>> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ZkVaultPayload>> {
 		const record = await this.repo.findById(tenantId, id);
 		if (!record) {
 			throw new ZkVaultError(404, 'NOT_FOUND', `ZK vault item ${id} not found.`);
@@ -276,7 +276,7 @@ export class ZkE2eeVaultService {
 		return record;
 	}
 
-	public async update(
+	async update(
 		principal: ZkVaultPrincipal,
 		id: string,
 		rawInput: unknown,
@@ -389,7 +389,7 @@ export class ZkE2eeVaultService {
 		return updated;
 	}
 
-	public async remove(principal: ZkVaultPrincipal, id: string): Promise<boolean> {
+	async remove(principal: ZkVaultPrincipal, id: string): Promise<boolean> {
 		const startedAt = Date.now();
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
