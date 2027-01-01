@@ -1,442 +1,210 @@
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
+
+import {
+	canonicalNrj8nJson,
+	type Nrj8nMutationCoordinator,
+	PostgresNrj8nOutbox,
+} from '../../prod-batch-1/db/nrj8n-mutation';
+import {
+	type FeatureStateRow,
 	PostgresUsageLedgerRepository,
+	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import {
 	buildCloudEventEnvelope,
 	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
 	sha256Canonical,
 } from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch6FeatureRepository } from '../db/batch6-postgres-repository';
+import { PostgresBatch6FeatureRepository } from '../db/batch6-postgres-repository';
+import {
+	type GraphEdge,
+	type GraphEntity,
+	normalizeGraph,
+	traverseBoundedMultiHop,
+} from './r03-f28-graph-traversal';
 
-export const LIGHTRAG_GRAPH_EVENT_TYPE =
-	'com.kestrel.r03.r42_lightrag_multi_hop_context_enrichment.v1';
-
+export { traverseBoundedMultiHop } from './r03-f28-graph-traversal';
+export const LIGHTRAG_GRAPH_EVENT_TYPE = 'com.kestrel.r03.r42_lightrag_multi_hop_context_enrichment.v1';
 export class LightRagGraphError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
+	constructor(readonly statusCode:number,readonly code:string,message:string) {
 		super(message);
-		this.name = 'LightRagGraphError';
+		this.name='LightRagGraphError';
 	}
 }
 
-export const CreateLightRagGraphSchema = z.object({
-	graphNamespace: z.string().min(2).max(128),
-	seedEntityId: z.string().min(1).max(128),
-	maxHops: z.number().int().min(1).max(3).default(2),
-	entities: z
-		.array(
-			z.object({
-				id: z.string().min(1).max(128),
-				label: z.string().min(1).max(128),
-				entityType: z.string().min(1).max(64),
-			}),
-		)
-		.min(1)
-		.max(200),
-	edges: z
-		.array(
-			z.object({
-				source: z.string().min(1).max(128),
-				target: z.string().min(1).max(128),
-				relation: z.string().min(1).max(64),
-				weight: z.number().min(0).max(1).default(1),
-			}),
-		)
-		.max(500),
-	rejectCycles: z.boolean().default(false),
-	simulatedQueryLatencyMs: z.number().min(0).max(5000).default(65),
-});
-
-export const UpdateLightRagGraphSchema = z.object({
-	version: z.number().int().min(1),
-	maxHops: z.number().int().min(1).max(3).optional(),
-	appendEdges: z
-		.array(
-			z.object({
-				source: z.string().min(1).max(128),
-				target: z.string().min(1).max(128),
-				relation: z.string().min(1).max(64),
-				weight: z.number().min(0).max(1).default(1),
-			}),
-		)
-		.max(100)
-		.optional(),
-});
-
-export type CreateLightRagGraphInput = z.infer<typeof CreateLightRagGraphSchema>;
-export type UpdateLightRagGraphInput = z.infer<typeof UpdateLightRagGraphSchema>;
+const EntitySchema=z.object({id:z.string().min(1).max(128),label:z.string().min(1).max(128),entityType:z.string().min(1).max(64)}).strict();
+const EdgeSchema=z.object({source:z.string().min(1).max(128),target:z.string().min(1).max(128),
+	relation:z.string().min(1).max(64),weight:z.number().min(0).max(1).default(1)}).strict();
+export const CreateLightRagGraphSchema=z.object({
+	graphNamespace:z.string().min(2).max(128),seedEntityId:z.string().min(1).max(128),
+	maxHops:z.number().int().min(1).max(3).default(2),
+	entities:z.array(EntitySchema).min(1).max(200),edges:z.array(EdgeSchema).max(500),
+	rejectCycles:z.boolean().default(false),
+}).strict();
+export const UpdateLightRagGraphSchema=z.object({
+	version:z.number().int().positive(),maxHops:z.number().int().min(1).max(3).optional(),
+	appendEdges:z.array(EdgeSchema).max(100).optional(),
+}).strict();
+export type CreateLightRagGraphInput=z.infer<typeof CreateLightRagGraphSchema>;
+export type UpdateLightRagGraphInput=z.infer<typeof UpdateLightRagGraphSchema>;
+type Principal={tenantId:string;actorId:string};
 
 export interface LightRagGraphPayload {
-	graphNamespace: string;
-	seedEntityId: string;
-	maxHops: number;
-	entities: Array<{ id: string; label: string; entityType: string }>;
-	edges: Array<{ source: string; target: string; relation: string; weight: number }>;
-	visitedEntityIds: string[];
-	traversedEdgeCount: number;
-	hasCycle: boolean;
-	subgraphDigestSha256: string;
-	queryMode: 'hybrid-multi-hop' | 'local-1hop-fallback';
-	queryLatencyMs: number;
-	slaTargetMet: boolean;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+	graphNamespace:string;
+	seedEntityId:string;
+	createdBy:string;
+	requestDigest:string;
+	maxHops:number;
+	rejectCycles:boolean;
+	entities:GraphEntity[];
+	edges:GraphEdge[];
+	visitedEntityIds:string[];
+	traversedEdgeCount:number;
+	hasCycle:boolean;
+	subgraphDigestSha256:string;
+	queryMode:'local-1hop-fallback'|'hybrid-multi-hop';
+	queryLatencyMs:number;
+	/** Single sample, not a P95 performance measurement. Null for local fallback. */
+	slaTargetMet:boolean|null;
+	degradedFallbackUsed:boolean;
+	cloudEvent:CloudEventEnvelope<Record<string,unknown>>;
 }
 
-export type RemoteGraphQueryFn = (params: {
-	graphNamespace: string;
-	seedEntityId: string;
-	maxHops: number;
-}) => Promise<{ queryLatencyMs: number }>;
+type GraphScope={namespace:string;seedEntityId:string;entities:readonly GraphEntity[];edges:readonly GraphEdge[]};
+export type GraphAuthorizer=(principal:Principal,scope:GraphScope)=>Promise<boolean>;
+export type RemoteGraphQueryFn=(request:{tenantId:string;actorId:string;graphNamespace:string;seedEntityId:string;maxHops:number;operationId:string;signal:AbortSignal})=>Promise<unknown>;
+const R42GraphResponse=z.object({tenantId:z.string(),graphNamespace:z.string(),seedEntityId:z.string(),
+	entities:z.array(EntitySchema).min(1).max(200),edges:z.array(EdgeSchema).max(500)}).strict();
 
-export function traverseBoundedMultiHop(
-	entities: ReadonlyArray<{ id: string; label: string; entityType: string }>,
-	edges: ReadonlyArray<{ source: string; target: string; relation: string; weight: number }>,
-	seedEntityId: string,
-	maxHops: number,
-): {
-	visitedEntityIds: string[];
-	traversedEdgeCount: number;
-	hasCycle: boolean;
-	subgraphDigestSha256: string;
-} {
-	const entityIds = new Set<string>(entities.map((entity) => entity.id));
-	if (!entityIds.has(seedEntityId)) {
-		throw new LightRagGraphError(
-			400,
-			'SEED_ENTITY_NOT_FOUND',
-			`seedEntityId '${seedEntityId}' does not exist in the provided entities list.`,
-		);
-	}
+function canonicalInput(raw:CreateLightRagGraphInput) {
+	const input=CreateLightRagGraphSchema.parse(raw);
+	const graph=normalizeGraph(input.entities,input.edges);
+	const traversal=traverseBoundedMultiHop(graph.entities,graph.edges,input.seedEntityId,input.maxHops);
+	if(input.rejectCycles&&traversal.hasCycle)throw new LightRagGraphError(400,'GRAPH_CYCLE_DETECTED','Graph contains a cycle.');
+	return {...input,...graph};
+}
 
-	const outgoing = new Map<
-		string,
-		Array<{ source: string; target: string; relation: string; weight: number }>
-	>();
-	const inDegree = new Map<string, number>();
+function makeEvent(tenantId:string,subject:string,payload:Omit<LightRagGraphPayload,'cloudEvent'>) {
+	return buildCloudEventEnvelope({type:LIGHTRAG_GRAPH_EVENT_TYPE,source:'/nrj8n/rag/lightrag-graph',subject,tenantId,
+		data:{graphNamespace:payload.graphNamespace,seedEntityId:payload.seedEntityId,maxHops:payload.maxHops,
+			visitedCount:payload.visitedEntityIds.length,traversedEdgeCount:payload.traversedEdgeCount,hasCycle:payload.hasCycle,
+			queryMode:payload.queryMode,queryLatencyMs:payload.queryLatencyMs,slaTargetMet:payload.slaTargetMet,
+			degradedFallbackUsed:payload.degradedFallbackUsed}});
+}
 
-	for (const id of entityIds) {
-		outgoing.set(id, []);
-		inDegree.set(id, 0);
-	}
+function localFallback(entities:readonly GraphEntity[],edges:readonly GraphEdge[],seedEntityId:string){
+	const started=performance.now();
+	const traversal=traverseBoundedMultiHop(entities,edges,seedEntityId,1);
+	return {...traversal,queryMode:'local-1hop-fallback' as const,queryLatencyMs:Math.max(0,performance.now()-started),
+		slaTargetMet:null,degradedFallbackUsed:true};
+}
 
-	for (const edge of edges) {
-		if (!entityIds.has(edge.source) || !entityIds.has(edge.target)) {
-			continue;
+/** The real R42 adapter must return a scoped graph, not its claimed latency.
+ * This helper measures the actual call and validates the returned graph and ACL;
+ * native worker/provider routing still needs to bind it. */
+export async function queryAuthorizedR42Graph(principal:Principal,graph:GraphScope,maxHops:number,operationId:string,
+	authorize:GraphAuthorizer,provider:RemoteGraphQueryFn) {
+	const normalized=normalizeGraph(graph.entities,graph.edges);
+	traverseBoundedMultiHop(normalized.entities,normalized.edges,graph.seedEntityId,maxHops);
+	const scope={...graph,...normalized};
+	if(!(await authorize(principal,scope)))throw new LightRagGraphError(403,'GRAPH_FORBIDDEN','Graph scope denied.');
+	const controller=new AbortController();
+	let timer:ReturnType<typeof setTimeout>|undefined;
+	try {
+		const started=performance.now();
+		const raw=await Promise.race([
+			provider({tenantId:principal.tenantId,actorId:principal.actorId,graphNamespace:graph.namespace,seedEntityId:graph.seedEntityId,maxHops,operationId,signal:controller.signal}),
+			new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('R42 query deadline exceeded.'));},2000);}),
+		]);
+		const latency=Math.max(0,performance.now()-started);
+		const result=R42GraphResponse.parse(raw);
+		if(result.tenantId!==principal.tenantId||result.graphNamespace!==graph.namespace||result.seedEntityId!==graph.seedEntityId) {
+			throw new LightRagGraphError(403,'GRAPH_SCOPE_MISMATCH','R42 returned another graph scope.');
 		}
-		outgoing.get(edge.source)?.push(edge);
-		inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-	}
-
-	// Kahn's algorithm for cycle detection
-	const kahnQueue: string[] = [];
-	for (const [id, degree] of inDegree.entries()) {
-		if (degree === 0) {
-			kahnQueue.push(id);
+		const returned=normalizeGraph(result.entities,result.edges);
+		if(!(await authorize(principal,{namespace:graph.namespace,seedEntityId:graph.seedEntityId,...returned}))) {
+			throw new LightRagGraphError(403,'GRAPH_FORBIDDEN','R42 result scope denied.');
 		}
-	}
-
-	let processedCount = 0;
-	let kahnHead = 0;
-	while (kahnHead < kahnQueue.length) {
-		const current = kahnQueue[kahnHead];
-		kahnHead += 1;
-		if (current === undefined) {
-			continue;
-		}
-		processedCount += 1;
-		const neighbors = outgoing.get(current) ?? [];
-		for (const edge of neighbors) {
-			const nextDegree = (inDegree.get(edge.target) ?? 0) - 1;
-			inDegree.set(edge.target, nextDegree);
-			if (nextDegree === 0) {
-				kahnQueue.push(edge.target);
-			}
-		}
-	}
-	const hasCycle = processedCount < entityIds.size;
-
-	// Cycle-safe BFS from seedEntityId up to maxHops
-	const visited = new Set<string>([seedEntityId]);
-	const visitedEntityIds: string[] = [seedEntityId];
-	const traversedEdges: Array<{ source: string; target: string; relation: string; weight: number }> = [];
-	const bfsQueue: Array<{ id: string; depth: number }> = [{ id: seedEntityId, depth: 0 }];
-	let bfsHead = 0;
-
-	while (bfsHead < bfsQueue.length) {
-		const current = bfsQueue[bfsHead];
-		bfsHead += 1;
-		if (current === undefined || current.depth >= maxHops) {
-			continue;
-		}
-		const neighbors = outgoing.get(current.id) ?? [];
-		for (const edge of neighbors) {
-			traversedEdges.push(edge);
-			if (!visited.has(edge.target)) {
-				visited.add(edge.target);
-				visitedEntityIds.push(edge.target);
-				bfsQueue.push({ id: edge.target, depth: current.depth + 1 });
-			}
-		}
-	}
-
-	const sortedVisited = [...visitedEntityIds].sort();
-	const sortedEdges = [...traversedEdges].sort((a, b) => {
-		const keyA = `${a.source}|${a.target}|${a.relation}`;
-		const keyB = `${b.source}|${b.target}|${b.relation}`;
-		return keyA.localeCompare(keyB);
-	});
-	const subgraphDigestSha256 = sha256Canonical({
-		seedEntityId,
-		maxHops,
-		hasCycle,
-		visitedEntityIds: sortedVisited,
-		traversedEdges: sortedEdges,
-	});
-
-	return {
-		visitedEntityIds,
-		traversedEdgeCount: traversedEdges.length,
-		hasCycle,
-		subgraphDigestSha256,
-	};
+		return {...returned,...traverseBoundedMultiHop(returned.entities,returned.edges,graph.seedEntityId,maxHops),
+			queryMode:'hybrid-multi-hop' as const,queryLatencyMs:latency,slaTargetMet:latency<200,degradedFallbackUsed:false};
+	} finally { if(timer!==undefined)clearTimeout(timer); }
 }
 
 export class LightRagGraphService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
+	constructor(private readonly repo:PostgresBatch6FeatureRepository<LightRagGraphPayload>,private readonly ledger:PostgresUsageLedgerRepository) {}
+	async create(principal:Principal,idempotencyKey:string,raw:CreateLightRagGraphInput) {
+		const started=performance.now(),input=canonicalInput(raw);
+		const requestDigest=sha256Canonical({actorId:principal.actorId,input});
+		const replay=(record:FeatureStateRow<LightRagGraphPayload>)=>{
+			if(record.payload.createdBy!==principal.actorId||record.payload.requestDigest!==requestDigest)throw new LightRagGraphError(409,'IDEMPOTENCY_PAYLOAD_CONFLICT','Graph key already belongs to another request.');
+			return {record,deduplicated:true,latencyMs:Math.max(0,performance.now()-started)};
+		};
+		const prior=await this.repo.findByIdempotencyKey(principal.tenantId,idempotencyKey);
+		if(prior)return replay(prior);
+		const data:Omit<LightRagGraphPayload,'cloudEvent'>={...input,createdBy:principal.actorId,requestDigest,
+			...localFallback(input.entities,input.edges,input.seedEntityId)};
+		const payload:LightRagGraphPayload={...data,cloudEvent:makeEvent(principal.tenantId,idempotencyKey,data)};
+		const {row,deduplicated}=await this.repo.createIdempotent({tenantId:principal.tenantId,idempotencyKey,payload,createdBy:principal.actorId});
+		if(deduplicated)return replay(row);
+		const latencyMs=Math.max(0,performance.now()-started);
+		await this.ledger.append({tenantId:principal.tenantId,actorId:principal.actorId,featureId:'R03-F28',entityId:row.id,action:'create_local_fallback',latencyMs});
+		return {record:row,deduplicated:false,latencyMs};
+	}
+	async list(tenantId:string,limit=50,offset=0){return await this.repo.listByTenant(tenantId,limit,offset);}
+	async getById(tenantId:string,id:string){return await this.repo.findById(tenantId,id);}
+	async update(principal:Principal,id:string,raw:UpdateLightRagGraphInput){
+		const input=UpdateLightRagGraphSchema.parse(raw);
+		const existing=await this.repo.findById(principal.tenantId,id);
+		if(!existing||existing.payload.createdBy!==principal.actorId)throw new LightRagGraphError(404,'GRAPH_NOT_FOUND','Graph not found.');
+		const graph=normalizeGraph(existing.payload.entities,[...existing.payload.edges,...(input.appendEdges??[])]);
+		const maxHops=input.maxHops??existing.payload.maxHops;
+		const traversal=traverseBoundedMultiHop(graph.entities,graph.edges,existing.payload.seedEntityId,maxHops);
+		if(existing.payload.rejectCycles&&traversal.hasCycle)throw new LightRagGraphError(400,'GRAPH_CYCLE_DETECTED','Graph contains a cycle.');
+		const data={...existing.payload,...graph,maxHops,...localFallback(graph.entities,graph.edges,existing.payload.seedEntityId)};
+		const updated=await this.repo.updateWithOptimisticLock({tenantId:principal.tenantId,id,expectedVersion:input.version,
+			payload:{...data,cloudEvent:makeEvent(principal.tenantId,id,data)}});
+		if(!updated)throw new LightRagGraphError(409,'GRAPH_CHANGED','Graph changed concurrently.');
+		await this.ledger.append({tenantId:principal.tenantId,actorId:principal.actorId,featureId:'R03-F28',entityId:id,action:'update_local_fallback',latencyMs:0});
+		return {record:updated,latencyMs:0};
+	}
+	async delete(principal:Principal,id:string):Promise<{deleted:boolean;latencyMs:number}> {
+		const row=await this.repo.findById(principal.tenantId,id);
+		if(!row||row.payload.createdBy!==principal.actorId)return {deleted:false,latencyMs:0};
+		throw new LightRagGraphError(409,'GRAPH_HISTORY_IMMUTABLE','Graph history cannot be deleted.');
+	}
+}
+
+function repoFor(db:SqlQueryExecutor){return new PostgresBatch6FeatureRepository<LightRagGraphPayload>(db,'nrj8n_graph_sync_entities_f28');}
+function scopeFor(payload:LightRagGraphPayload):GraphScope{return {namespace:payload.graphNamespace,seedEntityId:payload.seedEntityId,entities:payload.entities,edges:payload.edges};}
+async function enqueue(db:SqlQueryExecutor,row:FeatureStateRow<LightRagGraphPayload>){
+	await new PostgresNrj8nOutbox(db).enqueue({tenantId:row.tenantId,eventKey:`r42:${row.id}:v${row.version}`,topic:'nrj8n.r42.enrich',
+		payload:{graphId:row.id,version:row.version,namespace:row.payload.graphNamespace}});
+}
+export async function createLightRagGraphTransaction(coordinator:Nrj8nMutationCoordinator,principal:Principal,key:string,raw:CreateLightRagGraphInput,authorize:GraphAuthorizer){
+	const input=canonicalInput(raw);
+	const scope={namespace:input.graphNamespace,seedEntityId:input.seedEntityId,entities:input.entities,edges:input.edges};
+	if(!(await authorize(principal,scope)))throw new LightRagGraphError(403,'GRAPH_FORBIDDEN','Graph scope denied.');
+	return await coordinator.execute({...principal,operation:'nrj8n.r42.create',idempotencyKey:key,
+		request:{digest:sha256Canonical(canonicalNrj8nJson(input))}},async (db)=>{
+		const service=new LightRagGraphService(repoFor(db),new PostgresUsageLedgerRepository(db));
+		const result=await service.create(principal,key,input);
+		if(!result.deduplicated)await enqueue(db,result.record);
+		return {graphId:result.record.id,version:result.record.version,queryMode:result.record.payload.queryMode};
 	});
-
-	constructor(
-		private readonly repo: PostgresBatch6FeatureRepository<LightRagGraphPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly remoteGraphQueryFn?: RemoteGraphQueryFn,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateLightRagGraphInput,
-	): Promise<{
-		record: FeatureStateRow<LightRagGraphPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateLightRagGraphSchema.parse(rawInput);
-
-		const fullTraversal = traverseBoundedMultiHop(
-			input.entities,
-			input.edges,
-			input.seedEntityId,
-			input.maxHops,
-		);
-
-		if (input.rejectCycles && fullTraversal.hasCycle) {
-			throw new LightRagGraphError(
-				400,
-				'GRAPH_CYCLE_DETECTED',
-				`Cycle detected in graph namespace '${input.graphNamespace}' and rejectCycles is enabled.`,
-			);
-		}
-
-		const { result: queryOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			queryLatencyMs: number;
-			queryMode: 'hybrid-multi-hop' | 'local-1hop-fallback';
-		}>(
-			async () => {
-				if (this.remoteGraphQueryFn) {
-					const queried = await this.remoteGraphQueryFn({
-						graphNamespace: input.graphNamespace,
-						seedEntityId: input.seedEntityId,
-						maxHops: input.maxHops,
-					});
-					return { queryLatencyMs: queried.queryLatencyMs, queryMode: 'hybrid-multi-hop' };
-				}
-				return {
-					queryLatencyMs: input.simulatedQueryLatencyMs,
-					queryMode: 'hybrid-multi-hop',
-				};
-			},
-			() => ({
-				queryLatencyMs: Math.max(1, Date.now() - startedAt),
-				queryMode: 'local-1hop-fallback',
-			}),
-		);
-
-		const effectiveTraversal = degradedFallbackUsed
-			? traverseBoundedMultiHop(input.entities, input.edges, input.seedEntityId, 1)
-			: fullTraversal;
-
-		const slaTargetMet = queryOutcome.queryLatencyMs < 200;
-		const cloudEvent = buildCloudEventEnvelope({
-			type: LIGHTRAG_GRAPH_EVENT_TYPE,
-			source: '/nrj8n/rag/lightrag-graph',
-			subject: `${input.graphNamespace}:${input.seedEntityId}`,
-			tenantId: principal.tenantId,
-			data: {
-				graphNamespace: input.graphNamespace,
-				seedEntityId: input.seedEntityId,
-				maxHops: input.maxHops,
-				visitedCount: effectiveTraversal.visitedEntityIds.length,
-				traversedEdgeCount: effectiveTraversal.traversedEdgeCount,
-				hasCycle: effectiveTraversal.hasCycle,
-				queryMode: queryOutcome.queryMode,
-				queryLatencyMs: queryOutcome.queryLatencyMs,
-				slaTargetMet,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: LightRagGraphPayload = {
-			graphNamespace: input.graphNamespace,
-			seedEntityId: input.seedEntityId,
-			maxHops: input.maxHops,
-			entities: input.entities,
-			edges: input.edges,
-			visitedEntityIds: effectiveTraversal.visitedEntityIds,
-			traversedEdgeCount: effectiveTraversal.traversedEdgeCount,
-			hasCycle: effectiveTraversal.hasCycle,
-			subgraphDigestSha256: effectiveTraversal.subgraphDigestSha256,
-			queryMode: queryOutcome.queryMode,
-			queryLatencyMs: queryOutcome.queryLatencyMs,
-			slaTargetMet,
-			degradedFallbackUsed,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F28',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-
-		return { record: row, deduplicated, latencyMs };
-	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<LightRagGraphPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<LightRagGraphPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateLightRagGraphInput,
-	): Promise<{ record: FeatureStateRow<LightRagGraphPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateLightRagGraphSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		const nextMaxHops = input.maxHops ?? existing.payload.maxHops;
-		const nextEdges = input.appendEdges
-			? [...existing.payload.edges, ...input.appendEdges]
-			: existing.payload.edges;
-
-		const traversal = traverseBoundedMultiHop(
-			existing.payload.entities,
-			nextEdges,
-			existing.payload.seedEntityId,
-			nextMaxHops,
-		);
-
-		const nextPayload: LightRagGraphPayload = {
-			...existing.payload,
-			maxHops: nextMaxHops,
-			edges: nextEdges,
-			visitedEntityIds: traversal.visitedEntityIds,
-			traversedEdgeCount: traversal.traversedEdgeCount,
-			hasCycle: traversal.hasCycle,
-			subgraphDigestSha256: traversal.subgraphDigestSha256,
-			cloudEvent: buildCloudEventEnvelope({
-				type: LIGHTRAG_GRAPH_EVENT_TYPE,
-				source: '/nrj8n/rag/lightrag-graph',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					graphNamespace: existing.payload.graphNamespace,
-					maxHops: nextMaxHops,
-					visitedCount: traversal.visitedEntityIds.length,
-					traversedEdgeCount: traversal.traversedEdgeCount,
-					hasCycle: traversal.hasCycle,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
-		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F28',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
-	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F28',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
-	}
+}
+export async function updateLightRagGraphTransaction(db:SqlQueryExecutor,coordinator:Nrj8nMutationCoordinator,principal:Principal,id:string,key:string,raw:UpdateLightRagGraphInput,authorize:GraphAuthorizer){
+	const input=UpdateLightRagGraphSchema.parse(raw);
+	const prior=await repoFor(db).findById(principal.tenantId,id);
+	if(!prior||prior.payload.createdBy!==principal.actorId||!(await authorize(principal,scopeFor(prior.payload))))throw new LightRagGraphError(404,'GRAPH_NOT_FOUND','Graph not found.');
+	return await coordinator.execute({...principal,operation:'nrj8n.r42.update',idempotencyKey:key,
+		request:{id,version:input.version,...(input.maxHops===undefined?{}:{maxHops:input.maxHops}),...(input.appendEdges?{appendEdges:input.appendEdges}:{})}},async (transaction)=>{
+		const repo=repoFor(transaction),row=await repo.findById(principal.tenantId,id);
+		if(!row||row.payload.createdBy!==principal.actorId)throw new LightRagGraphError(404,'GRAPH_NOT_FOUND','Graph not found.');
+		const graph=normalizeGraph(row.payload.entities,[...row.payload.edges,...(input.appendEdges??[])]);
+		if(!(await authorize(principal,{namespace:row.payload.graphNamespace,seedEntityId:row.payload.seedEntityId,...graph})))throw new LightRagGraphError(403,'GRAPH_FORBIDDEN','Graph scope denied.');
+		const updated=await new LightRagGraphService(repo,new PostgresUsageLedgerRepository(transaction)).update(principal,id,input);
+		await enqueue(transaction,updated.record);
+		return {graphId:updated.record.id,version:updated.record.version,queryMode:updated.record.payload.queryMode};
+	});
 }

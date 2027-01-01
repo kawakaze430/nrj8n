@@ -39,3 +39,17 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	LightRagGraphError,
+	LightRagGraphService,
+	CreateLightRagGraphSchema,
+	UpdateLightRagGraphSchema,
+	createLightRagGraphTransaction,
+	updateLightRagGraphTransaction,
+	queryAuthorizedR42Graph,
+	type LightRagGraphPayload,
+	type GraphAuthorizer,
+	type RemoteGraphQueryFn,
+} from './prod-batch-6/features/r03-f28-lightrag-graph';
+export { PostgresBatch6FeatureRepository } from './prod-batch-6/db/batch6-postgres-repository';
