@@ -174,7 +174,8 @@ export class Nrj8nPdfExportController {
 			// Returned as JSON text, never rendered in a privileged browser origin.
 			return {
 				...publicJob(row),
-				htmlFallback: row.payload.artifactMimeType === 'text/html' ? row.payload.canonicalHtml : null,
+				htmlFallback:
+					row.payload.artifactMimeType === 'text/html' ? row.payload.canonicalHtml : null,
 			};
 		});
 	}

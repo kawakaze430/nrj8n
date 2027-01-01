@@ -21,14 +21,41 @@ export const PDF_EXPORT_EVENT_TYPE =
 
 const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
 const REPORT_TAGS = new Set([
-	'div', 'p', 'span', 'h1', 'h2', 'h3', 'h4', 'strong', 'em', 'ul', 'ol', 'li',
-	'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'br', 'hr', 'pre', 'code', 'blockquote',
+	'div',
+	'p',
+	'span',
+	'h1',
+	'h2',
+	'h3',
+	'h4',
+	'strong',
+	'em',
+	'ul',
+	'ol',
+	'li',
+	'table',
+	'thead',
+	'tbody',
+	'tfoot',
+	'tr',
+	'th',
+	'td',
+	'br',
+	'hr',
+	'pre',
+	'code',
+	'blockquote',
 ]);
 const VOID_TAGS = new Set(['br', 'hr']);
 
 export const CreatePdfExportJobSchema = z.strictObject({
 	reportTitle: z.string().trim().min(2).max(160),
-	templateId: z.string().trim().min(2).max(128).regex(/^[A-Za-z0-9_.:-]+$/),
+	templateId: z
+		.string()
+		.trim()
+		.min(2)
+		.max(128)
+		.regex(/^[A-Za-z0-9_.:-]+$/),
 	pdfProfile: z.enum(['PDF/A-2b', 'PDF/A-3b', 'PDF-1.7']).default('PDF/A-2b'),
 	brandColorHex: z.string().regex(HEX_COLOR_REGEX).default('#1A73E8'),
 	htmlBody: z.string().min(1).max(200000),
@@ -153,7 +180,11 @@ function serializeCanonicalHtmlAst(params: {
 }): string {
 	if (!HEX_COLOR_REGEX.test(params.brandColorHex)) return unsafeMarkup();
 	const escapedAttribute = (value: string) =>
-		value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		value
+			.replace(/&/g, '&amp;')
+			.replace(/"/g, '&quot;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;');
 	const escapedTitle = params.reportTitle
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
@@ -162,7 +193,7 @@ function serializeCanonicalHtmlAst(params: {
 		'<!DOCTYPE html>',
 		`<html data-template-id="${escapedAttribute(params.templateId)}" data-pdf-profile="${escapedAttribute(params.pdfProfile)}">`,
 		'<head><meta charset="utf-8" />',
-		'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">',
+		"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">",
 		`<title>${escapedTitle}</title>`,
 		`<style>:root{--brand:${params.brandColorHex.toUpperCase()};}</style></head>`,
 		`<body>${params.htmlBody}</body>`,
@@ -179,7 +210,10 @@ function sourceDigest(canonicalHtml: string, profile: string, renderer: string):
 }
 
 function verifyProviderArtifact(artifact: PdfRendererArtifact) {
-	if (!(artifact.pdfBytes instanceof Uint8Array) || artifact.pdfBytes.byteLength > 64 * 1024 * 1024) {
+	if (
+		!(artifact.pdfBytes instanceof Uint8Array) ||
+		artifact.pdfBytes.byteLength > 64 * 1024 * 1024
+	) {
 		throw new PdfExportError(502, 'INVALID_R01_ARTIFACT', 'Invalid PDF bytes.');
 	}
 	const bytes = Buffer.from(artifact.pdfBytes);
@@ -245,7 +279,11 @@ export class PdfExportService {
 				'The key already identifies another export.',
 			);
 		}
-		return { record, deduplicated: true, degradedFallbackUsed: record.payload.degradedFallbackUsed };
+		return {
+			record,
+			deduplicated: true,
+			degradedFallbackUsed: record.payload.degradedFallbackUsed,
+		};
 	}
 
 	async create(principal: Principal, idempotencyKey: string, rawInput: CreatePdfExportJobInput) {
@@ -319,7 +357,9 @@ export class PdfExportService {
 		const render = this.renderPdfFn;
 		if (!render) return { record, deduplicated: false, degradedFallbackUsed: true };
 		const startedRendering = Date.now();
-		const outcome = await this.circuitBreaker.execute<ReturnType<typeof verifyProviderArtifact> | null>(
+		const outcome = await this.circuitBreaker.execute<ReturnType<
+			typeof verifyProviderArtifact
+		> | null>(
 			async () => {
 				const artifact = await render(canonicalHtml, input.pdfProfile, {
 					tenantId: principal.tenantId,

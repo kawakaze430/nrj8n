@@ -43,7 +43,8 @@ describe('F24 native R01 export thin adapter', () => {
 		const project = await createTeamProject(undefined, member);
 		expect((await testServer.authlessAgent.get(route(project.id))).status).toBe(401);
 		expect((await testServer.authAgentFor(stranger).get(route(project.id))).status).toBe(403);
-		const spoofed = await testServer.authAgentFor(owner)
+		const spoofed = await testServer
+			.authAgentFor(owner)
 			.get(route(project.id))
 			.set('x-tenant-id', 'spoofed');
 		expect(spoofed.status).toBe(403);
@@ -65,16 +66,23 @@ describe('F24 native R01 export thin adapter', () => {
 			expect(unavailable.status).toBe(503);
 			return;
 		}
-		const unsafe = await agent.post(route(project.id)).set('Idempotency-Key', 'bad').send({
-			...input, htmlBody: '<img src="http://169.254.169.254/latest/meta-data/">',
-		});
+		const unsafe = await agent
+			.post(route(project.id))
+			.set('Idempotency-Key', 'bad')
+			.send({
+				...input,
+				htmlBody: '<img src="http://169.254.169.254/latest/meta-data/">',
+			});
 		expect(unsafe.status).toBe(400);
 		const responses = await Promise.all(
-			Array.from({ length: 4 }, async () =>
-				await testServer.authAgentFor(owner)
-					.post(route(project.id))
-					.set('Idempotency-Key', 'one')
-					.send(input),
+			Array.from(
+				{ length: 4 },
+				async () =>
+					await testServer
+						.authAgentFor(owner)
+						.post(route(project.id))
+						.set('Idempotency-Key', 'one')
+						.send(input),
 			),
 		);
 		expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
@@ -93,9 +101,13 @@ describe('F24 native R01 export thin adapter', () => {
 		expect(read.body.data.htmlFallback).toContain('Revenue &amp; margin');
 		expect(read.body.data.htmlFallback).toContain('Content-Security-Policy');
 		expect((await agent.get(`${route(other.id)}/${jobId}`)).status).toBe(404);
-		const changed = await agent.post(route(project.id)).set('Idempotency-Key', 'one').send({
-			...input, reportTitle: 'Changed report',
-		});
+		const changed = await agent
+			.post(route(project.id))
+			.set('Idempotency-Key', 'one')
+			.send({
+				...input,
+				reportTitle: 'Changed report',
+			});
 		expect(changed.status).toBe(409);
 
 		const runner = dataSource.createQueryRunner();
@@ -120,21 +132,28 @@ describe('F24 native R01 export thin adapter', () => {
 			await expect(repo.deleteById(project.id, jobId)).rejects.toThrow(
 				'Active PDF export cannot be deleted',
 			);
-			await expect(repo.updateWithOptimisticLock({
-				tenantId: project.id,
-				id: jobId,
-				expectedVersion: record.version,
-				status: 'rendered',
-				payload: record.payload,
-				auditChecksum: record.auditChecksum,
-			})).rejects.toThrow();
+			await expect(
+				repo.updateWithOptimisticLock({
+					tenantId: project.id,
+					id: jobId,
+					expectedVersion: record.version,
+					status: 'rendered',
+					payload: record.payload,
+					auditChecksum: record.auditChecksum,
+				}),
+			).rejects.toThrow();
 			const artifact = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
 			const service = new PdfExportService({
 				repo,
 				ledger,
-				renderPdfFn: async () => await Promise.resolve({ artifactRef: 'r01-test-pdf', pdfBytes: artifact }),
+				renderPdfFn: async () =>
+					await Promise.resolve({ artifactRef: 'r01-test-pdf', pdfBytes: artifact }),
 			});
-			const rendered = await service.create({ tenantId: project.id, actorId: owner.id }, 'provider-test', input);
+			const rendered = await service.create(
+				{ tenantId: project.id, actorId: owner.id },
+				'provider-test',
+				input,
+			);
 			expect(rendered.record.status).toBe('rendered');
 			expect(rendered.record.payload.artifactMimeType).toBe('application/pdf');
 			expect(rendered.record.payload.artifactChecksumSha256).toBe(
