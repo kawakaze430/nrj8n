@@ -36,3 +36,19 @@ describe('R03-F63 (semantic-dedup) isolated branch verification', () => {
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
 	});
 });
+
+describe('F63 canonical scoped fingerprint and actual input boundaries',()=>{
+	it('suppresses 10,000 semantic retries at identity level without stripping unrelated nested business fields',()=>{
+		const key=Buffer.alloc(32,7),scope={tenantId:'tenant',triggerId:'trigger'},policy:FeatureModule.DedupFingerprintPolicy={mode:'semantic_hash',windowMinutes:1,volatilePaths:['/metadata/nonce'],keyId:'fixture'};
+		const base={orderId:'order',metadata:{nonce:'first',businessTimestamp:'fixed'}};
+		const initial=FeatureModule.dedupFingerprint(policy,scope,key,base);
+		const identities=new Set<string>();
+		for(let i=0;i<10000;i++)identities.add(FeatureModule.dedupFingerprint(policy,scope,key,{...base,metadata:{...base.metadata,nonce:'retry-'+i}}).fingerprint);
+		expect([...identities]).toEqual([initial.fingerprint]);
+		expect(FeatureModule.dedupFingerprint(policy,scope,key,{...base,metadata:{...base.metadata,businessTimestamp:'different'}}).fingerprint).not.toBe(initial.fingerprint);
+		expect(FeatureModule.dedupFingerprint(policy,{...scope,tenantId:'other'},key,base).fingerprint).not.toBe(initial.fingerprint);
+		expect(()=>FeatureModule.validateDedupPolicy({...policy,volatilePaths:['/metadata','/metadata/nonce']})).toThrow();
+		expect(()=>FeatureModule.dedupFingerprint(policy,scope,key,JSON.parse('{"__proto__":{"injected":true}}'))).toThrow();
+		expect(FeatureModule.hitRateBasisPoints('24','25')).toBe(9600);
+	},30000);
+});
