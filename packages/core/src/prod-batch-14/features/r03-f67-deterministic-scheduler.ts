@@ -16,8 +16,8 @@ export const DETERMINISTIC_SCHEDULER_EVENT_TYPE =
 
 export class DeterministicSchedulerError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -180,7 +180,7 @@ export class DeterministicSchedulerService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<DeterministicSchedulerPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<DeterministicSchedulerPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
