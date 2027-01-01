@@ -114,11 +114,13 @@ describe('F16 frozen contract domain behavior', () => {
 		]) {
 			expect(FeatureModule.CreateFrozenSdkContractSchema.safeParse(invalid).success).toBe(false);
 		}
-		expect(FeatureModule.UpdateFrozenSdkContractSchema.safeParse({
-			version: 1,
-			status: 'deprecated',
-			specDocument: {},
-		}).success).toBe(false);
+		expect(
+			FeatureModule.UpdateFrozenSdkContractSchema.safeParse({
+				version: 1,
+				status: 'deprecated',
+				specDocument: {},
+			}).success,
+		).toBe(false);
 	});
 
 	it('persists the canonical document and reports local fallback', async () => {
@@ -129,10 +131,12 @@ describe('F16 frozen contract domain behavior', () => {
 		expect(result.degradedFallbackUsed).toBe(true);
 		expect(result.record.payload.degradedFallbackUsed).toBe(true);
 		expect(ledger.append).toHaveBeenCalledTimes(1);
-		await expect(service.create(principal, 'bad-json', {
-			...validInput,
-			specDocument: { invalid: Infinity },
-		})).rejects.toMatchObject({ code: 'INVALID_SPEC_DOCUMENT' });
+		await expect(
+			service.create(principal, 'bad-json', {
+				...validInput,
+				specDocument: { invalid: Infinity },
+			}),
+		).rejects.toMatchObject({ code: 'INVALID_SPEC_DOCUMENT' });
 	});
 
 	it('claims before publication and rejects changed concurrent replays', async () => {
@@ -148,10 +152,12 @@ describe('F16 frozen contract domain behavior', () => {
 		const replay = await service.create(principal, 'same-key', validInput);
 		expect(replay.deduplicated).toBe(true);
 		expect(replay.degradedFallbackUsed).toBe(false);
-		await expect(service.create(principal, 'same-key', {
-			...validInput,
-			specDocument: { ...validInput.specDocument, changed: true },
-		})).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(
+			service.create(principal, 'same-key', {
+				...validInput,
+				specDocument: { ...validInput.specDocument, changed: true },
+			}),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 		expect(publisher).toHaveBeenCalledTimes(1);
 	});
 
