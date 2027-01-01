@@ -1,3 +1,4 @@
+import { randomBytes,randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -34,5 +35,31 @@ describe('R03-F56 (dlp-redaction) isolated branch verification', () => {
 		const source = readFileSync(featurePath, 'utf8');
 		expect(source).not.toMatch(/x-tenant-id|x-actor-id|x-actor-roles|x-actor-permissions/i);
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
+	});
+});
+
+describe('F56 deterministic overlap and authenticated vault values',()=>{
+	it('redacts overlapping secret and PII ranges without touching token markers',()=>{
+		const text='fixture 000-12-3456 4111 1111 1111 1111 demo@example.test MRN-123456 authorization: Bearer ABCDEFGHIJKLMNOP';
+		const ranges=FeatureModule.mergeDlpSpans(text,FeatureModule.deterministicSpans(text));
+		const result=FeatureModule.applyDlpRanges(text,ranges,null);
+		for(const value of ['000-12-3456','4111 1111 1111 1111','demo@example.test','MRN-123456','ABCDEFGHIJKLMNOP'])expect(result.sanitized).not.toContain(value);
+		expect(FeatureModule.passesLuhn('4111-1111-1111-1111')).toBe(true);
+		expect(FeatureModule.passesLuhn('4111-1111-1111-1112')).toBe(false);
+		expect(FeatureModule.mergeDlpSpans('abcdef',[{start:0,end:3,type:'phi'},{start:2,end:6,type:'person'}])).toEqual([{start:0,end:6,types:['person','phi']}]);
+		expect(FeatureModule.unsafeEncoding('abc\u200b@example.test')).toBe(true);
+		expect(FeatureModule.unsafeEncoding('[[NRJ8N_VAULT:fake]]')).toBe(true);
+		expect(()=>FeatureModule.mergeDlpSpans('a🙂b',[{start:1,end:2,type:'person'}])).toThrow();
+		const tokenized=FeatureModule.applyDlpRanges(text,ranges,()=>`[[NRJ8N_VAULT:${randomUUID()}]]`);
+		expect(tokenized.sanitized).not.toContain('demo@example.test');
+	});
+	it('binds encrypted data to exact tenant/workflow/destination/run/item and TTL',()=>{
+		const now=Date.now(),value=Buffer.from('synthetic-fixture'),key={id:'key-v1',key:randomBytes(32)};
+		const binding={tenantId:'tenant',workflowId:'work',destinationType:'r38_llm',runId:'run',itemId:'item',expiresAtMs:now+1000};
+		const sealed=FeatureModule.sealDlpValue(value,key,binding);
+		expect(FeatureModule.openDlpValue(sealed,key,binding,now)).toEqual(value);
+		for(const change of [{tenantId:'other'},{workflowId:'other'},{destinationType:'other'},{runId:'other'},{itemId:'other'}])expect(()=>FeatureModule.openDlpValue(sealed,key,{...binding,...change},now)).toThrow();
+		expect(()=>FeatureModule.openDlpValue(sealed,key,binding,now+1000)).toThrow();
+		expect(()=>FeatureModule.openDlpValue({...sealed,tagHex:'00'.repeat(16)},key,binding,now)).toThrow();
 	});
 });
