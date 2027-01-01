@@ -16,8 +16,8 @@ export const AGENT_HANDOFF_EVENT_TYPE = 'com.kestrel.r03.long_running_agent_chec
 
 export class AgentHandoffError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -266,7 +266,7 @@ export class AgentHandoffService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<{ items: readonly FeatureStateRow<AgentHandoffPayload>[]; latencyMs: number }> {
+	): Promise<{ items: ReadonlyArray<FeatureStateRow<AgentHandoffPayload>>; latencyMs: number }> {
 		const startedAt = Date.now();
 		const items = await this.repo.listByTenant(principal.tenantId, limit, offset);
 		return { items, latencyMs: Math.max(1, Date.now() - startedAt) };
