@@ -55,7 +55,7 @@ export class CreateNrj8nCausalCollaboration1796655486722 implements ReversibleMi
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${docs}) OR EXISTS(SELECT 1 FROM ${ops}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('CRDT rollback blocked: preserve causal document history.');
 		await runQuery(`DROP TABLE ${ops}`);
 		await runQuery(`DROP TABLE ${clients}`);

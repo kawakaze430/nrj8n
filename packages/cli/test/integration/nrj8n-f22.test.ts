@@ -33,8 +33,7 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 		const authorize: CrdtAuthorizer = async (p, doc, action) =>
 			doc === documentId &&
 			members.some(
-				(m) =>
-					m.tenantId === p.tenantId && m.actorId === p.actorId && m.clientId === p.clientId,
+				(m) => m.tenantId === p.tenantId && m.actorId === p.actorId && m.clientId === p.clientId,
 			) &&
 			(!['create', 'manage'].includes(action) || p.actorId === owner.actorId);
 		const content: CrdtContentValidator = async (_p, _doc, op) =>
