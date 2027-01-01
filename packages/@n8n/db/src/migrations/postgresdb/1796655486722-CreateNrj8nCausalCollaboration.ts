@@ -1,8 +1,10 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nCausalCollaboration1796655486722 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const docs=escape.tableName('nrj8n_collab_crdt_snapshots_f22'),clients=escape.tableName('nrj8n_collab_clients_f22'),ops=escape.tableName('nrj8n_collab_operations_f22');
+export class CreateNrj8nCausalCollaboration1796655486722 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const docs = escape.tableName('nrj8n_collab_crdt_snapshots_f22'),
+			clients = escape.tableName('nrj8n_collab_clients_f22'),
+			ops = escape.tableName('nrj8n_collab_operations_f22');
 		await runQuery(`CREATE TABLE ${docs}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('active','readonly','archived')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -25,13 +27,13 @@ export class CreateNrj8nCausalCollaboration1796655486722 implements ReversibleMi
 			CHECK(jsonb_typeof(operation_json)='object' AND operation_json ?& ARRAY['clientId','seq','deps','nodeId','field','kind','value'] AND
 				operation_json->>'clientId'=client_id AND (operation_json->>'seq')::integer=seq)
 		)`);
-		const guard=escape.functionName('nrj8n_f22_operation_immutable');
+		const guard = escape.functionName('nrj8n_f22_operation_immutable');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'Causal operation journal is immutable'; END;
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f22_operation_guard')} BEFORE UPDATE OR DELETE ON ${ops}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
-		const docGuard=escape.functionName('nrj8n_f22_document_guard');
+		const docGuard = escape.functionName('nrj8n_f22_document_guard');
 		await runQuery(`CREATE FUNCTION ${docGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Causal document history cannot be deleted'; END IF;
@@ -46,11 +48,18 @@ export class CreateNrj8nCausalCollaboration1796655486722 implements ReversibleMi
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f22_document_transition')} BEFORE UPDATE OR DELETE ON ${docs}
 			FOR EACH ROW EXECUTE FUNCTION ${docGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const docs=escape.tableName('nrj8n_collab_crdt_snapshots_f22'),clients=escape.tableName('nrj8n_collab_clients_f22'),ops=escape.tableName('nrj8n_collab_operations_f22');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${docs}) OR EXISTS(SELECT 1 FROM ${ops}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('CRDT rollback blocked: preserve causal document history.');
-		await runQuery(`DROP TABLE ${ops}`);await runQuery(`DROP TABLE ${clients}`);await runQuery(`DROP TABLE ${docs}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const docs = escape.tableName('nrj8n_collab_crdt_snapshots_f22'),
+			clients = escape.tableName('nrj8n_collab_clients_f22'),
+			ops = escape.tableName('nrj8n_collab_operations_f22');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${docs}) OR EXISTS(SELECT 1 FROM ${ops}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('CRDT rollback blocked: preserve causal document history.');
+		await runQuery(`DROP TABLE ${ops}`);
+		await runQuery(`DROP TABLE ${clients}`);
+		await runQuery(`DROP TABLE ${docs}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f22_operation_immutable')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f22_document_guard')}()`);
 	}

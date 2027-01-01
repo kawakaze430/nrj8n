@@ -37,24 +37,71 @@ describe('R03-F22 (crdt-presence) isolated branch verification', () => {
 	});
 });
 
-describe('F22 causally merged multi-value registers',()=>{
-	const op=(clientId:string,seq:number,deps:Record<string,number>,value:string,field='name'):FeatureModule.CausalOperation=>({clientId,seq,deps,nodeId:'node-a',field,kind:'set',value});
-	it('retains every concurrent edit and converges independent of delivery order',()=>{
-		const operations=Array.from({length:25},(_,i)=>op('client-'+i,1,{},'value-'+i));
-		const a=operations.reduce(FeatureModule.applyCausalOperation,FeatureModule.emptyCausalState());
-		const b=[...operations].reverse().reduce(FeatureModule.applyCausalOperation,FeatureModule.emptyCausalState());
-		expect(FeatureModule.causalStateDigest(a)).toBe(FeatureModule.causalStateDigest(b));
-		expect(FeatureModule.readRegister(a,'node-a','name')).toMatchObject({status:'conflict',values:expect.any(Array)});
-		expect(a.registers[0].values).toHaveLength(25);
-		const resolved=FeatureModule.applyCausalOperation(a,op('client-0',2,a.vector,'resolved'));
-		expect(FeatureModule.readRegister(resolved,'node-a','name')).toEqual({status:'value',value:'resolved'});
+describe('F22 causally merged multi-value registers', () => {
+	const op = (
+		clientId: string,
+		seq: number,
+		deps: Record<string, number>,
+		value: string,
+		field = 'name',
+	): FeatureModule.CausalOperation => ({
+		clientId,
+		seq,
+		deps,
+		nodeId: 'node-a',
+		field,
+		kind: 'set',
+		value,
 	});
-	it('rejects missing causal operations, oversized values and injected client IDs',()=>{
-		expect(()=>FeatureModule.applyCausalOperation(FeatureModule.emptyCausalState(),op('a',2,{a:1},'gap'))).toThrow();
-		expect(()=>FeatureModule.applyCausalOperation(FeatureModule.emptyCausalState(),op('a',1,{b:1},'missing'))).toThrow();
-		expect(()=>FeatureModule.applyCausalOperation(FeatureModule.emptyCausalState(),op('__proto__',1,{},'bad'))).toThrow();
-		expect(()=>FeatureModule.applyCausalOperation(FeatureModule.emptyCausalState(),op('a',1,{},'x'.repeat(8193)))).toThrow();
-		expect(FeatureModule.mergeStateVectors({a:4},{a:2,b:1})).toEqual({a:4,b:1});
-		expect(FeatureModule.CrdtOperationSchema.safeParse({...op('a',1,{},'bad')})).toMatchObject({success:false});
+	it('retains every concurrent edit and converges independent of delivery order', () => {
+		const operations = Array.from({ length: 25 }, (_, i) => op('client-' + i, 1, {}, 'value-' + i));
+		const a = operations.reduce(
+			FeatureModule.applyCausalOperation,
+			FeatureModule.emptyCausalState(),
+		);
+		const b = [...operations]
+			.reverse()
+			.reduce(FeatureModule.applyCausalOperation, FeatureModule.emptyCausalState());
+		expect(FeatureModule.causalStateDigest(a)).toBe(FeatureModule.causalStateDigest(b));
+		expect(FeatureModule.readRegister(a, 'node-a', 'name')).toMatchObject({
+			status: 'conflict',
+			values: expect.any(Array),
+		});
+		expect(a.registers[0].values).toHaveLength(25);
+		const resolved = FeatureModule.applyCausalOperation(a, op('client-0', 2, a.vector, 'resolved'));
+		expect(FeatureModule.readRegister(resolved, 'node-a', 'name')).toEqual({
+			status: 'value',
+			value: 'resolved',
+		});
+	});
+	it('rejects missing causal operations, oversized values and injected client IDs', () => {
+		expect(() =>
+			FeatureModule.applyCausalOperation(
+				FeatureModule.emptyCausalState(),
+				op('a', 2, { a: 1 }, 'gap'),
+			),
+		).toThrow();
+		expect(() =>
+			FeatureModule.applyCausalOperation(
+				FeatureModule.emptyCausalState(),
+				op('a', 1, { b: 1 }, 'missing'),
+			),
+		).toThrow();
+		expect(() =>
+			FeatureModule.applyCausalOperation(
+				FeatureModule.emptyCausalState(),
+				op('__proto__', 1, {}, 'bad'),
+			),
+		).toThrow();
+		expect(() =>
+			FeatureModule.applyCausalOperation(
+				FeatureModule.emptyCausalState(),
+				op('a', 1, {}, 'x'.repeat(8193)),
+			),
+		).toThrow();
+		expect(FeatureModule.mergeStateVectors({ a: 4 }, { a: 2, b: 1 })).toEqual({ a: 4, b: 1 });
+		expect(FeatureModule.CrdtOperationSchema.safeParse({ ...op('a', 1, {}, 'bad') })).toMatchObject(
+			{ success: false },
+		);
 	});
 });
