@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { CiRegressionService,CiRegressionError,type CiRegressionAuthority } from './prod-batch-3/features/r03-f15-ci-regression';
+export { evaluateCiGate,signCiEvidence,verifyCiEvidence,type CiRunEvidence,type CiGatePolicy } from './prod-batch-3/features/r03-f15-ci-evidence';

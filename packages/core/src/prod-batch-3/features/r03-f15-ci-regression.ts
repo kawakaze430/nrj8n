@@ -1,408 +1,68 @@
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch3FeatureRepository } from '../db/batch3-postgres-repository';
+import { randomUUID,type KeyObject } from 'node:crypto';
+import { type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
+import { PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { evaluateCiGate,verifyCiEvidence,ciDigest,type CiRunEvidence,type CiGatePolicy } from './r03-f15-ci-evidence';
 
-export const CI_REGRESSION_EVENT_TYPE =
-	'com.kestrel.r03.automated_contract_load_regression_ci_suite.v1' as const;
-
-export const CreateCiSuiteRunSchema = z.object({
-	suiteName: z.string().trim().min(1).max(200),
-	suiteKind: z.enum(['contract', 'load', 'regression', 'e2e']),
-	targetRef: z.string().trim().min(1).max(256),
-	totalTests: z.number().int().min(1),
-	passedTests: z.number().int().min(0),
-	failedTests: z.number().int().min(0),
-	skippedTests: z.number().int().min(0).default(0),
-	p95LatencyMs: z.number().min(0).default(0),
-	maxP95BudgetMs: z.number().min(1).default(250),
-});
-
-export type CreateCiSuiteRunInput = z.infer<typeof CreateCiSuiteRunSchema>;
-
-export const UpdateCiSuiteRunSchema = z.object({
-	version: z.number().int().min(1),
-	status: z.enum(['passed', 'failed', 'blocked_skipped', 'waived', 'running']),
-	notes: z.string().trim().max(2000).optional(),
-});
-
-export type UpdateCiSuiteRunInput = z.infer<typeof UpdateCiSuiteRunSchema>;
-
-export interface CiRegressionPrincipal {
-	readonly tenantId: string;
-	readonly actorId: string;
+export const CI_REGRESSION_EVENT_TYPE='com.kestrel.r03.automated_contract_load_regression_ci_suite.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Sha=z.string().regex(/^[a-f0-9]{40}$/),Id=z.string().uuid();
+export const CreateCiSuiteRunSchema=z.object({repositoryRef:Ref,headSha:Sha,runId:z.string().regex(/^[1-9][0-9]{0,24}$/),policyId:Ref}).strict();
+export const UpdateCiSuiteRunSchema=z.object({version:z.literal(1),action:z.literal('archive')}).strict();
+type Principal={tenantId:string;actorId:string};
+type Input=z.infer<typeof CreateCiSuiteRunSchema>;
+type Evaluation=ReturnType<typeof evaluateCiGate>;
+type Row=Record<string,unknown>&{id:string;repository_ref:string;head_sha:string;run_id:string;attempt:number;policy_json:CiGatePolicy;eval_json:Evaluation;evidence_digest:string;archived:boolean;version:number;};
+export interface CiRegressionAuthority{
+	authorize(p:Principal,repo:string,action:'capture'|'read'|'archive'):Promise<boolean>;
+	/** Native GitHub Actions authenticated exact head/run attempt and actual
+	 * test artifact parser. No caller supplied counts, status, waiver or SLA. */
+	readRun(p:Principal,input:Input):Promise<{evidence:CiRunEvidence;signature:string}|null>;
+	readPolicy(p:Principal,repo:string,id:string):Promise<CiGatePolicy|null>;
+	resolveSigner(p:Principal,keyId:string):Promise<KeyObject|null>;
 }
-
-export interface CiRegressionPayload {
-	readonly suiteName: string;
-	readonly suiteKind: 'contract' | 'load' | 'regression' | 'e2e';
-	readonly targetRef: string;
-	readonly totalTests: number;
-	readonly passedTests: number;
-	readonly failedTests: number;
-	readonly skippedTests: number;
-	readonly p95LatencyMs: number;
-	readonly maxP95BudgetMs: number;
-	readonly gatePassed: boolean;
-	readonly gateFailureReason?: string;
-	readonly notes?: string;
-	readonly cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	readonly degradedFallbackUsed: boolean;
+export class CiRegressionError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='CiRegressionError';}
 }
-
-export interface CiRegressionCreateResult {
-	readonly record: FeatureStateRow<CiRegressionPayload>;
-	readonly deduplicated: boolean;
-	readonly degradedFallbackUsed: boolean;
+const fail=(code:string,message:string,status=409)=>new CiRegressionError(status,code,message);
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_ci_evidence_f15');
+async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){
+	const row=(await db.query<Row>(`SELECT id,repository_ref,head_sha,run_id,attempt,policy_json,eval_json,evidence_digest,archived,version FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0];
+	if(!row)throw fail('CI_EVIDENCE_NOT_FOUND','CI snapshot not found.',404);return row;
 }
-
-export type NotifyCiFn = (suiteName: string, passed: boolean) => Promise<void>;
-
-export interface CiRegressionServiceOptions {
-	readonly notifyCiFn?: NotifyCiFn;
-	readonly circuitBreaker?: SlidingWindowCircuitBreaker;
-}
-
-export class CiRegressionError extends Error {
-	readonly statusCode: number;
-	readonly code: string;
-
-	constructor(statusCode: number, code: string, message: string) {
-		super(message);
-		this.name = 'CiRegressionError';
-		this.statusCode = statusCode;
-		this.code = code;
+function dto(r:Row){return {id:r.id,repositoryRef:r.repository_ref,headSha:r.head_sha,runId:r.run_id,attempt:r.attempt,policyId:r.policy_json.policyId,evidenceDigest:r.evidence_digest,archived:r.archived,version:r.version,evaluation:{...r.eval_json}};}
+export class CiRegressionService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:CiRegressionAuthority){}
+	private async authorize(p:Principal,repo:string,action:'capture'|'read'|'archive'){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);Ref.parse(repo);if(!Object.is(await this.authority.authorize(p,repo,action),true))throw fail('CI_ACCESS_DENIED','CI repository access denied.',403);
 	}
-}
-
-export interface CiGateEvaluation {
-	readonly gatePassed: boolean;
-	readonly gateFailureReason?: string;
-	readonly status: 'passed' | 'failed' | 'blocked_skipped';
-}
-
-export function evaluateCiGate(input: {
-	readonly totalTests: number;
-	readonly passedTests: number;
-	readonly failedTests: number;
-	readonly skippedTests: number;
-	readonly p95LatencyMs: number;
-	readonly maxP95BudgetMs: number;
-}): CiGateEvaluation {
-	const gatePassed =
-		input.failedTests === 0 &&
-		input.skippedTests === 0 &&
-		input.passedTests === input.totalTests &&
-		input.p95LatencyMs <= input.maxP95BudgetMs;
-
-	if (gatePassed) {
-		return {
-			gatePassed: true,
-			status: 'passed',
-		};
-	}
-
-	const reasons: string[] = [];
-	if (input.failedTests > 0) {
-		reasons.push(`${input.failedTests} test(s) failed`);
-	}
-	if (input.skippedTests > 0) {
-		reasons.push(`${input.skippedTests} test(s) skipped`);
-	}
-	if (input.passedTests !== input.totalTests) {
-		reasons.push(`passedTests (${input.passedTests}) !== totalTests (${input.totalTests})`);
-	}
-	if (input.p95LatencyMs > input.maxP95BudgetMs) {
-		reasons.push(
-			`p95LatencyMs (${input.p95LatencyMs}) exceeded maxP95BudgetMs (${input.maxP95BudgetMs})`,
-		);
-	}
-
-	const status: 'failed' | 'blocked_skipped' =
-		input.skippedTests > 0 && input.failedTests === 0 ? 'blocked_skipped' : 'failed';
-
-	return {
-		gatePassed: false,
-		gateFailureReason: reasons.join('; '),
-		status,
-	};
-}
-
-function assertNonEmpty(value: string, code: string, fieldName: string): string {
-	const trimmed = value.trim();
-	if (trimmed.length === 0) {
-		throw new CiRegressionError(400, code, `${fieldName} must be a non-empty string.`);
-	}
-	return trimmed;
-}
-
-function formatZodIssues(issues: readonly z.ZodIssue[]): string {
-	return issues
-		.map((issue) => {
-			const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
-			return `${path}${issue.message}`;
-		})
-		.join('; ');
-}
-
-export class CiRegressionService {
-	private readonly repository: PostgresBatch3FeatureRepository<CiRegressionPayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly notifyCiFn?: NotifyCiFn;
-
-	constructor(
-		repository: PostgresBatch3FeatureRepository<CiRegressionPayload>,
-		ledger: PostgresUsageLedgerRepository,
-		notifyOrOptions?: NotifyCiFn | CiRegressionServiceOptions,
-	) {
-		this.repository = repository;
-		this.ledger = ledger;
-		if (typeof notifyOrOptions === 'function') {
-			this.notifyCiFn = notifyOrOptions;
-			this.circuitBreaker = new SlidingWindowCircuitBreaker();
-		} else {
-			this.notifyCiFn = notifyOrOptions?.notifyCiFn;
-			this.circuitBreaker = notifyOrOptions?.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		}
-	}
-
-	async create(
-		principal: CiRegressionPrincipal,
-		idempotencyKey: string,
-		rawInput: unknown,
-	): Promise<CiRegressionCreateResult> {
-		const startedAt = Date.now();
-		const tenantId = assertNonEmpty(principal.tenantId, 'INVALID_TENANT', 'tenantId');
-		const actorId = assertNonEmpty(principal.actorId, 'INVALID_ACTOR', 'actorId');
-		const normalizedKey = assertNonEmpty(
-			idempotencyKey,
-			'INVALID_IDEMPOTENCY_KEY',
-			'idempotencyKey',
-		);
-
-		const parsed = CreateCiSuiteRunSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			throw new CiRegressionError(400, 'VALIDATION_ERROR', formatZodIssues(parsed.error.issues));
-		}
-
-		const input = parsed.data;
-		const gate = evaluateCiGate(input);
-
-		const notifyResult = await this.circuitBreaker.execute(
-			async () => {
-				if (this.notifyCiFn) {
-					await this.notifyCiFn(input.suiteName, gate.gatePassed);
-					return 'notified';
-				}
-				return 'local-recorded';
-			},
-			() => 'local-recorded',
-		);
-
-		const cloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
-			type: CI_REGRESSION_EVENT_TYPE,
-			source: '/kestrel/r03-f15/ci-regression',
-			subject: `${input.suiteKind}:${input.suiteName}:${input.targetRef}`,
-			tenantId,
-			data: {
-				suiteName: input.suiteName,
-				suiteKind: input.suiteKind,
-				targetRef: input.targetRef,
-				totalTests: input.totalTests,
-				passedTests: input.passedTests,
-				failedTests: input.failedTests,
-				skippedTests: input.skippedTests,
-				p95LatencyMs: input.p95LatencyMs,
-				maxP95BudgetMs: input.maxP95BudgetMs,
-				gatePassed: gate.gatePassed,
-				...(gate.gateFailureReason ? { gateFailureReason: gate.gateFailureReason } : {}),
-				notificationStatus: notifyResult.result,
-				degradedFallbackUsed: notifyResult.degradedFallbackUsed,
-			},
+	async create(p:Principal,key:string,raw:unknown){
+		const i=CreateCiSuiteRunSchema.parse(raw);await this.authorize(p,i.repositoryRef,'capture');
+		const [signed,policy]=await Promise.all([this.authority.readRun(p,i),this.authority.readPolicy(p,i.repositoryRef,i.policyId)]);
+		if(!signed||!policy||policy.policyId!==i.policyId)throw fail('CI_EVIDENCE_UNAVAILABLE','Authenticated run or policy unavailable.',503);
+		const signer=await this.authority.resolveSigner(p,signed.evidence.keyId);
+		if(!signer)throw fail('CI_SIGNER_UNAVAILABLE','Hosted evidence signer unavailable.',503);
+		verifyCiEvidence(signed.evidence,{tenantId:p.tenantId,repositoryRef:i.repositoryRef,headSha:i.headSha,runId:i.runId},signed.signature,signer);
+		const evaluation=evaluateCiGate(policy,signed.evidence),evidenceDigest=ciDigest({evidence:signed.evidence,signature:signed.signature,policy});
+		return await this.coordinator.execute({...p,operation:'f15.capture',idempotencyKey:key,request:{...i,evidenceDigest}},async db=>{
+			const id=randomUUID(),inserted=await db.query<Row>(`INSERT INTO ${table(db)}(id,tenant_id,repository_ref,head_sha,run_id,attempt,policy_json,eval_json,evidence_json,evidence_signature,evidence_digest)
+			 VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10,$11) RETURNING *`,
+				[id,p.tenantId,i.repositoryRef,i.headSha,i.runId,signed.evidence.attempt,canonicalNrj8nJson(policy),canonicalNrj8nJson(evaluation),canonicalNrj8nJson(signed.evidence),signed.signature,evidenceDigest]);
+			const r=inserted.rows[0];if(!r)throw Error('CI snapshot insert failed.');
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F15',entityId:id,action:evaluation.status,latencyMs:0});
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f15:'+id,topic:CI_REGRESSION_EVENT_TYPE,payload:{id,headSha:i.headSha,runId:i.runId,status:evaluation.status,gatePassed:evaluation.gatePassed,evidenceDigest}});
+			return dto(r);
 		});
-
-		const payload: CiRegressionPayload = {
-			suiteName: input.suiteName,
-			suiteKind: input.suiteKind,
-			targetRef: input.targetRef,
-			totalTests: input.totalTests,
-			passedTests: input.passedTests,
-			failedTests: input.failedTests,
-			skippedTests: input.skippedTests,
-			p95LatencyMs: input.p95LatencyMs,
-			maxP95BudgetMs: input.maxP95BudgetMs,
-			gatePassed: gate.gatePassed,
-			...(gate.gateFailureReason ? { gateFailureReason: gate.gateFailureReason } : {}),
-			cloudEvent,
-			degradedFallbackUsed: notifyResult.degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId,
-			idempotencyKey: normalizedKey,
-			status: gate.status,
-			payload,
-		});
-
-		const { record, deduplicated } = await this.repository.createIdempotent({
-			tenantId,
-			idempotencyKey: normalizedKey,
-			status: gate.status,
-			payload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: 'R03-F15',
-			entityId: record.id,
-			action: deduplicated ? 'ci_run_deduplicated' : 'ci_run_created',
-			latencyMs: Math.max(0, Date.now() - startedAt),
-		});
-
-		return {
-			record,
-			deduplicated,
-			degradedFallbackUsed: notifyResult.degradedFallbackUsed,
-		};
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<CiRegressionPayload>>> {
-		const validTenantId = assertNonEmpty(tenantId, 'INVALID_TENANT', 'tenantId');
-		return await this.repository.listByTenant(validTenantId, limit, offset);
-	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<CiRegressionPayload>> {
-		const validTenantId = assertNonEmpty(tenantId, 'INVALID_TENANT', 'tenantId');
-		const validId = assertNonEmpty(id, 'INVALID_ID', 'id');
-		const record = await this.repository.findById(validTenantId, validId);
-		if (!record) {
-			throw new CiRegressionError(404, 'CI_RUN_NOT_FOUND', `CI suite run ${validId} not found.`);
-		}
-		return record;
-	}
-
-	async update(
-		principal: CiRegressionPrincipal,
-		id: string,
-		rawInput: unknown,
-	): Promise<FeatureStateRow<CiRegressionPayload>> {
-		const startedAt = Date.now();
-		const tenantId = assertNonEmpty(principal.tenantId, 'INVALID_TENANT', 'tenantId');
-		const actorId = assertNonEmpty(principal.actorId, 'INVALID_ACTOR', 'actorId');
-		const validId = assertNonEmpty(id, 'INVALID_ID', 'id');
-
-		const parsed = UpdateCiSuiteRunSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			throw new CiRegressionError(400, 'VALIDATION_ERROR', formatZodIssues(parsed.error.issues));
-		}
-
-		const existing = await this.repository.findById(tenantId, validId);
-		if (!existing) {
-			throw new CiRegressionError(404, 'CI_RUN_NOT_FOUND', `CI suite run ${validId} not found.`);
-		}
-
-		const input = parsed.data;
-		const updatedCloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
-			type: CI_REGRESSION_EVENT_TYPE,
-			source: '/kestrel/r03-f15/ci-regression',
-			subject: `${existing.payload.suiteKind}:${existing.payload.suiteName}:${existing.payload.targetRef}`,
-			tenantId,
-			data: {
-				runId: validId,
-				suiteName: existing.payload.suiteName,
-				suiteKind: existing.payload.suiteKind,
-				targetRef: existing.payload.targetRef,
-				previousStatus: existing.status,
-				status: input.status,
-				gatePassed: existing.payload.gatePassed,
-				...(input.notes !== undefined ? { notes: input.notes } : {}),
-			},
+	async getById(p:Principal,id:string){Id.parse(id);const r=await read(this.db,p,id);await this.authorize(p,r.repository_ref,'read');return dto(r);}
+	async update(p:Principal,id:string,key:string,raw:unknown){
+		Id.parse(id);const i=UpdateCiSuiteRunSchema.parse(raw),visible=await read(this.db,p,id);await this.authorize(p,visible.repository_ref,'archive');
+		return await this.coordinator.execute({...p,operation:'f15.archive',idempotencyKey:key,request:{id,...i}},async db=>{
+			const r=await read(db,p,id,true);if(r.archived||r.version!==i.version)throw fail('CI_EVIDENCE_IMMUTABLE','Snapshot already archived or changed.');
+			const saved=(await db.query<Row>(`UPDATE ${table(db)} SET archived=true,version=version+1 WHERE tenant_id=$1 AND id=$2 RETURNING *`,[p.tenantId,id])).rows[0];
+			if(!saved)throw Error('CI archive failed.');
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F15',entityId:id,action:'archive',latencyMs:0});
+			return dto(saved);
 		});
-
-		const updatedPayload: CiRegressionPayload = {
-			...existing.payload,
-			...(input.notes !== undefined ? { notes: input.notes } : {}),
-			cloudEvent: updatedCloudEvent,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId,
-			id: validId,
-			expectedVersion: input.version,
-			status: input.status,
-			payload: updatedPayload,
-		});
-
-		let updated: FeatureStateRow<CiRegressionPayload>;
-		try {
-			updated = await this.repository.updateWithOptimisticLock({
-				tenantId,
-				id: validId,
-				expectedVersion: input.version,
-				status: input.status,
-				payload: updatedPayload,
-				auditChecksum,
-			});
-		} catch (error: unknown) {
-			if (error instanceof Error && error.name === 'OptimisticLockError') {
-				throw new CiRegressionError(409, 'OPTIMISTIC_LOCK_CONFLICT', error.message);
-			}
-			throw error;
-		}
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: 'R03-F15',
-			entityId: updated.id,
-			action: 'ci_run_updated',
-			latencyMs: Math.max(0, Date.now() - startedAt),
-		});
-
-		return updated;
-	}
-
-	async remove(
-		principal: CiRegressionPrincipal,
-		id: string,
-	): Promise<{ readonly deleted: true; readonly id: string }> {
-		const startedAt = Date.now();
-		const tenantId = assertNonEmpty(principal.tenantId, 'INVALID_TENANT', 'tenantId');
-		const actorId = assertNonEmpty(principal.actorId, 'INVALID_ACTOR', 'actorId');
-		const validId = assertNonEmpty(id, 'INVALID_ID', 'id');
-
-		const deleted = await this.repository.deleteById(tenantId, validId);
-		if (!deleted) {
-			throw new CiRegressionError(404, 'CI_RUN_NOT_FOUND', `CI suite run ${validId} not found.`);
-		}
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: 'R03-F15',
-			entityId: validId,
-			action: 'ci_run_deleted',
-			latencyMs: Math.max(0, Date.now() - startedAt),
-		});
-
-		return {
-			deleted: true,
-			id: validId,
-		};
 	}
 }
+export {evaluateCiGate};
