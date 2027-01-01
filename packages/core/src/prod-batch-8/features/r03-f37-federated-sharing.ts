@@ -25,8 +25,8 @@ const SUPPORTED_FEDERATION_CAPABILITIES: ReadonlySet<string> = new Set([
 
 export class FederatedSharingError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -261,15 +261,15 @@ export class FederatedSharingService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<FederationLinkPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<FederationLinkPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<FederationLinkPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
