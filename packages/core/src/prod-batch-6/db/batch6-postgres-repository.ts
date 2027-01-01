@@ -134,7 +134,7 @@ export class PostgresBatch6FeatureRepository<TPayload> {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<TPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<TPayload>>> {
 		const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 200);
 		const safeOffset = Math.max(0, Math.trunc(offset));
 		const res = await this.db.query<RawFeatureDbRow>(
