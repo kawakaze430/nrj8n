@@ -40,4 +40,22 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { ErpLedgerSyncService, normalizeJournal, canonicalOriginKey, canonicalJournalOperation, verifyJournalReceipt, formatDecimalMinor, parseDecimalMinor, convertJournalLines, type ErpLedgerAuthority, type ErpLedgerGateway, type ErpSourceFact, type ErpMappingFact, type JournalReceipt, type LedgerLocation, type LedgerOrigin, type JournalEvidence, type JournalLine } from './prod-batch-15/features/r03-f74-erp-ledger-sync';
+export {
+	ErpLedgerSyncService,
+	normalizeJournal,
+	canonicalOriginKey,
+	canonicalJournalOperation,
+	verifyJournalReceipt,
+	formatDecimalMinor,
+	parseDecimalMinor,
+	convertJournalLines,
+	type ErpLedgerAuthority,
+	type ErpLedgerGateway,
+	type ErpSourceFact,
+	type ErpMappingFact,
+	type JournalReceipt,
+	type LedgerLocation,
+	type LedgerOrigin,
+	type JournalEvidence,
+	type JournalLine,
+} from './prod-batch-15/features/r03-f74-erp-ledger-sync';

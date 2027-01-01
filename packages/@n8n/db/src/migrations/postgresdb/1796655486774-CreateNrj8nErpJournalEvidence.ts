@@ -1,8 +1,8 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nErpJournalEvidence1796655486774 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const journals=escape.tableName('nrj8n_erp_ledger_sync_f74');
+	async up({ escape, runQuery }: MigrationContext) {
+		const journals = escape.tableName('nrj8n_erp_ledger_sync_f74');
 		await runQuery(`CREATE TABLE ${journals} (
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),
 			tenant_id TEXT NOT NULL,origin_key CHAR(64) NOT NULL CHECK(origin_key~'^[a-f0-9]{64}$'),
@@ -28,8 +28,10 @@ export class CreateNrj8nErpJournalEvidence1796655486774 implements ReversibleMig
 				(status IN('discrepancy','archived') AND receipt_json IS NULL AND target_journal_id IS NULL AND
 					discrepancy_code IN('ERP_SOURCE_OR_MAPPING_CHANGED','ERP_TARGET_JOURNAL_MISMATCH'))) IS TRUE)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f74_tenant_recent')} ON ${journals}(tenant_id,created_at DESC)`);
-		const guard=escape.functionName('nrj8n_f74_journal_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f74_tenant_recent')} ON ${journals}(tenant_id,created_at DESC)`,
+		);
+		const guard = escape.functionName('nrj8n_f74_journal_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'ERP journal history is immutable'; END IF;
 			IF NEW.version<>OLD.version+1 OR
@@ -44,10 +46,13 @@ export class CreateNrj8nErpJournalEvidence1796655486774 implements ReversibleMig
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f74_journal_immutable')} BEFORE UPDATE OR DELETE ON ${journals}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const journals=escape.tableName('nrj8n_erp_ledger_sync_f74');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${journals}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('ERP rollback blocked: preserve financial evidence.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const journals = escape.tableName('nrj8n_erp_ledger_sync_f74');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${journals}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('ERP rollback blocked: preserve financial evidence.');
 		await runQuery(`DROP TABLE ${journals}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f74_journal_guard')}()`);
 	}

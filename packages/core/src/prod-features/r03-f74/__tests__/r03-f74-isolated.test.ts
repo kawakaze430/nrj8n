@@ -37,29 +37,52 @@ describe('R03-F74 (erp-ledger-sync) isolated branch verification', () => {
 	});
 });
 
-describe('F74 penny-exact journal and canonical operation evidence',()=>{
-	it('balances 10,000 distinct generated invoice amounts and stable operation identities without floating point',()=>{
-		const origin={system:'stripe' as const,connectionRef:'stripe-fixture',documentId:'one'},target={system:'xero' as const,connectionRef:'xero-fixture',ledgerRef:'ledger'};
-		const ids=new Set<string>();
-		let total=0n;
-		for(let i=0;i<10000;i++){
-			const minor=BigInt((i*7919)%100000009)+1n,amount=FeatureModule.formatDecimalMinor(minor.toString(),2);
-			const lines=[{accountCode:'bank',debit:amount,credit:'0'},{accountCode:'sales',debit:'0',credit:amount}];
-			const journal=FeatureModule.normalizeJournal('USD',2,lines);
+describe('F74 penny-exact journal and canonical operation evidence', () => {
+	it('balances 10,000 distinct generated invoice amounts and stable operation identities without floating point', () => {
+		const origin = {
+				system: 'stripe' as const,
+				connectionRef: 'stripe-fixture',
+				documentId: 'one',
+			},
+			target = { system: 'xero' as const, connectionRef: 'xero-fixture', ledgerRef: 'ledger' };
+		const ids = new Set<string>();
+		let total = 0n;
+		for (let i = 0; i < 10000; i++) {
+			const minor = BigInt((i * 7919) % 100000009) + 1n,
+				amount = FeatureModule.formatDecimalMinor(minor.toString(), 2);
+			const lines = [
+				{ accountCode: 'bank', debit: amount, credit: '0' },
+				{ accountCode: 'sales', debit: '0', credit: amount },
+			];
+			const journal = FeatureModule.normalizeJournal('USD', 2, lines);
 			expect(journal.totalMinor).toBe(minor.toString());
-			expect(FeatureModule.normalizeJournal('USD',2,[...lines].reverse()).digest).toBe(journal.digest);
-			expect(FeatureModule.parseDecimalMinor(amount,2)).toBe(minor);
-			const identity={...origin,documentId:'invoice-'+i},id=FeatureModule.canonicalJournalOperation('tenant',identity,target);
-			expect(ids.has(id)).toBe(false);ids.add(id);
-			expect(FeatureModule.canonicalJournalOperation('tenant',identity,target)).toBe(id);
-			total+=minor;
+			expect(FeatureModule.normalizeJournal('USD', 2, [...lines].reverse()).digest).toBe(
+				journal.digest,
+			);
+			expect(FeatureModule.parseDecimalMinor(amount, 2)).toBe(minor);
+			const identity = { ...origin, documentId: 'invoice-' + i },
+				id = FeatureModule.canonicalJournalOperation('tenant', identity, target);
+			expect(ids.has(id)).toBe(false);
+			ids.add(id);
+			expect(FeatureModule.canonicalJournalOperation('tenant', identity, target)).toBe(id);
+			total += minor;
 		}
-		expect(ids.size).toBe(10000);expect(total).toBe(395910415000n);
-	},30000);
-	it('rejects imprecise, unbalanced, mixed and caller supplied financial values',()=>{
-		for(const invalid of [1.2,'1e2','01.00','1.001','-1.00','90000000000000000.01'])expect(()=>FeatureModule.parseDecimalMinor(invalid,2)).toThrow();
-		expect(FeatureModule.parseDecimalMinor('90000000000000000.00',2)).toBe(9000000000000000000n);
-		expect(()=>FeatureModule.normalizeJournal('USD',2,[{accountCode:'bank',debit:'10.00',credit:'0'},{accountCode:'sales',debit:'0',credit:'9.99'}])).toThrow();
-		expect(FeatureModule.UpdateErpLedgerSyncSchema.safeParse({version:1,syncStatus:'posted'}).success).toBe(false);
+		expect(ids.size).toBe(10000);
+		expect(total).toBe(395910415000n);
+	}, 30000);
+	it('rejects imprecise, unbalanced, mixed and caller supplied financial values', () => {
+		for (const invalid of [1.2, '1e2', '01.00', '1.001', '-1.00', '90000000000000000.01'])
+			expect(() => FeatureModule.parseDecimalMinor(invalid, 2)).toThrow();
+		expect(FeatureModule.parseDecimalMinor('90000000000000000.00', 2)).toBe(9000000000000000000n);
+		expect(() =>
+			FeatureModule.normalizeJournal('USD', 2, [
+				{ accountCode: 'bank', debit: '10.00', credit: '0' },
+				{ accountCode: 'sales', debit: '0', credit: '9.99' },
+			]),
+		).toThrow();
+		expect(
+			FeatureModule.UpdateErpLedgerSyncSchema.safeParse({ version: 1, syncStatus: 'posted' })
+				.success,
+		).toBe(false);
 	});
 });
