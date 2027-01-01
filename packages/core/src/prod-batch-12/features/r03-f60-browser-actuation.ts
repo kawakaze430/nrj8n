@@ -17,8 +17,8 @@ export const BROWSER_ACTUATION_SUCCEEDED_EVENT_TYPE = 'kestrel.r15.task.succeede
 
 export class BrowserActuationError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -220,7 +220,7 @@ export class BrowserActuationService {
 					cloudEvent,
 				};
 
-				return this.repo.createIdempotent({
+				return await this.repo.createIdempotent({
 					tenantId: principal.tenantId,
 					idempotencyKey,
 					payload,
@@ -262,15 +262,15 @@ export class BrowserActuationService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<BrowserActuationPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<BrowserActuationPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<BrowserActuationPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
@@ -331,7 +331,7 @@ export class BrowserActuationService {
 					}),
 				};
 
-				return this.repo.updateWithOptimisticLock({
+				return await this.repo.updateWithOptimisticLock({
 					tenantId: principal.tenantId,
 					id,
 					expectedVersion: input.version,
@@ -384,7 +384,7 @@ export class BrowserActuationService {
 		return { deleted, latencyMs };
 	}
 
-	formatSseSnapshot(records: readonly FeatureStateRow<BrowserActuationPayload>[]): string {
+	formatSseSnapshot(records: ReadonlyArray<FeatureStateRow<BrowserActuationPayload>>): string {
 		const snapshot = {
 			count: records.length,
 			items: records.map((row) => ({
