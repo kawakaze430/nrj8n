@@ -16,8 +16,8 @@ export const WORKFLOW_RUNBOOK_EVENT_TYPE =
 
 export class WorkflowRunbookError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -80,8 +80,8 @@ export interface WorkflowRunbookPayload {
 }
 
 function validateDagAndTopoSort(
-	nodes: readonly { id: string }[],
-	edges: readonly { from: string; to: string }[],
+	nodes: ReadonlyArray<{ id: string }>,
+	edges: ReadonlyArray<{ from: string; to: string }>,
 ): string[] {
 	const nodeSet = new Set(nodes.map((n) => n.id));
 	const adjacency = new Map<string, string[]>();
@@ -237,7 +237,7 @@ export class WorkflowRunbookService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<WorkflowRunbookPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<WorkflowRunbookPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
