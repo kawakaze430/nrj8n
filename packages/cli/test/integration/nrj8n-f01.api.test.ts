@@ -114,14 +114,21 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		const list = await agent.get(route(project.id));
 		expect(list.body.data.entries).toHaveLength(1);
 
-		const runner = dataSource.createQueryRunner();
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
 		const encryptionKeyHex = createHmac('sha256', Container.get(InstanceSettings).encryptionKey)
 			.update('nrj8n-durable-dag-v1')
 			.digest('hex');
-		try {
-			await runner.connect();
-			const db = createNrj8nQueryExecutor(runner, prefix);
+		const db = createNrj8nQueryExecutor({
+			async query(sql, params, useStructuredResult) {
+				const queryRunner = dataSource.createQueryRunner();
+				try {
+					return await queryRunner.query(sql, params, useStructuredResult);
+				} finally {
+					await queryRunner.release();
+				}
+			},
+		}, prefix);
+		{
 			const repo = new PostgresFeatureStateRepository<DurableDagPayload>(
 				db,
 				'nrj8n_core_f01_state_f01',
@@ -171,8 +178,6 @@ describe('NRJ8N F01 native durable DAG API', () => {
 			).rejects.toThrow('Injected F01 rollback');
 			expect(await repo.findByIdempotencyKey(project.id, 'rollback')).toBeNull();
 			expect(await ledger.listByTenant(project.id)).toHaveLength(1);
-		} finally {
-			await runner.release();
 		}
 	});
 });
