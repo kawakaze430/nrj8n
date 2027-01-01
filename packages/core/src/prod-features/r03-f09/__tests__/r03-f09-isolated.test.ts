@@ -73,7 +73,8 @@ describe('F09 fail-closed tenant permission checks', () => {
 		expect(await FeatureModule.evaluateRebac(principal, target, 'deny', remote)).toMatchObject({
 			decision: 'DENY',
 		});
-		const outage: FeatureModule.RemoteRebacCheckFn = async () => Promise.reject(new Error('outage'));
+		const outage: FeatureModule.RemoteRebacCheckFn = async () =>
+			Promise.reject(new Error('outage'));
 		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', outage)).toMatchObject({
 			decision: 'DENY',
 			reason: 'remote_unavailable',

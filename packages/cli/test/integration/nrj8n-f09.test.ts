@@ -82,9 +82,9 @@ describe('F09 tenant ReBAC policy restrictions and fail-closed remote check', ()
 		expect(created.filter((r) => !r.deduplicated)).toHaveLength(1);
 		id = created[0].result.id;
 		expect(created[0].result.status).toBe('REMOTE_REQUIRED');
-		await expect(
-			service.create(admin, 'one', { ...input, effect: 'deny' }),
-		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(service.create(admin, 'one', { ...input, effect: 'deny' })).rejects.toMatchObject({
+			code: 'IDEMPOTENCY_PAYLOAD_CONFLICT',
+		});
 		await expect(service.create(admin, 'another', input)).rejects.toMatchObject({
 			code: 'REBAC_POLICY_EXISTS',
 		});
