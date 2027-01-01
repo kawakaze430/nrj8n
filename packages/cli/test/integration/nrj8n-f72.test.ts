@@ -21,7 +21,7 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 	it('enforces tenant backpressure and weighted claims while interactive/dedicated pools stay separate', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
