@@ -27,8 +27,8 @@ export type CdcSourceType = (typeof ALLOWED_CDC_SOURCES)[number];
 
 export class CdcIngestorError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -64,7 +64,7 @@ export interface CdcIngestorPayload {
 	streamName: string;
 	microBatchSize: number;
 	r22AclTags: readonly string[];
-	targets: readonly ('r24_meilisearch' | 'r42_lightrag')[];
+	targets: ReadonlyArray<'r24_meilisearch' | 'r42_lightrag'>;
 	scrubbedSampleDocuments: readonly string[];
 	piiRedactedCount: number;
 	queuePressurePercent: number;
@@ -237,7 +237,7 @@ export class CdcIngestorService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<{ items: readonly FeatureStateRow<CdcIngestorPayload>[]; latencyMs: number }> {
+	): Promise<{ items: ReadonlyArray<FeatureStateRow<CdcIngestorPayload>>; latencyMs: number }> {
 		const startedAt = Date.now();
 		const items = await this.repo.listByTenant(principal.tenantId, limit, offset);
 		return { items, latencyMs: Math.max(1, Date.now() - startedAt) };
