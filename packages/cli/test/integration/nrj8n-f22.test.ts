@@ -18,7 +18,7 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 	it('preserves 25 concurrent edits, validates dependencies, rejects IDOR and replays durable history', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
