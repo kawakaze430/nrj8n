@@ -20,7 +20,7 @@ describe('F65 pre-sink drift gate with durable pause and review', () => {
 	it('blocks breaking fields before execution, verifies R38 mapping, requires independent approval and receipts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
