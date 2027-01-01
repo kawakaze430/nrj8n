@@ -286,10 +286,7 @@ export class CiRegressionService {
 		return await this.repository.listByTenant(validTenantId, limit, offset);
 	}
 
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<CiRegressionPayload>> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<CiRegressionPayload>> {
 		const validTenantId = assertNonEmpty(tenantId, 'INVALID_TENANT', 'tenantId');
 		const validId = assertNonEmpty(id, 'INVALID_ID', 'id');
 		const record = await this.repository.findById(validTenantId, validId);
