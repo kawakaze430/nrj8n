@@ -1,11 +1,11 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const batches=escape.tableName('nrj8n_cdc_stream_batches_f52');
-		const offsets=escape.tableName('nrj8n_cdc_stream_offsets_f52');
-		const events=escape.tableName('nrj8n_cdc_events_f52');
-		const receipts=escape.tableName('nrj8n_cdc_index_receipts_f52');
+	async up({ escape, runQuery }: MigrationContext) {
+		const batches = escape.tableName('nrj8n_cdc_stream_batches_f52');
+		const offsets = escape.tableName('nrj8n_cdc_stream_offsets_f52');
+		const events = escape.tableName('nrj8n_cdc_events_f52');
+		const receipts = escape.tableName('nrj8n_cdc_index_receipts_f52');
 		await runQuery(`CREATE TABLE ${batches}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
 			payload JSONB NOT NULL,created_by TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -24,7 +24,9 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 				payload->>'streamStatus' IN('queued','completed') AND
 				(payload->>'streamStatus'<>'queued' OR (payload->'endToEndLatencyMs'='null'::jsonb AND payload->'latencySlaMet'='null'::jsonb)))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f52_batches_recent')} ON ${batches}(tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f52_batches_recent')} ON ${batches}(tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${offsets}(
 			tenant_id TEXT NOT NULL,source_type TEXT NOT NULL CHECK(source_type IN('postgres_wal','google_drive','slack','notion','git','arxiv')),
 			stream_name TEXT NOT NULL,committed_cursor TEXT NOT NULL,targets JSONB NOT NULL,
@@ -46,7 +48,9 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 				(operation='delete' AND content_ref IS NULL AND content_digest IS NULL)),
 			CHECK(jsonb_typeof(acl_tags)='array' AND jsonb_array_length(acl_tags) BETWEEN 1 AND 64)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f52_event_order')} ON ${events}(tenant_id,source_type,stream_name,document_id,source_order)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f52_event_order')} ON ${events}(tenant_id,source_type,stream_name,document_id,source_order)`,
+		);
 		await runQuery(`CREATE TABLE ${receipts}(
 			tenant_id TEXT NOT NULL,event_row_id TEXT NOT NULL,target TEXT NOT NULL CHECK(target IN('r24_meilisearch','r42_lightrag')),
 			batch_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('queued','indexed')),attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
@@ -58,13 +62,17 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 			CHECK((status='indexed' AND receipt_digest IS NOT NULL AND indexed_at IS NOT NULL AND attempts>0) OR
 				(status='queued' AND receipt_digest IS NULL AND indexed_at IS NULL AND policy_version IS NULL AND redacted_digest IS NULL AND redacted_count=0))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f52_receipt_pending')} ON ${receipts}(tenant_id,status,batch_id)`);
-		const eventGuard=escape.functionName('nrj8n_f52_event_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f52_receipt_pending')} ON ${receipts}(tenant_id,status,batch_id)`,
+		);
+		const eventGuard = escape.functionName('nrj8n_f52_event_guard');
 		await runQuery(`CREATE FUNCTION ${eventGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'CDC source event identity is immutable'; END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_event_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${eventGuard}()`);
-		const receiptGuard=escape.functionName('nrj8n_f52_receipt_guard');
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_event_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${eventGuard}()`,
+		);
+		const receiptGuard = escape.functionName('nrj8n_f52_receipt_guard');
 		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			DECLARE op TEXT;
 			BEGIN
@@ -90,7 +98,7 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_receipt_guard')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipts}
 			FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
-		const batchGuard=escape.functionName('nrj8n_f52_batch_guard');
+		const batchGuard = escape.functionName('nrj8n_f52_batch_guard');
 		await runQuery(`CREATE FUNCTION ${batchGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'CDC batch history is immutable'; END IF;
@@ -103,8 +111,10 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_batch_immutable')} BEFORE UPDATE OR DELETE ON ${batches} FOR EACH ROW EXECUTE FUNCTION ${batchGuard}()`);
-		const offsetGuard=escape.functionName('nrj8n_f52_offset_guard');
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_batch_immutable')} BEFORE UPDATE OR DELETE ON ${batches} FOR EACH ROW EXECUTE FUNCTION ${batchGuard}()`,
+		);
+		const offsetGuard = escape.functionName('nrj8n_f52_offset_guard');
 		await runQuery(`CREATE FUNCTION ${offsetGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'CDC source cursor cannot be deleted'; END IF;
@@ -121,17 +131,32 @@ export class CreateNrj8nCdcReceiptStore1796655486752 implements ReversibleMigrat
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_offset_immutable')} BEFORE UPDATE OR DELETE ON ${offsets} FOR EACH ROW EXECUTE FUNCTION ${offsetGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f52_offset_immutable')} BEFORE UPDATE OR DELETE ON ${offsets} FOR EACH ROW EXECUTE FUNCTION ${offsetGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const batches=escape.tableName('nrj8n_cdc_stream_batches_f52'),offsets=escape.tableName('nrj8n_cdc_stream_offsets_f52');
-		const events=escape.tableName('nrj8n_cdc_events_f52'),receipts=escape.tableName('nrj8n_cdc_index_receipts_f52');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${batches}) OR EXISTS(SELECT 1 FROM ${offsets}) OR
+	async down({ escape, runQuery }: MigrationContext) {
+		const batches = escape.tableName('nrj8n_cdc_stream_batches_f52'),
+			offsets = escape.tableName('nrj8n_cdc_stream_offsets_f52');
+		const events = escape.tableName('nrj8n_cdc_events_f52'),
+			receipts = escape.tableName('nrj8n_cdc_index_receipts_f52');
+		const rows = await runQuery<
+			Array<{ has_data: boolean }>
+		>(`SELECT EXISTS(SELECT 1 FROM ${batches}) OR EXISTS(SELECT 1 FROM ${offsets}) OR
 			EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${receipts}) AS has_data`);
-		const data:unknown=rows[0]?.has_data;
-		if(typeof data!=='boolean'||data)throw new Error('CDC rollback blocked: preserve source offsets and index receipts.');
-		await runQuery(`DROP TABLE ${receipts}`);await runQuery(`DROP TABLE ${events}`);await runQuery(`DROP TABLE ${offsets}`);await runQuery(`DROP TABLE ${batches}`);
-		for(const name of ['nrj8n_f52_offset_guard','nrj8n_f52_batch_guard','nrj8n_f52_receipt_guard','nrj8n_f52_event_guard']){
+		const data: unknown = rows[0]?.has_data;
+		if (typeof data !== 'boolean' || data)
+			throw new Error('CDC rollback blocked: preserve source offsets and index receipts.');
+		await runQuery(`DROP TABLE ${receipts}`);
+		await runQuery(`DROP TABLE ${events}`);
+		await runQuery(`DROP TABLE ${offsets}`);
+		await runQuery(`DROP TABLE ${batches}`);
+		for (const name of [
+			'nrj8n_f52_offset_guard',
+			'nrj8n_f52_batch_guard',
+			'nrj8n_f52_receipt_guard',
+			'nrj8n_f52_event_guard',
+		]) {
 			await runQuery(`DROP FUNCTION ${escape.functionName(name)}()`);
 		}
 	}
