@@ -31,30 +31,29 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 			workflowId = 'workflow-a';
 		const authorizer: AiRouteAuthorizer = async (p, w, action) =>
 			p.tenantId === tenantId &&
-				w === workflowId &&
-				(p.actorId === 'owner'
-					? action !== 'dispatch'
-					: p.actorId === 'worker' && action === 'dispatch');
+			w === workflowId &&
+			(p.actorId === 'owner'
+				? action !== 'dispatch'
+				: p.actorId === 'worker' && action === 'dispatch');
 		let cap = 10000,
 			quoteCost = 5000,
 			providerCalls = 0;
-		const budget: AiBudgetProvider = async (t) => t === tenantId ? cap : 0;
-		const quotes: AiQuoteProvider = async (_p, scope, limits) =>
-			[
-				{
-					...scope,
-					quoteId: randomUUID(),
-					modelId: 'fixture-model',
-					modelRevisionDigest: 'a'.repeat(64),
-					tier: limits.tier,
-					execution: 'external',
-					costCeilingMicros: quoteCost,
-					maxOutputTokens: limits.maxOutputTokens,
-					estimatedLatencyMs: 1000,
-					expiresAtMs: Date.now() + 60_000,
-					policyDigest: 'b'.repeat(64),
-				},
-			];
+		const budget: AiBudgetProvider = async (t) => (t === tenantId ? cap : 0);
+		const quotes: AiQuoteProvider = async (_p, scope, limits) => [
+			{
+				...scope,
+				quoteId: randomUUID(),
+				modelId: 'fixture-model',
+				modelRevisionDigest: 'a'.repeat(64),
+				tier: limits.tier,
+				execution: 'external',
+				costCeilingMicros: quoteCost,
+				maxOutputTokens: limits.maxOutputTokens,
+				estimatedLatencyMs: 1000,
+				expiresAtMs: Date.now() + 60_000,
+				policyDigest: 'b'.repeat(64),
+			},
+		];
 		const guarded = new Map<string, string>();
 		const dlp: AiDlpProvider = {
 			prepare: async (_p, scope, operationId, purpose, text) => {
@@ -148,7 +147,7 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 		).toBe('blocked_dlp');
 		expect(providerCalls).toBe(0);
 		const attempts = await Promise.all(
-			Array.from({ length: 3 }, (_, i) => service.create(owner, 'request-' + i, input)),
+			Array.from({ length: 3 }, async (_, i) => await service.create(owner, 'request-' + i, input)),
 		);
 		const queued = attempts.filter((r) => r.result.status === 'queued');
 		expect(queued).toHaveLength(2);
