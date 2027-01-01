@@ -29,8 +29,8 @@ export const TIER1_CERTIFIED_CONNECTORS = [
 
 export class Tier1ConnectorError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -116,7 +116,7 @@ export class Tier1ConnectorService {
 		}>(
 			async () => {
 				if (this.probeConnectorFn) {
-					return this.probeConnectorFn({ connectorId: input.connectorId });
+					return await this.probeConnectorFn({ connectorId: input.connectorId });
 				}
 				return {
 					contractPassRate: input.contractPassRate,
@@ -205,15 +205,15 @@ export class Tier1ConnectorService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<Tier1ConnectorPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<Tier1ConnectorPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<Tier1ConnectorPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
