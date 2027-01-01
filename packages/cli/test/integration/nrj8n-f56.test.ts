@@ -20,7 +20,7 @@ describe('F56 encrypted DLP output and explicit token access', () => {
 	it('blocks detector outage, preserves scoped tokenization, rejects policy changes and purges only expired values', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -39,35 +39,31 @@ describe('F56 encrypted DLP output and explicit token access', () => {
 		};
 		let detectorMode: 'ready' | 'outage' | 'wrong' = 'ready';
 		const authorizer: DlpAuthorizer = async (p, w, d, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					w === workflowId &&
-					d === destinationType &&
-					((p.actorId === 'owner' &&
-						['scan', 'read_metadata', 'review', 'purge'].includes(action)) ||
-						(p.actorId === 'worker' && action === 'egress') ||
-						(p.actorId === 'reviewer' && action === 'detokenize')),
-			);
+			p.tenantId === tenantId &&
+				w === workflowId &&
+				d === destinationType &&
+				((p.actorId === 'owner' &&
+					['scan', 'read_metadata', 'review', 'purge'].includes(action)) ||
+					(p.actorId === 'worker' && action === 'egress') ||
+					(p.actorId === 'reviewer' && action === 'detokenize'));
 		const policyProvider: DlpPolicyProvider = async (p, w, d) =>
-			Promise.resolve(
-				p.tenantId === tenantId && w === workflowId && d === destinationType ? { ...policy } : null,
-			);
+			p.tenantId === tenantId && w === workflowId && d === destinationType ? { ...policy } : null;
 		const key = { id: 'key-v1', key: randomBytes(32) };
 		const keys: DlpKeyProvider = {
 			activeKey: async () => key,
 			resolveKey: async (t, k) => (t === tenantId && k === key.id ? key : null),
 		};
 		const detector: LocalSemanticDetector = async (request) => {
-			if (detectorMode === 'outage') return Promise.reject(new Error('local detector offline'));
+			if (detectorMode === 'outage') throw new Error('local detector offline');
 			const index = request.text.indexOf('Alice Fixture');
-			return Promise.resolve({
+			return {
 				scanId: request.scanId,
 				inputDigest: request.inputDigest,
 				profileDigest: detectorMode === 'wrong' ? 'b'.repeat(64) : request.profileDigest,
 				complete: true,
 				spans:
 					index < 0 ? [] : [{ start: index, end: index + 'Alice Fixture'.length, type: 'person' }],
-			});
+			};
 		};
 		const db = createNrj8nQueryExecutor(
 			{
