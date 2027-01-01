@@ -131,16 +131,16 @@ export function validateConsensusContract(
 ): asserts s is ConsensusContract {
 	if (depth > 16 || ++count.value > 512 || !object(s) || !allowedTypes.has(s.type as ContractKind))
 		throw new TypeError('Unsupported JSON schema type.');
-	const options: Record<ContractKind, string[]> = {
-		object: ['properties', 'required', 'additionalProperties'],
-		array: ['items', 'minItems', 'maxItems'],
-		string: ['minLength', 'maxLength'],
-		number: ['minimum', 'maximum'],
-		integer: ['minimum', 'maximum'],
-		boolean: [],
-		null: [],
-	};
-	if (Object.keys(s).some((k) => !['type', 'enum', ...options[s.type as ContractKind]].includes(k)))
+	const options = new Map<ContractKind, string[]>([
+		['object', ['properties', 'required', 'additionalProperties']],
+		['array', ['items', 'minItems', 'maxItems']],
+		['string', ['minLength', 'maxLength']],
+		['number', ['minimum', 'maximum']],
+		['integer', ['minimum', 'maximum']],
+		['boolean', []],
+		['null', []],
+	]);
+	if (Object.keys(s).some((k) => !['type', 'enum', ...(options.get(s.type as ContractKind) ?? [])].includes(k)))
 		throw new TypeError('Unsupported JSON schema keyword.');
 	if (s.enum !== undefined) {
 		if (!Array.isArray(s.enum) || s.enum.length < 1 || s.enum.length > 128)
@@ -179,7 +179,7 @@ function matches(s: ConsensusContract, v: Json): boolean {
 				(s.required ?? []).every((k) => Object.hasOwn(v, k)) &&
 				Object.entries(v).every(
 					([k, x]) =>
-						Object.hasOwn(s.properties ?? {}, k) && matches((s.properties ?? {})[k], x as Json),
+						Object.hasOwn(s.properties ?? {}, k) && matches((s.properties ?? {})[k], x),
 				)
 			);
 		case 'array':
