@@ -142,7 +142,7 @@ export class PostgresBatch16FeatureRepository<TPayload> {
 		return row ? mapRawRow<TPayload>(row) : null;
 	}
 
-	async listByTenant(tenantId: string, limit = 50): Promise<FeatureStateRow<TPayload>[]> {
+	async listByTenant(tenantId: string, limit = 50): Promise<Array<FeatureStateRow<TPayload>>> {
 		const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
 		const res = await this.db.query<RawFeatureDbRow>(
 			`SELECT id, tenant_id, idempotency_key, version, payload, created_by, created_at, updated_at
