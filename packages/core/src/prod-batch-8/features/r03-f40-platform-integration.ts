@@ -19,8 +19,8 @@ export const PLATFORM_INTEGRATION_EVENT_TYPE =
 
 export class PlatformIntegrationError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -62,7 +62,7 @@ export interface PlatformBindingPayload {
 	platformId: 'P3-KESTREL-AGENTIC-OS';
 	bindingStatus: BindingStatus;
 	zedTokenSha256: string;
-	pipelineStages: readonly PipelineStage[];
+	pipelineStages: ReadonlyArray<PipelineStage>;
 	topologicalOrder: readonly string[];
 	standaloneGuaranteeVerified: boolean;
 	bindingAttestationHmac: string;
@@ -79,7 +79,7 @@ export type BridgeDispatchFn = (params: {
 }) => Promise<{ hopOverheadMs: number }>;
 
 export function validateIntegrationPipelineDag(
-	stages: readonly { repo: string; dependsOn: readonly string[] }[],
+	stages: ReadonlyArray<{ repo: string; dependsOn: readonly string[] }>,
 ): { topologicalOrder: string[]; isAcyclic: boolean } {
 	const knownRepos = new Set<string>(stages.map((stage) => stage.repo));
 	const inDegree = new Map<string, number>();
@@ -270,15 +270,15 @@ export class PlatformIntegrationService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<PlatformBindingPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<PlatformBindingPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<PlatformBindingPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
