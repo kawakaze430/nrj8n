@@ -96,11 +96,11 @@ export interface AiRouterDlpServiceDeps {
 }
 
 export class DlpGuardrailError extends Error {
-	public readonly statusCode = 403 as const;
-	public readonly code = 'DLP_POLICY_BLOCKED' as const;
-	public readonly findings: readonly DlpFinding[];
+	readonly statusCode = 403 as const;
+	readonly code = 'DLP_POLICY_BLOCKED' as const;
+	readonly findings: ReadonlyArray<DlpFinding>;
 
-	constructor(message: string, findings: readonly DlpFinding[] = []) {
+	constructor(message: string, findings: ReadonlyArray<DlpFinding> = []) {
 		super(message);
 		this.name = 'DlpGuardrailError';
 		this.findings = findings;
@@ -114,7 +114,7 @@ interface DlpRule {
 	readonly replacement: string;
 }
 
-const DLP_RULES: readonly DlpRule[] = [
+const DLP_RULES: ReadonlyArray<DlpRule> = [
 	{
 		category: 'api_key',
 		pattern: /(?:sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{16,})/g,
@@ -227,7 +227,7 @@ export class AiRouterDlpService {
 		}
 	}
 
-	public async create(
+	async create(
 		principal: AiRouterDlpPrincipal,
 		idempotencyKey: string,
 		input: CreateAiRouteInput,
@@ -310,22 +310,22 @@ export class AiRouterDlpService {
 		return { record, deduplicated };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<AiRouterDlpPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<AiRouterDlpPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<AiRouterDlpPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: AiRouterDlpPrincipal,
 		id: string,
 		input: UpdateAiRouteInput,
@@ -411,7 +411,7 @@ export class AiRouterDlpService {
 		return updated;
 	}
 
-	public async remove(principal: AiRouterDlpPrincipal, id: string): Promise<boolean> {
+	async remove(principal: AiRouterDlpPrincipal, id: string): Promise<boolean> {
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
 			await this.ledger.append({
