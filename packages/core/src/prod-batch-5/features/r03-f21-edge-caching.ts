@@ -64,8 +64,8 @@ export interface EdgeCachePolicyPayload {
 }
 
 export class EdgeCachingError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -106,7 +106,7 @@ export class EdgeCachingService {
 		this.primeEdgeCacheFn = params.primeEdgeCacheFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreateEdgeCachePolicyInput,
@@ -214,15 +214,15 @@ export class EdgeCachingService {
 		return { record: created.record, deduplicated: created.deduplicated, latencyMs };
 	}
 
-	public async list(tenantId: string, limit = 50, offset = 0) {
+	async list(tenantId: string, limit = 50, offset = 0) {
 		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(tenantId: string, id: string) {
+	async getById(tenantId: string, id: string) {
 		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdateEdgeCachePolicyInput,
@@ -285,7 +285,7 @@ export class EdgeCachingService {
 		return { record: updated, latencyMs };
 	}
 
-	public async delete(
+	async delete(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<{ deleted: boolean; latencyMs: number }> {
