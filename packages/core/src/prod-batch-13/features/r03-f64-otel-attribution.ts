@@ -18,8 +18,8 @@ const TRACEPARENT_REGEX = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
 
 export class OtelAttributionError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -63,7 +63,7 @@ export interface OtelAttributionPayload {
 	workflowId: string;
 	department: string;
 	traceparent: string;
-	spans: readonly OtelSpanItem[];
+	spans: ReadonlyArray<OtelSpanItem>;
 	totalLatencyMs: number;
 	totalCostUsd: number;
 	llmCostUsd: number;
@@ -227,15 +227,15 @@ export class OtelAttributionService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<OtelAttributionPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<OtelAttributionPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<OtelAttributionPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
