@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { AiCostCompilerService,AiCostCompilerError,type AiCostCompilerAuthority,type CompilerHistory } from './prod-batch-10/features/r03-f47-ai-cost-compiler';
+export { evaluateCompiledRule,synthesizeDeterministicRule,verifyCompilerHoldout,type RuleArtifact } from './prod-batch-10/features/r03-f47-deterministic-rules';
