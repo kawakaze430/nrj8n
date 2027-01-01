@@ -39,3 +39,14 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	AgentHandoffService,
+	AgentHandoffError,
+	CreateAgentHandoffSchema,
+	UpdateAgentHandoffSchema,
+	createAgentHandoffTransaction,
+	decideAgentHandoffTransaction,
+	type AgentHandoffPayload,
+} from './prod-batch-11/features/r03-f51-agent-handoff';
+export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
 	type FeatureStateRow,
 	OptimisticLockError,
+	qualifyNrj8nTable,
 	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import { sha256Canonical } from '../../prod-batch-1/shared/resilience-and-crypto';
@@ -61,7 +62,7 @@ function mapRawRow<TPayload>(row: RawFeatureDbRow): FeatureStateRow<TPayload> {
 }
 
 export class PostgresBatch11FeatureRepository<TPayload> {
-	private readonly tableName: Batch11TableName;
+	private readonly tableName: string;
 
 	constructor(
 		private readonly db: SqlQueryExecutor,
@@ -70,7 +71,7 @@ export class PostgresBatch11FeatureRepository<TPayload> {
 		if (!ALLOWED_BATCH11_TABLES.has(tableName)) {
 			throw new Error(`Invalid Batch 11 table name: ${tableName}`);
 		}
-		this.tableName = tableName;
+		this.tableName = qualifyNrj8nTable(db, tableName);
 	}
 
 	async findByIdempotencyKey(
@@ -185,6 +186,15 @@ export class PostgresBatch11FeatureRepository<TPayload> {
 			return null;
 		}
 		throw new OptimisticLockError(params.id, params.expectedVersion);
+	}
+
+	async deleteVersioned(tenantId: string, id: string, expectedVersion: number): Promise<boolean> {
+		const result = await this.db.query<{ id: string }>(
+			`DELETE FROM ${this.tableName}
+			 WHERE tenant_id = $1 AND id = $2 AND version = $3 RETURNING id`,
+			[tenantId, id, expectedVersion],
+		);
+		return result.rows.length === 1;
 	}
 
 	async deleteById(tenantId: string, id: string): Promise<boolean> {
