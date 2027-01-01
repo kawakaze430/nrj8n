@@ -16,8 +16,8 @@ export const ERP_LEDGER_SYNC_EVENT_TYPE =
 
 export class ErpLedgerSyncError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -162,7 +162,7 @@ export class ErpLedgerSyncService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<ErpLedgerSyncPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<ErpLedgerSyncPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
