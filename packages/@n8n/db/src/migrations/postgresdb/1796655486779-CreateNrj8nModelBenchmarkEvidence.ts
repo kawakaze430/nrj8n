@@ -1,9 +1,9 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nModelBenchmarkEvidence1796655486779 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const strategies=escape.tableName('nrj8n_open_weight_ai_f79');
-		const evidence=escape.tableName('nrj8n_model_benchmarks_f79');
+	async up({ escape, runQuery }: MigrationContext) {
+		const strategies = escape.tableName('nrj8n_open_weight_ai_f79');
+		const evidence = escape.tableName('nrj8n_model_benchmarks_f79');
 		await runQuery(`CREATE TABLE ${strategies}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('benchmarking','qualified','rejected','promotion_requested','archived')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -20,14 +20,16 @@ export class CreateNrj8nModelBenchmarkEvidence1796655486779 implements Reversibl
 			PRIMARY KEY(tenant_id,strategy_id,receipt_id),UNIQUE(tenant_id,strategy_id,evidence_digest),
 			FOREIGN KEY(tenant_id,strategy_id) REFERENCES ${strategies}(tenant_id,id) ON DELETE RESTRICT
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f79_strategy_recent')} ON ${strategies}(tenant_id,updated_at DESC)`);
-		const evidenceGuard=escape.functionName('nrj8n_f79_benchmark_immutable');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f79_strategy_recent')} ON ${strategies}(tenant_id,updated_at DESC)`,
+		);
+		const evidenceGuard = escape.functionName('nrj8n_f79_benchmark_immutable');
 		await runQuery(`CREATE FUNCTION ${evidenceGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'Signed benchmark evidence is immutable'; END;
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f79_benchmark_guard')} BEFORE UPDATE OR DELETE ON ${evidence}
 			FOR EACH ROW EXECUTE FUNCTION ${evidenceGuard}()`);
-		const strategyGuard=escape.functionName('nrj8n_f79_strategy_guard');
+		const strategyGuard = escape.functionName('nrj8n_f79_strategy_guard');
 		await runQuery(`CREATE FUNCTION ${strategyGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Strategy history cannot be deleted'; END IF;
@@ -45,11 +47,16 @@ export class CreateNrj8nModelBenchmarkEvidence1796655486779 implements Reversibl
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f79_strategy_transition')} BEFORE UPDATE OR DELETE ON ${strategies}
 			FOR EACH ROW EXECUTE FUNCTION ${strategyGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const strategies=escape.tableName('nrj8n_open_weight_ai_f79'),evidence=escape.tableName('nrj8n_model_benchmarks_f79');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${strategies}) OR EXISTS(SELECT 1 FROM ${evidence}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Model benchmark rollback blocked: preserve measured evidence.');
-		await runQuery(`DROP TABLE ${evidence}`);await runQuery(`DROP TABLE ${strategies}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const strategies = escape.tableName('nrj8n_open_weight_ai_f79'),
+			evidence = escape.tableName('nrj8n_model_benchmarks_f79');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${strategies}) OR EXISTS(SELECT 1 FROM ${evidence}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Model benchmark rollback blocked: preserve measured evidence.');
+		await runQuery(`DROP TABLE ${evidence}`);
+		await runQuery(`DROP TABLE ${strategies}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f79_benchmark_immutable')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f79_strategy_guard')}()`);
 	}
