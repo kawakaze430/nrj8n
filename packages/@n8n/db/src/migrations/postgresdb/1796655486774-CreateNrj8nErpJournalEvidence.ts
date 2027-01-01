@@ -51,7 +51,7 @@ export class CreateNrj8nErpJournalEvidence1796655486774 implements ReversibleMig
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${journals}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('ERP rollback blocked: preserve financial evidence.');
 		await runQuery(`DROP TABLE ${journals}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f74_journal_guard')}()`);
