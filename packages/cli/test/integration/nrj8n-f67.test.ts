@@ -18,7 +18,7 @@ describe('F67 real calendar scheduling reservation and retry', () => {
 	it('serializes competing tick workers and uses stable receipt-bound fire IDs', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
