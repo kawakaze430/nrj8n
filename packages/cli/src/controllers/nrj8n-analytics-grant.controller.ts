@@ -119,7 +119,8 @@ export class Nrj8nAnalyticsGrantController {
 		if (error instanceof EmbeddedAnalyticsError) {
 			if (error.statusCode === 400) throw new BadRequestError(error.message);
 			if (error.statusCode === 403) throw new ForbiddenError(error.message);
-			if (error.statusCode === 409) throw new ConflictError(error.message, undefined, { code: error.code });
+			if (error.statusCode === 409)
+				throw new ConflictError(error.message, undefined, { code: error.code });
 		}
 		if (error instanceof Nrj8nIdempotencyConflict) {
 			throw new ConflictError(error.message, undefined, { code: error.code });
@@ -155,7 +156,8 @@ export class Nrj8nAnalyticsGrantController {
 		await this.requireProject(req, projectId);
 		return await this.withAdmission(projectId, 'f23:read', res, async (db) => {
 			const repo = new PostgresBatch5FeatureRepository<EmbeddedAnalyticsPayload>(
-				db, 'nrj8n_report_schedules_f23',
+				db,
+				'nrj8n_report_schedules_f23',
 			);
 			return { entries: (await repo.listByTenant(projectId, 50)).map(publicGrant), limit: 50 };
 		});
@@ -175,7 +177,8 @@ export class Nrj8nAnalyticsGrantController {
 		}
 		return await this.withAdmission(projectId, 'f23:read', res, async (db) => {
 			const repo = new PostgresBatch5FeatureRepository<EmbeddedAnalyticsPayload>(
-				db, 'nrj8n_report_schedules_f23',
+				db,
+				'nrj8n_report_schedules_f23',
 			);
 			const row = await repo.findById(projectId, grantId);
 			if (!row) throw new NotFoundError('Grant not found.');
@@ -211,13 +214,23 @@ export class Nrj8nAnalyticsGrantController {
 				async (db) => {
 					const service = new EmbeddedAnalyticsService({
 						repo: new PostgresBatch5FeatureRepository<EmbeddedAnalyticsPayload>(
-							db, 'nrj8n_report_schedules_f23',
+							db,
+							'nrj8n_report_schedules_f23',
 						),
 						ledger: new PostgresUsageLedgerRepository(db),
 					});
-					const updated = await service.update({ tenantId: projectId, actorId: req.user.id }, grantId, input.data);
+					const updated = await service.update(
+						{ tenantId: projectId, actorId: req.user.id },
+						grantId,
+						input.data,
+					);
 					if (!updated) throw new NotFoundError('Grant not found.');
-					return { grantId: updated.id, status: updated.status, version: updated.version, embedAvailable: false };
+					return {
+						grantId: updated.id,
+						status: updated.status,
+						version: updated.version,
+						embedAvailable: false,
+					};
 				},
 			);
 			return { ...result.result, deduplicated: result.deduplicated };
@@ -228,10 +241,16 @@ export class Nrj8nAnalyticsGrantController {
 
 	@Post('/projects/:projectId/embedded-analytics-grants/:grantId/token')
 	@ProjectScope('project:update')
-	async issueToken(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
+	async issueToken(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+	) {
 		await this.requireProject(req, projectId);
 		await this.withAdmission(projectId, 'f23:write', res, () => Promise.resolve());
 		// No synthetic local signing secret or unverified dataset authorization.
-		throw new ServiceUnavailableError('R37 dataset authorization and RSA signing keys must be configured.');
+		throw new ServiceUnavailableError(
+			'R37 dataset authorization and RSA signing keys must be configured.',
+		);
 	}
 }

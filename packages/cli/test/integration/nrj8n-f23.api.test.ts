@@ -64,12 +64,14 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 			return;
 		}
 		const responses = await Promise.all(
-			Array.from({ length: 4 }, async () =>
-				await testServer
-					.authAgentFor(owner)
-					.post(route(project.id))
-					.set('Idempotency-Key', 'one')
-					.send(input),
+			Array.from(
+				{ length: 4 },
+				async () =>
+					await testServer
+						.authAgentFor(owner)
+						.post(route(project.id))
+						.set('Idempotency-Key', 'one')
+						.send(input),
 			),
 		);
 		expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
@@ -78,16 +80,21 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 		expect(new Set(responses.map((response) => response.body.data.grantId)).size).toBe(1);
 		const read = await agent.get(`${route(project.id)}/${id}`);
 		expect(read.body.data).toMatchObject({
-			status: 'paused', embedAvailable: false, renderLatencyMs: null, slaCompliant: null,
+			status: 'paused',
+			embedAvailable: false,
+			renderLatencyMs: null,
+			slaCompliant: null,
 		});
 		expect(read.body.data).not.toHaveProperty('embedJwtPreview');
 		expect((await agent.get(`${route(other.id)}/${id}`)).status).toBe(404);
 		expect((await agent.post(`${route(project.id)}/${id}/token`)).status).toBe(503);
-		const activate = await agent.patch(`${route(project.id)}/${id}`)
+		const activate = await agent
+			.patch(`${route(project.id)}/${id}`)
 			.set('Idempotency-Key', 'activate')
 			.send({ status: 'active', version: 1 });
 		expect(activate.status).toBe(403);
-		const revoke = await agent.patch(`${route(project.id)}/${id}`)
+		const revoke = await agent
+			.patch(`${route(project.id)}/${id}`)
 			.set('Idempotency-Key', 'revoke')
 			.send({ status: 'revoked', version: 1 });
 		expect(revoke.status).toBe(200);
@@ -108,22 +115,46 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 			await runner.connect();
 			const db = createNrj8nQueryExecutor(runner, Container.get(DatabaseConfig).tablePrefix);
 			const repo = new PostgresBatch5FeatureRepository<EmbeddedAnalyticsPayload>(
-				db, 'nrj8n_report_schedules_f23',
+				db,
+				'nrj8n_report_schedules_f23',
 			);
 			const service = new EmbeddedAnalyticsService({
 				repo,
 				ledger: new PostgresUsageLedgerRepository(db),
 				keys: { ...pair, keyId: 'r37-test' },
-				authorizeDataset: (caller, datasetId) =>
+				authorizeDataset: async (caller, datasetId) =>
 					Promise.resolve(caller.tenantId === project.id && datasetId === input.datasetId),
 			});
-			await expect(service.create(principal, 'denied', { ...input, datasetId: 'unauthorized' }))
-				.rejects.toMatchObject({ code: 'DATASET_FORBIDDEN' });
+			await expect(
+				service.create(principal, 'denied', { ...input, datasetId: 'unauthorized' }),
+			).rejects.toMatchObject({ code: 'DATASET_FORBIDDEN' });
 			const created = await service.create(principal, 'authorized', input);
 			expect(created.record.status).toBe('active');
-			const token = await service.issueEmbedToken(principal, created.record.id, input.allowedOrigins[0]);
-			expect((await service.verifyToken(token.token, principal, created.record.id, input.allowedOrigins[0])).valid).toBe(true);
-			expect((await service.verifyToken(token.token, { ...principal, tenantId: other.id }, created.record.id, input.allowedOrigins[0])).valid).toBe(false);
+			const token = await service.issueEmbedToken(
+				principal,
+				created.record.id,
+				input.allowedOrigins[0],
+			);
+			expect(
+				(
+					await service.verifyToken(
+						token.token,
+						principal,
+						created.record.id,
+						input.allowedOrigins[0],
+					)
+				).valid,
+			).toBe(true);
+			expect(
+				(
+					await service.verifyToken(
+						token.token,
+						{ ...principal, tenantId: other.id },
+						created.record.id,
+						input.allowedOrigins[0],
+					)
+				).valid,
+			).toBe(false);
 			const stored = await repo.findById(project.id, created.record.id);
 			expect(JSON.stringify(stored?.payload)).not.toContain(token.token);
 			expect(stored?.payload.slaCompliant).toBeNull();
@@ -131,10 +162,20 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 				'Embed grant must be revoked before deletion',
 			);
 			const revoked = await service.update(principal, created.record.id, {
-				version: created.record.version, status: 'revoked',
+				version: created.record.version,
+				status: 'revoked',
 			});
 			expect(revoked?.payload.tokenVersion).toBe(2);
-			expect((await service.verifyToken(token.token, principal, created.record.id, input.allowedOrigins[0])).valid).toBe(false);
+			expect(
+				(
+					await service.verifyToken(
+						token.token,
+						principal,
+						created.record.id,
+						input.allowedOrigins[0],
+					)
+				).valid,
+			).toBe(false);
 		} finally {
 			await runner.release();
 		}

@@ -98,7 +98,11 @@ function setup(configured = false) {
 	});
 	repo.updateWithOptimisticLock.mockImplementation((params) => {
 		const previous = rows.get(params.id);
-		if (!previous || previous.version !== params.expectedVersion || previous.tenantId !== params.tenantId) {
+		if (
+			!previous ||
+			previous.version !== params.expectedVersion ||
+			previous.tenantId !== params.tenantId
+		) {
 			return Promise.reject(new Error('VERSION_CONFLICT'));
 		}
 		const row = { ...previous, ...params, version: previous.version + 1 };
@@ -109,12 +113,17 @@ function setup(configured = false) {
 		service: new FeatureModule.EmbeddedAnalyticsService({
 			repo,
 			ledger,
-			...(configured ? {
-				keys,
-				authorizeDataset: (caller, datasetId) => Promise.resolve(
-					caller.tenantId === scope.tenantId && caller.actorId === scope.actorId && datasetId === scope.datasetId,
-				),
-			} : {}),
+			...(configured
+				? {
+						keys,
+						authorizeDataset: (caller, datasetId) =>
+							Promise.resolve(
+								caller.tenantId === scope.tenantId &&
+									caller.actorId === scope.actorId &&
+									datasetId === scope.datasetId,
+							),
+					}
+				: {}),
 		}),
 		repo,
 	};
@@ -123,31 +132,52 @@ function setup(configured = false) {
 describe('F23 scoped RS256 embed grants', () => {
 	it('signs real RSA tokens and verifies strict scope, issuer, origin, time and algorithm', () => {
 		const minted = FeatureModule.mintEmbedJwt({
-			...scope, privateKey: pair.privateKey, keyId: keys.keyId, ttlSeconds: 300, nowEpochSeconds: now,
+			...scope,
+			privateKey: pair.privateKey,
+			keyId: keys.keyId,
+			ttlSeconds: 300,
+			nowEpochSeconds: now,
 		});
 		const check = (token: string, expected = scope, time = now) =>
 			FeatureModule.verifyEmbedJwt(token, pair.publicKey, keys.keyId, expected, time);
 		expect(check(minted.token).valid).toBe(true);
 		expect(check(minted.token, { ...scope, tenantId: 'tenant-b' }).valid).toBe(false);
 		expect(check(minted.token, { ...scope, datasetId: 'other-dataset' }).valid).toBe(false);
-		expect(check(minted.token, { ...scope, origin: 'https://evil.example.test' }).valid).toBe(false);
+		expect(check(minted.token, { ...scope, origin: 'https://evil.example.test' }).valid).toBe(
+			false,
+		);
 		expect(check(minted.token, { ...scope, widgetSlugs: ['other-widget'] }).valid).toBe(false);
 		expect(check(minted.token, { ...scope, tokenVersion: 2 }).valid).toBe(false);
 		expect(check(minted.token, scope, now - 1).valid).toBe(false);
 		expect(check(minted.token, scope, now + 300).valid).toBe(false);
 		const [, payload, signature] = minted.token.split('.');
-		const hsHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT', kid: keys.keyId })).toString('base64url');
+		const hsHeader = Buffer.from(
+			JSON.stringify({ alg: 'HS256', typ: 'JWT', kid: keys.keyId }),
+		).toString('base64url');
 		expect(check(`${hsHeader}.${payload}.${signature}`).valid).toBe(false);
 		const nullHeader = Buffer.from('null').toString('base64url');
 		expect(check(`${nullHeader}.${payload}.${signature}`).valid).toBe(false);
-		expect(() => FeatureModule.mintEmbedJwt({
-			...scope, privateKey: pair.privateKey, keyId: keys.keyId, ttlSeconds: 901, nowEpochSeconds: now,
-		})).toThrow();
+		expect(() =>
+			FeatureModule.mintEmbedJwt({
+				...scope,
+				privateKey: pair.privateKey,
+				keyId: keys.keyId,
+				ttlSeconds: 901,
+				nowEpochSeconds: now,
+			}),
+		).toThrow();
 	});
 
 	it('accepts only exact HTTPS origins and checks provider availability honestly', async () => {
-		expect(FeatureModule.normalizeEmbedOrigin('https://ANALYTICS.example.test/')).toBe(scope.origin);
-		for (const invalid of ['http://analytics.example.test', 'https://a.test/path', 'https://user:pass@a.test', 'https://*.test']) {
+		expect(FeatureModule.normalizeEmbedOrigin('https://ANALYTICS.example.test/')).toBe(
+			scope.origin,
+		);
+		for (const invalid of [
+			'http://analytics.example.test',
+			'https://a.test/path',
+			'https://user:pass@a.test',
+			'https://*.test',
+		]) {
 			expect(() => FeatureModule.normalizeEmbedOrigin(invalid)).toThrow();
 		}
 		const { service } = setup();
@@ -156,7 +186,9 @@ describe('F23 scoped RS256 embed grants', () => {
 		expect(created.record.payload.renderLatencyMs).toBeNull();
 		expect(created.record.payload.slaCompliant).toBeNull();
 		expect(created.record.payload).not.toHaveProperty('embedJwtPreview');
-		await expect(service.issueEmbedToken(principal, created.record.id, scope.origin)).rejects.toMatchObject({
+		await expect(
+			service.issueEmbedToken(principal, created.record.id, scope.origin),
+		).rejects.toMatchObject({
 			code: 'EMBED_GRANT_UNAVAILABLE',
 		});
 	});
@@ -167,20 +199,38 @@ describe('F23 scoped RS256 embed grants', () => {
 		expect(created.record.status).toBe('active');
 		const token = await service.issueEmbedToken(principal, created.record.id, scope.origin);
 		expect(JSON.stringify(created.record.payload)).not.toContain(token.token);
-		expect((await service.verifyToken(token.token, principal, created.record.id, scope.origin)).valid).toBe(true);
-		await expect(service.issueEmbedToken(principal, created.record.id, 'https://other.test')).rejects.toMatchObject({
+		expect(
+			(await service.verifyToken(token.token, principal, created.record.id, scope.origin)).valid,
+		).toBe(true);
+		await expect(
+			service.issueEmbedToken(principal, created.record.id, 'https://other.test'),
+		).rejects.toMatchObject({
 			code: 'EMBED_SCOPE_FORBIDDEN',
 		});
-		await expect(service.create(principal, 'one', { ...input, dashboardName: 'changed' }))
-			.rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(
+			service.create(principal, 'one', { ...input, dashboardName: 'changed' }),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 		const rotated = await service.update(principal, created.record.id, {
-			version: created.record.version, status: 'active', rotateToken: true,
+			version: created.record.version,
+			status: 'active',
+			rotateToken: true,
 		});
 		if (!rotated) throw new Error('Expected grant');
-		expect((await service.verifyToken(token.token, principal, created.record.id, scope.origin)).valid).toBe(false);
+		expect(
+			(await service.verifyToken(token.token, principal, created.record.id, scope.origin)).valid,
+		).toBe(false);
 		const replacement = await service.issueEmbedToken(principal, created.record.id, scope.origin);
-		expect((await service.verifyToken(replacement.token, principal, created.record.id, scope.origin)).valid).toBe(true);
-		await service.update(principal, created.record.id, { version: rotated.version, status: 'revoked' });
-		expect((await service.verifyToken(replacement.token, principal, created.record.id, scope.origin)).valid).toBe(false);
+		expect(
+			(await service.verifyToken(replacement.token, principal, created.record.id, scope.origin))
+				.valid,
+		).toBe(true);
+		await service.update(principal, created.record.id, {
+			version: rotated.version,
+			status: 'revoked',
+		});
+		expect(
+			(await service.verifyToken(replacement.token, principal, created.record.id, scope.origin))
+				.valid,
+		).toBe(false);
 	});
 });

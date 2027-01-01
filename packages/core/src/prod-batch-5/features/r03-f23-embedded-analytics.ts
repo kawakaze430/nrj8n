@@ -35,7 +35,16 @@ export const CreateEmbeddedAnalyticsSchema = z.strictObject({
 	embedTtlSeconds: z.number().int().min(MIN_TOKEN_TTL).max(MAX_TOKEN_TTL).default(300),
 	refreshCron: z.string().trim().min(5).max(64).default('0 */6 * * *'),
 	allowedOrigins: z.array(z.string().url()).min(1).max(10),
-	widgetSlugs: z.array(z.string().trim().regex(/^[A-Za-z0-9_.-]+$/).max(128)).min(1).max(25),
+	widgetSlugs: z
+		.array(
+			z
+				.string()
+				.trim()
+				.regex(/^[A-Za-z0-9_.-]+$/)
+				.max(128),
+		)
+		.min(1)
+		.max(25),
 	targetRenderP95Ms: z.number().int().min(10).max(250).default(250),
 });
 
@@ -169,15 +178,20 @@ export function normalizeEmbedOrigin(value: string): string {
 }
 
 function validScope(scope: EmbedScope): boolean {
-	return [
-		scope.actorId, scope.tenantId, scope.dashboardName, scope.datasetId, scope.grantId,
-	].every((value) => typeof value === 'string' && !!value.trim() && value.length <= 256) &&
+	return (
+		[scope.actorId, scope.tenantId, scope.dashboardName, scope.datasetId, scope.grantId].every(
+			(value) => typeof value === 'string' && !!value.trim() && value.length <= 256,
+		) &&
 		Array.isArray(scope.widgetSlugs) &&
 		scope.widgetSlugs.length > 0 &&
 		scope.widgetSlugs.length <= 25 &&
 		new Set(scope.widgetSlugs).size === scope.widgetSlugs.length &&
-		scope.widgetSlugs.every((slug) => typeof slug === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(slug)) &&
-		Number.isSafeInteger(scope.tokenVersion) && scope.tokenVersion > 0;
+		scope.widgetSlugs.every(
+			(slug) => typeof slug === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(slug),
+		) &&
+		Number.isSafeInteger(scope.tokenVersion) &&
+		scope.tokenVersion > 0
+	);
 }
 
 function base64UrlEncodeJson(value: unknown): string {
@@ -200,12 +214,14 @@ function parseJsonObject(encoded: Buffer): Record<string, unknown> | null {
 	}
 }
 
-export function mintEmbedJwt(params: EmbedScope & {
-	ttlSeconds: number;
-	privateKey: KeyMaterial;
-	keyId: string;
-	nowEpochSeconds?: number;
-}): { token: string; payload: EmbedJwtPayload; expiresAt: string } {
+export function mintEmbedJwt(
+	params: EmbedScope & {
+		ttlSeconds: number;
+		privateKey: KeyMaterial;
+		keyId: string;
+		nowEpochSeconds?: number;
+	},
+): { token: string; payload: EmbedJwtPayload; expiresAt: string } {
 	const privateKey = requireRsaKey(params.privateKey, 'private');
 	requireKeyId(params.keyId);
 	if (!validScope(params)) {
@@ -274,7 +290,8 @@ export function verifyEmbedJwt(
 	const parts = token.split('.');
 	if (parts.length !== 3) return { valid: false, reason: 'MALFORMED_TOKEN' };
 	const [headerB64, payloadB64, signatureB64] = parts;
-	if (!headerB64 || !payloadB64 || !signatureB64) return { valid: false, reason: 'MALFORMED_TOKEN' };
+	if (!headerB64 || !payloadB64 || !signatureB64)
+		return { valid: false, reason: 'MALFORMED_TOKEN' };
 	const headerBytes = decodePart(headerB64);
 	const payloadBytes = decodePart(payloadB64);
 	const signature = decodePart(signatureB64);
@@ -289,7 +306,8 @@ export function verifyEmbedJwt(
 		header.typ !== 'JWT' ||
 		header.kid !== keyId ||
 		Object.keys(header).some((key) => !['alg', 'typ', 'kid'].includes(key))
-	) return { valid: false, reason: 'INVALID_HEADER' };
+	)
+		return { valid: false, reason: 'INVALID_HEADER' };
 	try {
 		const signed = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
 		if (!verify('RSA-SHA256', signed, publicKey, signature)) {
@@ -320,7 +338,8 @@ export function verifyEmbedJwt(
 		typeof payload.exp !== 'number' ||
 		!Number.isSafeInteger(payload.iat) ||
 		!Number.isSafeInteger(payload.exp)
-	) return { valid: false, reason: 'INVALID_CLAIMS' };
+	)
+		return { valid: false, reason: 'INVALID_CLAIMS' };
 	const now = nowEpochSeconds ?? Math.floor(Date.now() / 1000);
 	if (
 		!Number.isSafeInteger(now) ||
@@ -329,7 +348,8 @@ export function verifyEmbedJwt(
 		payload.exp - payload.iat < MIN_TOKEN_TTL ||
 		payload.exp - payload.iat > MAX_TOKEN_TTL ||
 		payload.exp <= now
-	) return { valid: false, reason: 'INVALID_TOKEN_TIME' };
+	)
+		return { valid: false, reason: 'INVALID_TOKEN_TIME' };
 	return {
 		valid: true,
 		payload: {
@@ -424,7 +444,11 @@ export class EmbeddedAnalyticsService {
 				'The key already identifies another dashboard grant.',
 			);
 		}
-		return { record, deduplicated: true, degradedFallbackUsed: record.payload.degradedFallbackUsed };
+		return {
+			record,
+			deduplicated: true,
+			degradedFallbackUsed: record.payload.degradedFallbackUsed,
+		};
 	}
 
 	async create(
@@ -449,14 +473,23 @@ export class EmbeddedAnalyticsService {
 		try {
 			new CronTime(input.refreshCron);
 		} catch {
-			throw new EmbeddedAnalyticsError(400, 'INVALID_REFRESH_CRON', 'Invalid dashboard refresh cron.');
+			throw new EmbeddedAnalyticsError(
+				400,
+				'INVALID_REFRESH_CRON',
+				'Invalid dashboard refresh cron.',
+			);
 		}
 		const allowedOrigins = [...new Set(input.allowedOrigins.map(normalizeEmbedOrigin))].sort();
 		const widgetSlugs = [...new Set(input.widgetSlugs)].sort();
 		if (widgetSlugs.length !== input.widgetSlugs.length) {
 			throw new EmbeddedAnalyticsError(400, 'DUPLICATE_WIDGET', 'Widget slugs must be distinct.');
 		}
-		const requestDigestSha256 = sha256Canonical({ principal, ...input, allowedOrigins, widgetSlugs });
+		const requestDigestSha256 = sha256Canonical({
+			principal,
+			...input,
+			allowedOrigins,
+			widgetSlugs,
+		});
 		const authorized = await this.datasetAllowed(principal, input.datasetId, input.dashboardName);
 		if (this.authorizeDataset && !authorized) {
 			throw new EmbeddedAnalyticsError(
@@ -547,7 +580,11 @@ export class EmbeddedAnalyticsService {
 		const normalizedOrigin = normalizeEmbedOrigin(origin);
 		if (
 			!record.payload.allowedOrigins.includes(normalizedOrigin) ||
-			!(await this.datasetAllowed(principal, record.payload.datasetId, record.payload.dashboardName))
+			!(await this.datasetAllowed(
+				principal,
+				record.payload.datasetId,
+				record.payload.dashboardName,
+			))
 		) {
 			throw new EmbeddedAnalyticsError(
 				403,
@@ -621,7 +658,11 @@ export class EmbeddedAnalyticsService {
 		if (
 			input.status === 'active' &&
 			(!this.keys ||
-				!(await this.datasetAllowed(principal, existing.payload.datasetId, existing.payload.dashboardName)))
+				!(await this.datasetAllowed(
+					principal,
+					existing.payload.datasetId,
+					existing.payload.dashboardName,
+				)))
 		) {
 			throw new EmbeddedAnalyticsError(
 				403,
