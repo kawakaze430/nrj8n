@@ -148,8 +148,9 @@ describe('F74 exact, durable and receipt-bound ERP journals', () => {
 			service.create({ ...owner, tenantId: randomUUID() }, 'cross', input),
 		).rejects.toMatchObject({ code: 'ERP_LEDGER_ACCESS_DENIED' });
 		const candidates = await Promise.all(
-			Array.from({ length: 25 }, async (_, i) =>
-				await service.create(i % 2 === 0 ? owner : other, 'journal-' + i, input),
+			Array.from(
+				{ length: 25 },
+				async (_, i) => await service.create(i % 2 === 0 ? owner : other, 'journal-' + i, input),
 			),
 		);
 		expect(candidates.filter((x) => !x.result.eventDeduplicated)).toHaveLength(1);
