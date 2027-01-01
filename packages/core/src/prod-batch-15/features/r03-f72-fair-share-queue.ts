@@ -16,8 +16,8 @@ export const FAIR_SHARE_QUEUE_EVENT_TYPE =
 
 export class FairShareQueueError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -155,7 +155,7 @@ export class FairShareQueueService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<FairShareQueuePayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<FairShareQueuePayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
