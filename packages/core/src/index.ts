@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { HitlApprovalCardService,HitlApprovalCardError,type HitlCardAuthority,type CardPlan } from './prod-batch-11/features/r03-f54-hitl-approval-cards';
+export { signApprovalCard,verifyApprovalCard,previewDigest,renderApprovalCard,type CardBinding } from './prod-batch-11/features/r03-f54-card-protocol';
