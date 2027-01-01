@@ -56,7 +56,7 @@ export interface HitlApprovalPayload {
 	readonly title: string;
 	readonly requiredQuorum: number;
 	readonly approvers: readonly string[];
-	readonly decisions: ReadonlyArray<HitlApprovalDecision>;
+	readonly decisions: readonly HitlApprovalDecision[];
 	readonly lamportClock: number;
 	readonly quorumMet: boolean;
 	readonly rejected: boolean;
@@ -277,7 +277,7 @@ export class HitlApprovalService {
 			decidedAt,
 		};
 
-		const updatedDecisions: ReadonlyArray<HitlApprovalDecision> = [
+		const updatedDecisions: readonly HitlApprovalDecision[] = [
 			...existing.payload.decisions,
 			newDecision,
 		];
