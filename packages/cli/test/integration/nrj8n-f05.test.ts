@@ -42,20 +42,18 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 		const keys = generateKeyPairSync('ed25519'),
 			keyId = publicKeyId(keys.publicKey),
 			encryptionKey = 'ab'.repeat(32);
-		const resolveKey: GitOpsKeyResolver = async (id) =>
-			id === keyId ? keys.publicKey : null;
+		const resolveKey: GitOpsKeyResolver = async (id) => (id === keyId ? keys.publicKey : null);
 		const authorize: GitOpsAuthorizer = async (actor, workflow) =>
 			actor.tenantId === tenantId &&
-				workflow === 'workflow' &&
-				['owner', 'worker'].includes(actor.actorId);
+			workflow === 'workflow' &&
+			['owner', 'worker'].includes(actor.actorId);
 		// Trusted fixture of verified policy artifact identities. Actual native policy
 		// provider and checks must be bound before commercial deployment.
-		const policy: GitOpsPolicyEvaluator = async () =>
-			[
-				{ name: 'schema', passed: true, artifactDigest: 'a'.repeat(64) },
-				{ name: 'lint', passed: true, artifactDigest: 'b'.repeat(64) },
-				{ name: 'security', passed: true, artifactDigest: 'c'.repeat(64) },
-			];
+		const policy: GitOpsPolicyEvaluator = async () => [
+			{ name: 'schema', passed: true, artifactDigest: 'a'.repeat(64) },
+			{ name: 'lint', passed: true, artifactDigest: 'b'.repeat(64) },
+			{ name: 'security', passed: true, artifactDigest: 'c'.repeat(64) },
+		];
 		const blocked: GitOpsPolicyEvaluator = async () => [];
 		const input = {
 			workflowId: 'workflow',
@@ -208,15 +206,14 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 			};
 		};
 		// A fabricated/mismatched receipt cannot activate environment.
-		const invalid: GitOpsDeployAdapter = async (request) =>
-			({
-				applied: true,
-				operationId: request.operationId,
-				promotionId: request.promotionId,
-				environment: request.environment,
-				revisionDigest: 'd'.repeat(64),
-				receiptId: 'wrong',
-			});
+		const invalid: GitOpsDeployAdapter = async (request) => ({
+			applied: true,
+			operationId: request.operationId,
+			promotionId: request.promotionId,
+			environment: request.environment,
+			revisionDigest: 'd'.repeat(64),
+			receiptId: 'wrong',
+		});
 		const retry = await dispatchGitOpsPromotion(
 			db,
 			coordinator,
