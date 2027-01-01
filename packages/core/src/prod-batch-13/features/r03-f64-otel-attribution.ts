@@ -63,7 +63,7 @@ export interface OtelAttributionPayload {
 	workflowId: string;
 	department: string;
 	traceparent: string;
-	spans: ReadonlyArray<OtelSpanItem>;
+	spans: readonly OtelSpanItem[];
 	totalLatencyMs: number;
 	totalCostUsd: number;
 	llmCostUsd: number;
