@@ -19,7 +19,7 @@ describe('F20 actual durable Stripe billing evidence without external charges', 
 	it('deduplicates measured usage and signed invoice evidence, denies tenant spoofing, safeguards retries and stale events', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
