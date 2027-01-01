@@ -43,11 +43,9 @@ describe('F57 actual failure capture and receipt-based replay', () => {
 		// Explicit trusted execution-store fixture. A real production adapter must
 		// resolve the source reference and verify its bytes and current ownership.
 		const authorize: DlqAuthorizer = async (principal, workflow, action, ref) =>
-			Promise.resolve(
-				principal.tenantId === tenantId &&
-					workflow === 'workflow' &&
-					(action !== 'capture' || !!ref?.eventId),
-			);
+			principal.tenantId === tenantId &&
+			workflow === 'workflow' &&
+			(action !== 'capture' || !!ref?.eventId);
 		const capture = (eventId: string) => ({
 			workflowId: 'workflow',
 			eventId,
@@ -230,9 +228,7 @@ describe('F57 actual failure capture and receipt-based replay', () => {
 				)
 			).deduplicated,
 		).toBe(true);
-		expect((await repo.findById(tenantId, bucketId))?.payload.bucketStatus).toBe(
-			'replay_pending',
-		);
+		expect((await repo.findById(tenantId, bucketId))?.payload.bucketStatus).toBe('replay_pending');
 		await expect(
 			changeDlqBucketTransaction(
 				db,
@@ -263,13 +259,13 @@ describe('F57 actual failure capture and receipt-based replay', () => {
 			const prior = operations.get(request.eventId);
 			if (prior) expect(request.operationId).toBe(prior);
 			operations.set(request.eventId, request.operationId);
-			if (invoked.length === 1) return Promise.resolve({ acknowledged: false });
-			return Promise.resolve({
+			if (invoked.length === 1) return { acknowledged: false };
+			return {
 				acknowledged: true,
 				eventId: request.eventId,
 				operationId: request.operationId,
 				receiptId: `receipt:${request.eventId}`,
-			});
+			};
 		};
 		expect(
 			await dispatchDlqReplay(
@@ -305,9 +301,7 @@ describe('F57 actual failure capture and receipt-based replay', () => {
 		expect(invoked).toHaveLength(3);
 		expect(operations.size).toBe(2);
 		expect(await dispatchDlqReplay(db, coordinator, worker, authorize, replay)).toBeNull();
-		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(
-			1,
-		);
+		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(1);
 		if (!saved) throw new Error('Missing replayed bucket.');
 		expect(
 			(
