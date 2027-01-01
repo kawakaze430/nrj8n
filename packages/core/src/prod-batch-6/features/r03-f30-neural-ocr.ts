@@ -17,8 +17,8 @@ export type NeuralOcrEngine = 'tesseract-cpu' | 'paddle-ocr' | 'surya-layout' | 
 
 export class NeuralOcrError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -104,7 +104,7 @@ function escapeMarkdownCell(cell: string): string {
 	return cell.replaceAll('|', '\\|').trim();
 }
 
-function formatMarkdownTable(tableRows: readonly (readonly string[])[]): string {
+function formatMarkdownTable(tableRows: ReadonlyArray<readonly string[]>): string {
 	if (tableRows.length === 0) {
 		return '';
 	}
@@ -268,12 +268,12 @@ export class NeuralOcrService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<NeuralOcrPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<NeuralOcrPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<NeuralOcrPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
