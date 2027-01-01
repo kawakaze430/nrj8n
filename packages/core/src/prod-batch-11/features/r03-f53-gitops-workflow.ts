@@ -67,8 +67,8 @@ export interface GitOpsWorkflowPayload {
 	baseBranch: string;
 	previewBranch: string;
 	format: 'yaml' | 'typescript';
-	nodes: ReadonlyArray<GitOpsNode>;
-	edges: ReadonlyArray<GitOpsEdge>;
+	nodes: readonly GitOpsNode[];
+	edges: readonly GitOpsEdge[];
 	topologicalOrder: readonly string[];
 	canonicalYaml: string;
 	canonicalYamlSha256: string;
@@ -84,10 +84,7 @@ export interface GitOpsWorkflowPayload {
 	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 }
 
-function validateDagAndSort(
-	nodes: ReadonlyArray<GitOpsNode>,
-	edges: ReadonlyArray<GitOpsEdge>,
-): string[] {
+function validateDagAndSort(nodes: readonly GitOpsNode[], edges: readonly GitOpsEdge[]): string[] {
 	const nodeIds = new Set<string>();
 	for (const node of nodes) {
 		nodeIds.add(node.id);
@@ -159,8 +156,8 @@ function serializeCanonicalYaml(params: {
 	baseBranch: string;
 	previewBranch: string;
 	format: 'yaml' | 'typescript';
-	nodes: ReadonlyArray<GitOpsNode>;
-	edges: ReadonlyArray<GitOpsEdge>;
+	nodes: readonly GitOpsNode[];
+	edges: readonly GitOpsEdge[];
 }): { canonicalYaml: string; sortedNodes: GitOpsNode[]; sortedEdges: GitOpsEdge[] } {
 	const sortedNodes = [...params.nodes].sort((a, b) => a.id.localeCompare(b.id));
 	const sortedEdges = [...params.edges].sort(
@@ -209,8 +206,8 @@ function parseYamlStringScalar(raw: string): string {
 
 function verifyYamlRoundTrip(
 	canonicalYaml: string,
-	expectedNodes: ReadonlyArray<GitOpsNode>,
-	expectedEdges: ReadonlyArray<GitOpsEdge>,
+	expectedNodes: readonly GitOpsNode[],
+	expectedEdges: readonly GitOpsEdge[],
 ): boolean {
 	const parsedNodeIds: string[] = [];
 	const parsedEdges: string[] = [];
@@ -264,8 +261,8 @@ function verifyYamlRoundTrip(
 }
 
 function computeNodeGraphDiff(
-	baselineNodes: ReadonlyArray<GitOpsNode>,
-	currentNodes: ReadonlyArray<GitOpsNode>,
+	baselineNodes: readonly GitOpsNode[],
+	currentNodes: readonly GitOpsNode[],
 ): {
 	addedNodeIds: string[];
 	removedNodeIds: string[];
