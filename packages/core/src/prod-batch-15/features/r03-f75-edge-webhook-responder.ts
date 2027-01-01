@@ -131,7 +131,7 @@ function workerScope(p: Principal) {
 }
 function bindingMatches(profile: EdgeEndpointProfile, binding: EdgeBinding) {
 	return (
-		profile.active === true &&
+		Object.is(profile.active, true) &&
 		profile.endpointId === binding.endpointId &&
 		profile.tenantId === binding.tenantId &&
 		profile.provider === binding.provider &&

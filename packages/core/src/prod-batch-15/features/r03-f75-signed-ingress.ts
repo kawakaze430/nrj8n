@@ -77,7 +77,7 @@ const id = (v: unknown, max = 128): v is string =>
 const sid = (v: unknown): v is string =>
 	typeof v === 'string' && /^[A-Z]{2}[a-fA-F0-9]{32}$/.test(v);
 const hex = (v: unknown, n = 64): v is string =>
-	typeof v === 'string' && new RegExp('^[a-f0-9]{' + n + '}$').test(v);
+	typeof v === 'string' && v.length === n && /^[a-f0-9]*$/.test(v);
 const rec = (v: unknown): Record<string, unknown> | null =>
 	v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 const digest = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
@@ -108,7 +108,7 @@ function timestamp(value: unknown, now: number) {
 function validProfile(profile: EdgeEndpointProfile) {
 	return (
 		profile &&
-		profile.active === true &&
+		Object.is(profile.active, true) &&
 		id(profile.endpointId) &&
 		id(profile.tenantId) &&
 		id(profile.workflowId) &&
@@ -464,7 +464,7 @@ export function verifyRegionalReceipt(
 		receipt.stream !== expected.binding.stream ||
 		receipt.subject !== expected.binding.subject ||
 		receipt.envelopeDigest !== expected.envelopeDigest ||
-		receipt.persisted !== true ||
+		!Object.is(receipt.persisted, true) ||
 		typeof receipt.sequence !== 'string' ||
 		!/^[1-9]\d{0,19}$/.test(receipt.sequence) ||
 		BigInt(receipt.sequence) > 18446744073709551615n
