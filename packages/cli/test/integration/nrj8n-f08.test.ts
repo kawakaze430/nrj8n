@@ -116,9 +116,7 @@ describe('F08 actual deterministic preview reservation and attempt evidence', ()
 			authorize,
 		);
 		expect(queued.result).toMatchObject({ state: 'preview_queued', replayAttempts: 0 });
-		expect(JSON.stringify(await repo.findById(tenantId, id))).not.toContain(
-			'private-patch-value',
-		);
+		expect(JSON.stringify(await repo.findById(tenantId, id))).not.toContain('private-patch-value');
 		expect(
 			(
 				await queueReplayPreviewTransaction(
@@ -208,15 +206,7 @@ describe('F08 actual deterministic preview reservation and attempt evidence', ()
 			stepCount: 1,
 			changedPaths: ['user/flag'],
 		});
-		const failed = await dispatchReplayPreview(
-			db,
-			coordinator,
-			worker,
-			key,
-			authorize,
-			load,
-			fake,
-		);
+		const failed = await dispatchReplayPreview(db, coordinator, worker, key, authorize, load, fake);
 		expect(failed?.result).toMatchObject({ state: 'quarantined', replayAttempts: 2 });
 		const final = await repo.findById(tenantId, id);
 		if (!final) throw new Error('Missing failed job.');
@@ -233,11 +223,7 @@ describe('F08 actual deterministic preview reservation and attempt evidence', ()
 			),
 		).rejects.toMatchObject({ code: 'REPLAY_STATE_CONFLICT' });
 		expect(await new PostgresUsageLedgerRepository(db).listByTenant(tenantId)).toHaveLength(5);
-		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(
-			1,
-		);
-		await expect(repo.deleteById(tenantId, id)).rejects.toThrow(
-			'Replay job history is immutable',
-		);
+		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(1);
+		await expect(repo.deleteById(tenantId, id)).rejects.toThrow('Replay job history is immutable');
 	});
 });
