@@ -61,7 +61,7 @@ export function verifyAuditChain(tenantId:string,fromSequence:string,anchorHash:
  * odd levels duplicate the final node. Not merely hash(JSON(array)). */
 export function auditMerkleRoot(entries:readonly ChainedAuditEntry[]){
 	if(!entries.length||entries.length>200||entries.some(e=>!hex(e.entryHash)))throw new Error('Invalid Merkle leaves.');
-	let level=entries.map(e=>Buffer.from(hash(Buffer.concat([Buffer.from([0]),Buffer.from(e.entryHash,'hex')])),'hex'));
+	let level:Buffer[]=entries.map(e=>Buffer.from(hash(Buffer.concat([Buffer.from([0]),Buffer.from(e.entryHash,'hex')])),'hex'));
 	while(level.length>1){
 		const next:Buffer[]=[];
 		for(let i=0;i<level.length;i+=2){
