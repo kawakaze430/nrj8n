@@ -50,30 +50,26 @@ describe('F79 signed model evidence and promotion review', () => {
 		let approved = true,
 			policyChanged = false;
 		const authorizer: ModelStrategyAuthorizer = async (p, model, action) =>
-			(
-				p.tenantId === tenantId &&
-					model === config.primaryModel &&
-					(p.actorId === 'owner'
-						? action !== 'request_promotion'
-						: p.actorId === 'reviewer' && action === 'request_promotion')
-			);
+			p.tenantId === tenantId &&
+			model === config.primaryModel &&
+			(p.actorId === 'owner'
+				? action !== 'request_promotion'
+				: p.actorId === 'reviewer' && action === 'request_promotion');
 		const approval: ModelApprovalProvider = async (p, c) =>
-			(
-				approved && p.tenantId === tenantId && c.modelRevisionDigest === config.modelRevisionDigest
-					? {
-							modelId: c.primaryModel,
-							modelRevisionDigest: c.modelRevisionDigest,
-							guardrailRevisionDigest: c.guardrailRevisionDigest,
-							engineImageDigest: c.engineImageDigest,
-							license: 'Apache-2.0',
-							licenseArtifactDigest: 'f'.repeat(64),
-							hardwareId: 'fixture-gpu',
-							vramCapacityMiB: 16000,
-							approvedFineTuningMethods: ['none'],
-							policy: { ...policy, maxP95Ms: policyChanged ? 90 : policy.maxP95Ms },
-						}
-					: null
-			);
+			approved && p.tenantId === tenantId && c.modelRevisionDigest === config.modelRevisionDigest
+				? {
+						modelId: c.primaryModel,
+						modelRevisionDigest: c.modelRevisionDigest,
+						guardrailRevisionDigest: c.guardrailRevisionDigest,
+						engineImageDigest: c.engineImageDigest,
+						license: 'Apache-2.0',
+						licenseArtifactDigest: 'f'.repeat(64),
+						hardwareId: 'fixture-gpu',
+						vramCapacityMiB: 16000,
+						approvedFineTuningMethods: ['none'],
+						policy: { ...policy, maxP95Ms: policyChanged ? 90 : policy.maxP95Ms },
+					}
+				: null;
 		const receipts = new Map<string, SignedBenchmark>();
 		const provider: BenchmarkEvidenceProvider = {
 			readReceipt: async (p, _strategyId, receiptId) =>
@@ -81,16 +77,19 @@ describe('F79 signed model evidence and promotion review', () => {
 			resolveSigner: async (p, keyId) =>
 				p.tenantId === tenantId && keyId === 'fixture-key' ? keys.publicKey : null,
 		};
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const coordinator = new Nrj8nMutationCoordinator({
 				databaseType: source.options.type,
