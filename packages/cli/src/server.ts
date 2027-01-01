@@ -175,6 +175,12 @@ export class Server extends AbstractServer {
 
 		await import('@/controllers/tags.controller.js');
 
+		// NRJ8N foundation persistence is registered on PostgreSQL only.
+		// Keep standalone SQLite boot independent of the NRJ8N schema.
+		if (this.dbConnection.options.type === 'postgres') {
+			await import('@/controllers/nrj8n-foundation.controller.js');
+		}
+
 		if (this.globalConfig.diagnostics.enabled) {
 			await import('@/controllers/telemetry.controller.js');
 			await import('@/controllers/page-hide-telemetry.controller.js');

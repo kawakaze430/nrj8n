@@ -181,8 +181,7 @@ function parseCreatePayload(): CreateRecordInput | null {
 		}
 		return parsed as CreateRecordInput;
 	} catch (error: unknown) {
-		payloadParseError.value =
-			error instanceof Error ? error.message : 'Invalid JSON payload.';
+		payloadParseError.value = error instanceof Error ? error.message : 'Invalid JSON payload.';
 		return null;
 	}
 }
@@ -238,7 +237,6 @@ async function handleOptimisticUpdate(record: ControlPlaneRecord): Promise<void>
 	errorEnvelope.value = null;
 	successBanner.value = null;
 
-	const nextVersion = record.version + 1;
 	const updatedPayload: JsonObject = {
 		...(record.payload ?? {}),
 		lastUpdatedVia: 'ProdBatch1ControlPlaneView',
@@ -246,7 +244,7 @@ async function handleOptimisticUpdate(record: ControlPlaneRecord): Promise<void>
 	};
 
 	const response = await client.updateRecord(activeSlug.value, record.id, {
-		version: nextVersion,
+		version: record.version,
 		name: record.name,
 		status: record.status ?? 'active',
 		payload: updatedPayload,
@@ -382,6 +380,7 @@ onBeforeUnmount(() => {
 		<header class="control-plane-header">
 			<div>
 				<h1>Batch 1 Production Control Plane</h1>
+				<RouterLink :to="{ name: 'Nrj8nFoundationUsage' }">Project usage ledger</RouterLink>
 				<p class="subtitle">
 					{{ activeFeature.code }} — {{ activeFeature.title }}
 					<code class="endpoint-pill">{{ activeFeature.endpoint }}</code>
@@ -416,21 +415,11 @@ onBeforeUnmount(() => {
 		<section class="auth-panel" aria-label="Authentication" data-testid="auth-panel">
 			<div class="auth-mode-toggle">
 				<label>
-					<input
-						v-model="authMode"
-						type="radio"
-						value="apiKey"
-						data-testid="auth-mode-apikey"
-					/>
+					<input v-model="authMode" type="radio" value="apiKey" data-testid="auth-mode-apikey" />
 					<span>X-N8N-API-KEY</span>
 				</label>
 				<label>
-					<input
-						v-model="authMode"
-						type="radio"
-						value="bearer"
-						data-testid="auth-mode-bearer"
-					/>
+					<input v-model="authMode" type="radio" value="bearer" data-testid="auth-mode-bearer" />
 					<span>Authorization: Bearer</span>
 				</label>
 			</div>
@@ -473,9 +462,9 @@ onBeforeUnmount(() => {
 			data-testid="state-degraded"
 		>
 			<strong>Degraded Fallback Active:</strong>
-			The control plane responded using degraded fallback mode
-			(<code>degradedFallbackUsed: true</code>). Some live durability or eventing
-			guarantees may be reduced.
+			The control plane responded using degraded fallback mode (<code
+				>degradedFallbackUsed: true</code
+			>). Some live durability or eventing guarantees may be reduced.
 		</div>
 
 		<div
@@ -525,11 +514,7 @@ onBeforeUnmount(() => {
 							spellcheck="false"
 							data-testid="create-payload-textarea"
 						/>
-						<p
-							v-if="payloadParseError"
-							class="field-error"
-							data-testid="payload-parse-error"
-						>
+						<p v-if="payloadParseError" class="field-error" data-testid="payload-parse-error">
 							{{ payloadParseError }}
 						</p>
 					</div>
@@ -556,8 +541,8 @@ onBeforeUnmount(() => {
 					role="status"
 					data-testid="state-loading"
 				>
-					Loading {{ activeFeature.code }} records from
-					<code>{{ activeFeature.endpoint }}</code>...
+					Loading {{ activeFeature.code }} records from <code>{{ activeFeature.endpoint }}</code
+					>...
 				</div>
 
 				<div
@@ -578,8 +563,8 @@ onBeforeUnmount(() => {
 					class="state-box state-empty"
 					data-testid="state-empty"
 				>
-					No records exist yet for {{ activeFeature.code }}. Use the Create form to
-					provision the first record.
+					No records exist yet for {{ activeFeature.code }}. Use the Create form to provision the
+					first record.
 				</div>
 
 				<div v-else class="state-success" data-testid="state-success">
@@ -600,7 +585,9 @@ onBeforeUnmount(() => {
 								:key="record.id"
 								:data-testid="`record-row-${record.id}`"
 							>
-								<td><code>{{ record.id }}</code></td>
+								<td>
+									<code>{{ record.id }}</code>
+								</td>
 								<td>{{ record.name ?? '—' }}</td>
 								<td>{{ record.status ?? '—' }}</td>
 								<td>
@@ -673,9 +660,7 @@ onBeforeUnmount(() => {
 			</div>
 
 			<div class="sse-controls">
-				<span class="sse-status-pill" :data-status="sseStatus">
-					Status: {{ sseStatus }}
-				</span>
+				<span class="sse-status-pill" :data-status="sseStatus"> Status: {{ sseStatus }} </span>
 				<button
 					type="button"
 					class="btn btn-small btn-primary"
@@ -695,9 +680,7 @@ onBeforeUnmount(() => {
 			</div>
 
 			<div class="sse-log" data-testid="sse-events-log">
-				<p v-if="sseEvents.length === 0" class="sse-empty">
-					No SSE frames received yet.
-				</p>
+				<p v-if="sseEvents.length === 0" class="sse-empty">No SSE frames received yet.</p>
 				<ul v-else>
 					<li v-for="entry in sseEvents" :key="entry.id">
 						<span class="sse-ts">{{ entry.timestamp }}</span>
@@ -715,7 +698,10 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 1rem;
 	padding: 1.25rem;
-	font-family: system-ui, -apple-system, sans-serif;
+	font-family:
+		system-ui,
+		-apple-system,
+		sans-serif;
 	color: #111827;
 }
 
@@ -759,7 +745,7 @@ onBeforeUnmount(() => {
 	padding: 0.6rem 0.75rem;
 	border: 1px solid #d1d5db;
 	border-radius: 6px;
-	background: #ffffff;
+	background: #fff;
 	cursor: pointer;
 	text-align: left;
 }
@@ -839,7 +825,7 @@ onBeforeUnmount(() => {
 .card {
 	border: 1px solid #e5e7eb;
 	border-radius: 8px;
-	background: #ffffff;
+	background: #fff;
 	padding: 1rem;
 }
 
@@ -931,7 +917,7 @@ onBeforeUnmount(() => {
 	padding: 0.15rem 0.5rem;
 	border-radius: 4px;
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 	font-weight: 600;
 	font-size: 0.75rem;
 }
@@ -998,7 +984,7 @@ onBeforeUnmount(() => {
 
 .btn-primary {
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-secondary {
@@ -1009,14 +995,14 @@ onBeforeUnmount(() => {
 
 .btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-small {
 	padding: 0.25rem 0.5rem;
 	font-size: 0.75rem;
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-small.btn-secondary {
@@ -1026,7 +1012,7 @@ onBeforeUnmount(() => {
 
 .btn-small.btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 
 .sse-drawer {
@@ -1055,7 +1041,7 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 0.2rem;
 	padding: 0.5rem 0.75rem;
-	background: #ffffff;
+	background: #fff;
 	border: 1px solid #e2e8f0;
 	border-radius: 5px;
 }
