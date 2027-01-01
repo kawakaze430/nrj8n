@@ -68,11 +68,11 @@ export class CloudEventsBusService {
 		this.transportPublishFn = params.transportPublishFn;
 	}
 
-	public signEnvelope(envelope: CloudEventEnvelope<Record<string, unknown>>): string {
+	signEnvelope(envelope: CloudEventEnvelope<Record<string, unknown>>): string {
 		return hmacSha256Hex(canonicalJson(envelope), this.signingSecret);
 	}
 
-	public verifyEnvelopeSignature(
+	verifyEnvelopeSignature(
 		envelope: CloudEventEnvelope<Record<string, unknown>>,
 		signatureHex: string,
 	): boolean {
@@ -80,7 +80,7 @@ export class CloudEventsBusService {
 		return constantTimeEqualUtf8(expected, signatureHex);
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: z.infer<typeof CreateCloudEventPublishSchema>,
@@ -146,22 +146,22 @@ export class CloudEventsBusService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<CloudEventsBusPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<CloudEventsBusPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<CloudEventsBusPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: z.infer<typeof UpdateCloudEventSchema>,
@@ -205,7 +205,7 @@ export class CloudEventsBusService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
