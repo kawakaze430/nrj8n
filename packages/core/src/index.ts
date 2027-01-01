@@ -39,3 +39,13 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	createDurableDagExecution,
+	CreateDurableDagSchema,
+	DagConflictError,
+	DagValidationError,
+	DurableDagWorkflowService,
+	type DurableDagPayload,
+} from './prod-batch-1/features/r03-f01-durable-dag';
+export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
