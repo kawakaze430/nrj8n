@@ -24,18 +24,18 @@ const BATCH3_TABLE_REGEX =
 	/nrj8n_telemetry_metering_f11|nrj8n_mcp_tool_contracts_f12|nrj8n_cloudevents_bridge_f13|nrj8n_hybrid_search_index_f14|nrj8n_ci_regression_runs_f15/;
 
 export class TestBatch3PostgresSqlExecutor implements SqlQueryExecutor {
-	public readonly tables: Record<string, TableRow[]> = {
+	readonly tables: Record<string, TableRow[]> = {
 		nrj8n_telemetry_metering_f11: [],
 		nrj8n_mcp_tool_contracts_f12: [],
 		nrj8n_cloudevents_bridge_f13: [],
 		nrj8n_hybrid_search_index_f14: [],
 		nrj8n_ci_regression_runs_f15: [],
 	};
-	public readonly ledger: Record<string, unknown>[] = [];
-	public readonly apiKeys: Record<string, unknown>[] = [];
-	public readonly memberships: Record<string, unknown>[] = [];
+	readonly ledger: Array<Record<string, unknown>> = [];
+	readonly apiKeys: Array<Record<string, unknown>> = [];
+	readonly memberships: Array<Record<string, unknown>> = [];
 
-	public async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+	async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<TRow>> {

@@ -57,7 +57,7 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - name: Test migration, 50 concurrent appends, rollback and immutability
+      - name: Test migrations, concurrent ledger, rollback, immutability and rate limits
         env:
           NRJ8N_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: node --test scripts/ci/nrj8n-postgres-ledger.test.mjs

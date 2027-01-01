@@ -9,7 +9,7 @@ import type { SqlQueryExecutor, SqlQueryResult } from '../db/postgres-repository
 
 /** Test-double behavior only; live PostgreSQL tests verify the actual CAS statement. */
 export function queryTestUsageLedger<TRow extends Record<string, unknown>>(
-	ledger: Record<string, unknown>[],
+	ledger: Array<Record<string, unknown>>,
 	compact: string,
 	params: readonly unknown[],
 ): SqlQueryResult<TRow> | undefined {
@@ -42,9 +42,10 @@ export function queryTestUsageLedger<TRow extends Record<string, unknown>>(
 		const tenantId = String(params[0]);
 		const matching = ledger
 			.filter((row) => row.tenant_id === tenantId)
-			.sort((a, b) =>
-				String(b.created_at).localeCompare(String(a.created_at)) ||
-				String(b.id).localeCompare(String(a.id)),
+			.sort(
+				(a, b) =>
+					String(b.created_at).localeCompare(String(a.created_at)) ||
+					String(b.id).localeCompare(String(a.id)),
 			);
 		const rows = matching.slice(0, Number(params[1] ?? 1));
 		return { rows: rows as TRow[], rowCount: rows.length };
@@ -65,18 +66,18 @@ interface TableRow extends Record<string, unknown> {
 }
 
 export class TestPostgresSqlExecutor implements SqlQueryExecutor {
-	public readonly tables: Record<string, TableRow[]> = {
+	readonly tables: Record<string, TableRow[]> = {
 		nrj8n_core_f01_state_f01: [],
 		nrj8n_core_f02_state_f02: [],
 		nrj8n_core_f03_state_f03: [],
 		nrj8n_core_f04_state_f04: [],
 		nrj8n_core_f05_state_f05: [],
 	};
-	public readonly ledger: Record<string, unknown>[] = [];
-	public readonly apiKeys: Record<string, unknown>[] = [];
-	public readonly memberships: Record<string, unknown>[] = [];
+	readonly ledger: Array<Record<string, unknown>> = [];
+	readonly apiKeys: Array<Record<string, unknown>> = [];
+	readonly memberships: Array<Record<string, unknown>> = [];
 
-	public async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+	async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<TRow>> {

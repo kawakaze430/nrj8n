@@ -172,7 +172,7 @@ export class SlidingWindowCircuitBreaker {
 		this.clock = options?.clock ?? (() => Date.now());
 	}
 
-	public getState(): 'CLOSED' | 'OPEN' | 'HALF_OPEN' {
+	getState(): 'CLOSED' | 'OPEN' | 'HALF_OPEN' {
 		if (this.openedAt === null) return 'CLOSED';
 		if (this.clock() - this.openedAt >= this.halfOpenCooldownMs) {
 			return 'HALF_OPEN';
@@ -180,7 +180,7 @@ export class SlidingWindowCircuitBreaker {
 		return 'OPEN';
 	}
 
-	public async execute<T>(
+	async execute<T>(
 		primaryFn: () => Promise<T>,
 		fallbackFn: (reason: Error) => T | Promise<T>,
 	): Promise<{ result: T; degradedFallbackUsed: boolean }> {
@@ -199,8 +199,8 @@ export class SlidingWindowCircuitBreaker {
 			// A request started before an open/recovery must not reset newer state.
 			if (epoch === this.stateEpoch) this.recordSuccess();
 			return { result, degradedFallbackUsed: false };
-		} catch (err) {
-			const error = err instanceof Error ? err : new Error(String(err));
+		} catch (caught) {
+			const error = caught instanceof Error ? caught : new Error(String(caught));
 			if (epoch === this.stateEpoch) {
 				if (isProbe) {
 					// A failed probe always restarts cooldown, independent of the old window.
@@ -260,13 +260,8 @@ export class TenantRateLimiter {
 		this.clock = options?.clock ?? (() => Date.now());
 	}
 
-	public consume(tenantId: string, cost = 1): { allowed: boolean; retryAfterSeconds: number } {
-		if (
-			!tenantId.trim() ||
-			!Number.isFinite(cost) ||
-			cost <= 0 ||
-			cost > this.capacity
-		) {
+	consume(tenantId: string, cost = 1): { allowed: boolean; retryAfterSeconds: number } {
+		if (!tenantId.trim() || !Number.isFinite(cost) || cost <= 0 || cost > this.capacity) {
 			throw new RangeError('Invalid tenant identifier or rate limiter cost.');
 		}
 		const observedNow = this.clock();

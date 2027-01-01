@@ -12,12 +12,14 @@ const hook = registerHooks({
 		return nextResolve(specifier, context);
 	},
 });
-const { PostgresUsageLedgerRepository } =
+const { PostgresUsageLedgerRepository, PostgresTenantRateLimiter } =
 	await import('../../packages/core/src/prod-batch-1/db/postgres-repository.ts');
 const { sha256Canonical } =
 	await import('../../packages/core/src/prod-batch-1/shared/resilience-and-crypto.ts');
 const { CreateNrj8nFoundationTables1796655486629 } =
 	await import('../../packages/@n8n/db/src/migrations/postgresdb/1796655486629-CreateNrj8nFoundationTables.ts');
+const { CreateNrj8nRateLimitBuckets1796655486630 } =
+	await import('../../packages/@n8n/db/src/migrations/postgresdb/1796655486630-CreateNrj8nRateLimitBuckets.ts');
 hook.deregister();
 
 const container = process.env.NRJ8N_TEST_PG_CONTAINER;
@@ -84,12 +86,19 @@ function executor(p) {
 				const rows = out ? out.split('\n').map((id) => ({ id })) : [];
 				return { rows, rowCount: rows.length };
 			}
+			if (sql.trimStart().startsWith('WITH instant AS')) {
+				const out = await psql(sql, params);
+				const [allowed, retry] = out.split('|');
+				const rows = out ? [{ allowed: allowed === 't', retry_after_seconds: Number(retry) }] : [];
+				return { rows, rowCount: rows.length };
+			}
 			const rows = await select(sql, params);
 			return { rows, rowCount: rows.length };
 		},
 	};
 }
 const migration = new CreateNrj8nFoundationTables1796655486629();
+const rateMigration = new CreateNrj8nRateLimitBuckets1796655486630();
 const ctx = context(prefix);
 const ledger = new PostgresUsageLedgerRepository(executor(prefix));
 const table = ctx.escape.tableName('nrj8n_usage_audit_ledger');
@@ -99,14 +108,14 @@ const failureTrigger = ctx.escape.triggerName('nrj8n_test_fail_insert_trigger');
 
 async function cleanup(p) {
 	const esc = escapeFor(p);
-	for (const name of ['nrj8n_usage_audit_heads', 'nrj8n_usage_audit_ledger', 'nrj8n_api_key_hashes', 'nrj8n_tenant_memberships']) {
+	for (const name of ['nrj8n_rate_limit_buckets', 'nrj8n_usage_audit_heads', 'nrj8n_usage_audit_ledger', 'nrj8n_api_key_hashes', 'nrj8n_tenant_memberships']) {
 		await psql('DROP TABLE IF EXISTS ' + esc.tableName(name));
 	}
 	for (const name of ['nrj8n_test_fail_insert', 'nrj8n_ledger_parent_guard', 'nrj8n_ledger_immutable']) {
 		await psql('DROP FUNCTION IF EXISTS ' + esc.functionName(name) + '()');
 	}
 }
-before(async () => { await migration.up(ctx); });
+before(async () => { await migration.up(ctx); await rateMigration.up(ctx); });
 after(async () => { await cleanup(prefix); });
 
 function append(tenantId, entityId, action = 'create', latencyMs = 1.6) {
@@ -181,4 +190,18 @@ test('database rejects an orphan, a duplicate predecessor and audit mutation', a
 	await assert.rejects(psql('TRUNCATE ' + table), /append-only/);
 	assert.equal((await ledger.listByTenant('integrity-tenant')).length, 1);
 	await assert.rejects(migration.down(ctx), /rollback blocked/);
+});
+
+test('distributed PostgreSQL admission limits each tenant under parallel calls', async () => {
+	const limiter = new PostgresTenantRateLimiter(executor(prefix), { capacity: 10, refillPerSecond: 0.0001 });
+	const decisions = await Promise.all(Array.from({ length: 50 }, (_, i) =>
+		limiter.consume(i % 2 ? 'rate-a' : 'rate-b', 'test-bucket').then(result => ({ tenant: i % 2 ? 'rate-a' : 'rate-b', ...result })),
+	));
+	for (const tenant of ['rate-a', 'rate-b']) {
+		const scoped = decisions.filter((result) => result.tenant === tenant);
+		assert.equal(scoped.filter((result) => result.allowed).length, 10);
+		assert.equal(scoped.filter((result) => !result.allowed).length, 15);
+		assert.ok(scoped.filter((result) => !result.allowed).every((result) => result.retryAfterSeconds > 0));
+	}
+	assert.equal((await limiter.consume('rate-a', 'other-bucket')).allowed, true);
 });

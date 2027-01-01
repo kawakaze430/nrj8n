@@ -194,3 +194,20 @@ test('all sixteen production control-plane routes parse and remain authenticated
 		assert.ok(route.slice(0, 350).includes("middleware: ['authenticated']"));
 	}
 });
+
+test('Batch 1 update uses PATCH with the current persisted version', async () => {
+	const { ProdBatch1Client } = await import('../../packages/frontend/editor-ui/src/features/prod-control-plane/prod-batch1-client.ts');
+	const client = new ProdBatch1Client({
+		auth: { bearerToken: 'test-token' },
+		fetchFn: async (input, init) => {
+			assert.ok(String(input).endsWith('/record-1'));
+			assert.equal(init.method, 'PATCH');
+			assert.equal(JSON.parse(String(init.body)).version, 1);
+			assert.equal(new Headers(init.headers).get('authorization'), 'Bearer test-token');
+			return new Response(JSON.stringify({ data: { id: 'record-1', version: 2 } }), { status: 200 });
+		},
+	});
+	const result = await client.updateRecord('r03-f01', 'record-1', { version: 1 });
+	assert.equal(result.ok, true);
+	assert.equal(result.data.version, 2);
+});

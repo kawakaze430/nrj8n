@@ -1070,7 +1070,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-1',
 		name: 'ProdBatch1ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch1ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch1ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 1 Production Control Plane (R03-F01..R03-F05)',
@@ -1079,7 +1080,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-2',
 		name: 'ProdBatch2ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch2ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch2ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 2 Production Control Plane (R03-F06..R03-F10)',
@@ -1088,7 +1090,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-3',
 		name: 'ProdBatch3ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch3ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch3ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 3 Production Control Plane (R03-F11..R03-F15)',
@@ -1097,7 +1100,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-4',
 		name: 'ProdBatch4ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch4ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch4ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 4 Production Control Plane (R03-F16..R03-F20)',
@@ -1106,7 +1110,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-5',
 		name: 'ProdBatch5ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch5ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch5ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 5 Production Control Plane (R03-F21..R03-F25)',
@@ -1115,7 +1120,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-6',
 		name: 'ProdBatch6ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch6ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch6ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 6 Production Control Plane (R03-F26..R03-F30)',
@@ -1124,7 +1130,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-7',
 		name: 'ProdBatch7ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch7ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch7ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 7 Production Control Plane (R03-F31..R03-F35)',
@@ -1133,7 +1140,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-8',
 		name: 'ProdBatch8ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch8ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch8ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 8 Production Control Plane (R03-F36..R03-F40)',
@@ -1142,7 +1150,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-9',
 		name: 'ProdBatch9ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch9ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch9ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 9 Production Control Plane (R03-F41..R03-F45)',
@@ -1151,7 +1160,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-10',
 		name: 'ProdBatch10ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch10ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch10ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 10 Production Control Plane (R03-F46..R03-F50)',
@@ -1160,7 +1170,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-11',
 		name: 'ProdBatch11ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch11ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch11ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 11 Production Control Plane (R03-F51..R03-F55)',
@@ -1169,7 +1180,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-12',
 		name: 'ProdBatch12ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch12ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch12ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 12 Production Control Plane (R03-F56..R03-F60)',
@@ -1178,7 +1190,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-13',
 		name: 'ProdBatch13ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch13ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch13ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 13 Production Control Plane (R03-F61..R03-F65)',
@@ -1187,7 +1200,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-14',
 		name: 'ProdBatch14ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch14ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch14ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 14 Production Control Plane (R03-F66..R03-F70)',
@@ -1196,7 +1210,8 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/batch-15',
 		name: 'ProdBatch15ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch15ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch15ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 15 Production Control Plane (R03-F71..R03-F75)',
@@ -1206,7 +1221,8 @@ export const routes: RouteRecordRaw[] = [
 		path: '/prod-batch-16',
 		alias: '/prod-control-plane/batch-16',
 		name: 'ProdBatch16ControlPlane',
-		component: () => import('@/features/prod-control-plane/ProdBatch16ControlPlaneView.vue'),
+		component: async () =>
+			await import('@/features/prod-control-plane/ProdBatch16ControlPlaneView.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'nrj8n Batch 16 Production Control Plane (R03-F76..R03-F80)',

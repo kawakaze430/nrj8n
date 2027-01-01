@@ -16,7 +16,7 @@ const hook = registerHooks({
 		return nextResolve(specifier, context);
 	},
 });
-const { PostgresUsageLedgerRepository, qualifyNrj8nTable, createNrj8nQueryExecutor } =
+const { PostgresUsageLedgerRepository, PostgresTenantRateLimiter, qualifyNrj8nTable, createNrj8nQueryExecutor } =
 	await import('../../packages/core/src/prod-batch-1/db/postgres-repository.ts');
 const { sha256Canonical } =
 	await import('../../packages/core/src/prod-batch-1/shared/resilience-and-crypto.ts');
@@ -85,4 +85,17 @@ test('TypeORM executor preserves structured rows, counts and parameter separatio
 	assert.deepEqual(actual, ['SELECT $1', ['user-value'], true]);
 	assert.equal(executor.tablePrefix, 'workspace_');
 	await assert.rejects(createNrj8nQueryExecutor({ async query() { return []; } }).query('SELECT 1'));
+});
+
+test('distributed limiter rejects invalid requests before SQL and validates decisions', async () => {
+	const db = { async query() { throw new Error('SQL should not run'); } };
+	const limiter = new PostgresTenantRateLimiter(db, { capacity: 10, refillPerSecond: 1 });
+	for (const cost of [-1, 0, NaN, Infinity, 11]) {
+		await assert.rejects(limiter.consume('tenant', 'bucket', cost), RangeError);
+	}
+	await assert.rejects(limiter.consume('', 'bucket'), RangeError);
+	assert.throws(() => new PostgresTenantRateLimiter(db, { capacity: -1 }), RangeError);
+	await assert.rejects(new PostgresTenantRateLimiter({
+		async query() { return { rows: [{ allowed: false, retry_after_seconds: 0 }], rowCount: 1 }; },
+	}).consume('tenant', 'bucket'), /invalid distributed rate-limit decision/);
 });

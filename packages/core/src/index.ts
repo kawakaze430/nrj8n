@@ -22,3 +22,12 @@ export * from './node-execute-functions';
 export { NodeExecuteFunctions };
 
 export { CUSTOM_NODES_PACKAGE_NAME } from './nodes-loader/constants';
+
+// Shared NRJ8N foundation primitives used by host services/controllers.
+export {
+	createNrj8nQueryExecutor,
+	PostgresUsageLedgerRepository,
+	PostgresTenantRateLimiter,
+	type UsageAuditLedgerEntry,
+} from './prod-batch-1/db/postgres-repository';
+export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';

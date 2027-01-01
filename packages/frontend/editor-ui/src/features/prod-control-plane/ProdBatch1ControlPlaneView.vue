@@ -238,7 +238,6 @@ async function handleOptimisticUpdate(record: ControlPlaneRecord): Promise<void>
 	errorEnvelope.value = null;
 	successBanner.value = null;
 
-	const nextVersion = record.version + 1;
 	const updatedPayload: JsonObject = {
 		...(record.payload ?? {}),
 		lastUpdatedVia: 'ProdBatch1ControlPlaneView',
@@ -246,7 +245,7 @@ async function handleOptimisticUpdate(record: ControlPlaneRecord): Promise<void>
 	};
 
 	const response = await client.updateRecord(activeSlug.value, record.id, {
-		version: nextVersion,
+		version: record.version,
 		name: record.name,
 		status: record.status ?? 'active',
 		payload: updatedPayload,
