@@ -316,10 +316,7 @@ onBeforeUnmount(() => {
 			<div class="sse-meta">
 				<strong>SSE Stream (R03-F75):</strong>
 				<code>{{ sseStreamUrl }}</code>
-				<span
-					:class="['sse-badge', `sse-${sseStatus}`]"
-					data-test-id="sse-status-badge"
-				>
+				<span :class="['sse-badge', `sse-${sseStatus}`]" data-test-id="sse-status-badge">
 					{{ sseStatus }}
 				</span>
 			</div>
@@ -361,12 +358,7 @@ onBeforeUnmount(() => {
 			Loading {{ currentFeatureDefinition.code }} records...
 		</div>
 
-		<div
-			v-if="errorBanner"
-			class="banner banner-error"
-			role="alert"
-			data-test-id="error-banner"
-		>
+		<div v-if="errorBanner" class="banner banner-error" role="alert" data-test-id="error-banner">
 			{{ errorBanner }}
 		</div>
 
@@ -379,11 +371,7 @@ onBeforeUnmount(() => {
 			{{ statusBanner }}
 		</div>
 
-		<form
-			class="create-form"
-			data-test-id="create-record-form"
-			@submit.prevent="handleCreate"
-		>
+		<form class="create-form" data-test-id="create-record-form" @submit.prevent="handleCreate">
 			<h2>Create {{ currentFeatureDefinition.code }} Record</h2>
 			<div class="form-grid">
 				<label class="form-field">
@@ -418,11 +406,7 @@ onBeforeUnmount(() => {
 
 				<label class="form-field form-field-wide">
 					<span>Config JSON</span>
-					<textarea
-						v-model="newConfigJson"
-						rows="2"
-						data-test-id="create-config-input"
-					/>
+					<textarea v-model="newConfigJson" rows="2" data-test-id="create-config-input" />
 				</label>
 			</div>
 
@@ -438,11 +422,7 @@ onBeforeUnmount(() => {
 			</div>
 		</form>
 
-		<div
-			v-if="selectedRecord"
-			class="inspector-panel"
-			data-test-id="record-inspector"
-		>
+		<div v-if="selectedRecord" class="inspector-panel" data-test-id="record-inspector">
 			<div class="inspector-header">
 				<h3>Record Details: {{ selectedRecord.name }} (v{{ selectedRecord.version }})</h3>
 				<button
@@ -482,12 +462,10 @@ onBeforeUnmount(() => {
 							No records found for {{ currentFeatureDefinition.code }}.
 						</td>
 					</tr>
-					<tr
-						v-for="record in records"
-						:key="record.id"
-						:data-test-id="`record-row-${record.id}`"
-					>
-						<td><code>{{ record.id }}</code></td>
+					<tr v-for="record in records" :key="record.id" :data-test-id="`record-row-${record.id}`">
+						<td>
+							<code>{{ record.id }}</code>
+						</td>
 						<td>{{ record.name }}</td>
 						<td>
 							<span :class="['status-pill', `status-${record.status}`]">
@@ -571,7 +549,7 @@ onBeforeUnmount(() => {
 	padding: 0.5rem 0.75rem;
 	border: 1px solid #cbd5e1;
 	border-radius: 0.375rem;
-	background: #ffffff;
+	background: #fff;
 	cursor: pointer;
 }
 
@@ -762,7 +740,7 @@ onBeforeUnmount(() => {
 
 .btn-primary {
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-secondary {
@@ -773,6 +751,6 @@ onBeforeUnmount(() => {
 
 .btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 </style>
