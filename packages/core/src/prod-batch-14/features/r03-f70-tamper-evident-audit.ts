@@ -19,8 +19,8 @@ const GENESIS_HASH = '0'.repeat(64);
 
 export class TamperEvidentAuditError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -206,7 +206,7 @@ export class TamperEvidentAuditService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<TamperEvidentAuditPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<TamperEvidentAuditPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
