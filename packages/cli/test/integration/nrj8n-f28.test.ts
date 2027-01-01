@@ -21,7 +21,7 @@ describe('F28 registered graph snapshot and durable enrichment intent', () => {
 	it('deduplicates snapshots, fails closed on scope and keeps honest local fallback', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
@@ -33,7 +33,7 @@ describe('F28 registered graph snapshot and durable enrichment intent', () => {
 			tablePrefix: prefix,
 		});
 		const authorize: GraphAuthorizer = async (actor, scope) =>
-			Promise.resolve(actor.tenantId === tenantId && scope.namespace === 'graph');
+			actor.tenantId === tenantId && scope.namespace === 'graph';
 		const input = {
 			graphNamespace: 'graph',
 			seedEntityId: 'a',
