@@ -16,8 +16,8 @@ export const SHADOW_EVAL_EVENT_TYPE =
 
 export class ShadowEvalError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -112,7 +112,7 @@ export class ShadowEvalService {
 		}>(
 			async () => {
 				if (this.evalJudgeFn) {
-					return this.evalJudgeFn({
+					return await this.evalJudgeFn({
 						workflowId: input.workflowId,
 						candidateModel: input.candidateModel,
 						triggerCount: input.triggerCount,
@@ -210,12 +210,12 @@ export class ShadowEvalService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<ShadowEvalPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<ShadowEvalPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ShadowEvalPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
