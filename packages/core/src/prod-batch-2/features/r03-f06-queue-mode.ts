@@ -17,22 +17,26 @@ import {
 	validateScalingPolicy,
 } from './r03-f06-scaling-decision';
 
-export const CreateAutoscalingPolicySchema = z.object({
-	queueName: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/),
-	minWorkers: z.number().int().min(1).max(500).default(1),
-	maxWorkers: z.number().int().min(1).max(1000).default(20),
-	targetJobsPerWorker: z.number().int().min(1).max(1000).default(25),
-	memoryCeilingMb: z.number().int().min(128).max(4096).default(512),
-	scaleUpStep: z.number().int().min(1).max(100).default(5),
-	scaleDownStep: z.number().int().min(1).max(100).default(2),
-	cooldownMs: z.number().int().min(0).max(600_000).default(60_000),
-	telemetryMaxAgeMs: z.number().int().min(100).max(60_000).default(10_000),
-}).strict();
+export const CreateAutoscalingPolicySchema = z
+	.object({
+		queueName: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/),
+		minWorkers: z.number().int().min(1).max(500).default(1),
+		maxWorkers: z.number().int().min(1).max(1000).default(20),
+		targetJobsPerWorker: z.number().int().min(1).max(1000).default(25),
+		memoryCeilingMb: z.number().int().min(128).max(4096).default(512),
+		scaleUpStep: z.number().int().min(1).max(100).default(5),
+		scaleDownStep: z.number().int().min(1).max(100).default(2),
+		cooldownMs: z.number().int().min(0).max(600_000).default(60_000),
+		telemetryMaxAgeMs: z.number().int().min(100).max(60_000).default(10_000),
+	})
+	.strict();
 
-export const UpdateAutoscalingPolicySchema = z.object({
-	version: z.number().int().min(1).max(2_147_483_646),
-	paused: z.boolean(),
-}).strict();
+export const UpdateAutoscalingPolicySchema = z
+	.object({
+		version: z.number().int().min(1).max(2_147_483_646),
+		paused: z.boolean(),
+	})
+	.strict();
 
 export class AutoscalingValidationError extends Error {
 	constructor(
@@ -52,19 +56,35 @@ export function computeDesiredWorkers(params: {
 	targetJobsPerWorker: number;
 }): number {
 	const { minWorkers, maxWorkers, currentQueueDepth, targetJobsPerWorker } = params;
-	if (!Number.isSafeInteger(minWorkers) || minWorkers < 1 ||
-		!Number.isSafeInteger(maxWorkers) || maxWorkers < minWorkers ||
-		!Number.isSafeInteger(currentQueueDepth) || currentQueueDepth < 0 ||
-		!Number.isSafeInteger(targetJobsPerWorker) || targetJobsPerWorker < 1) {
+	if (
+		!Number.isSafeInteger(minWorkers) ||
+		minWorkers < 1 ||
+		!Number.isSafeInteger(maxWorkers) ||
+		maxWorkers < minWorkers ||
+		!Number.isSafeInteger(currentQueueDepth) ||
+		currentQueueDepth < 0 ||
+		!Number.isSafeInteger(targetJobsPerWorker) ||
+		targetJobsPerWorker < 1
+	) {
 		throw new AutoscalingValidationError('Invalid worker bounds.');
 	}
-	return Math.max(minWorkers, Math.min(maxWorkers, Math.ceil(currentQueueDepth / targetJobsPerWorker)));
+	return Math.max(
+		minWorkers,
+		Math.min(maxWorkers, Math.ceil(currentQueueDepth / targetJobsPerWorker)),
+	);
 }
 
 type Principal = { tenantId: string; actorId: string };
 type Action = 'read' | 'configure' | 'reconcile' | 'dispatch';
-export type QueueScaleAuthorizer = (principal: Principal, queueName: string, action: Action) => Promise<boolean>;
-export type QueueTelemetryProvider = (principal: Principal, queueName: string) => Promise<{
+export type QueueScaleAuthorizer = (
+	principal: Principal,
+	queueName: string,
+	action: Action,
+) => Promise<boolean>;
+export type QueueTelemetryProvider = (
+	principal: Principal,
+	queueName: string,
+) => Promise<{
 	telemetry: QueueTelemetry;
 	maxAuthorizedWorkers: number;
 }>;
@@ -115,10 +135,20 @@ export interface QueueScaleAdapter {
 
 const policies = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_core_f06_state_f06');
 const intents = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_scale_intents_f06');
-const checksum = (value: unknown) => createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
+const checksum = (value: unknown) =>
+	createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
 
-async function requireAccess(authorize: QueueScaleAuthorizer, principal: Principal, queueName: string, action: Action) {
-	if (!principal.tenantId || !principal.actorId || !await authorize(principal, queueName, action)) {
+async function requireAccess(
+	authorize: QueueScaleAuthorizer,
+	principal: Principal,
+	queueName: string,
+	action: Action,
+) {
+	if (
+		!principal.tenantId ||
+		!principal.actorId ||
+		!(await authorize(principal, queueName, action))
+	) {
 		throw new AutoscalingValidationError('Queue access denied.', 'QUEUE_ACCESS_DENIED', 403);
 	}
 }
@@ -126,14 +156,18 @@ async function requireAccess(authorize: QueueScaleAuthorizer, principal: Princip
 async function readPolicy(db: SqlQueryExecutor, tenantId: string, id: string, lock = false) {
 	const result = await db.query<PolicyRow>(
 		`SELECT id,queue_name,status,version,payload_json FROM ${policies(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
-		[tenantId,id],
+		[tenantId, id],
 	);
 	return result.rows[0] ?? null;
 }
 
 async function audit(db: SqlQueryExecutor, principal: Principal, id: string, action: string) {
 	await new PostgresUsageLedgerRepository(db).append({
-		...principal,featureId:'R03-F06',entityId:id,action,latencyMs:0,
+		...principal,
+		featureId: 'R03-F06',
+		entityId: id,
+		action,
+		latencyMs: 0,
 	});
 }
 
@@ -151,152 +185,313 @@ export class QueueModeAutoscalingService {
 	async create(principal: Principal, idempotencyKey: string, raw: unknown) {
 		const config = CreateAutoscalingPolicySchema.parse(raw);
 		validateScalingPolicy(config);
-		await requireAccess(this.authorize,principal,config.queueName,'configure');
-		return await this.coordinator.execute({
-			...principal,operation:'f06.create',idempotencyKey,request:{...config},
-		},async db=>{
-			const id = randomUUID();
-			const payload: AutoscalingPolicyPayload = {...config,lastScaleAtMs:null,lastDecision:null};
-			const inserted=await db.query(
-				`INSERT INTO ${policies(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
+		await requireAccess(this.authorize, principal, config.queueName, 'configure');
+		return await this.coordinator.execute(
+			{
+				...principal,
+				operation: 'f06.create',
+				idempotencyKey,
+				request: { ...config },
+			},
+			async (db) => {
+				const id = randomUUID();
+				const payload: AutoscalingPolicyPayload = {
+					...config,
+					lastScaleAtMs: null,
+					lastDecision: null,
+				};
+				const inserted = await db.query(
+					`INSERT INTO ${policies(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
 				 VALUES ($1,$2,$3,'active',$4::jsonb,$5) ON CONFLICT(tenant_id,queue_name) DO NOTHING RETURNING id`,
-				[id,principal.tenantId,id,canonicalNrj8nJson(payload),checksum(payload)],
-			);
-			if(inserted.rowCount!==1)throw new AutoscalingValidationError('Queue policy already exists.','QUEUE_POLICY_EXISTS',409);
-			await audit(db,principal,id,'policy_created');
-			return {id,version:1};
-		});
+					[id, principal.tenantId, id, canonicalNrj8nJson(payload), checksum(payload)],
+				);
+				if (inserted.rowCount !== 1)
+					throw new AutoscalingValidationError(
+						'Queue policy already exists.',
+						'QUEUE_POLICY_EXISTS',
+						409,
+					);
+				await audit(db, principal, id, 'policy_created');
+				return { id, version: 1 };
+			},
+		);
 	}
 
-	async getById(principal: Principal,id:string) {
-		const row=await readPolicy(this.db,principal.tenantId,id);
-		if(!row)return null;
-		await requireAccess(this.authorize,principal,row.queue_name,'read');
+	async getById(principal: Principal, id: string) {
+		const row = await readPolicy(this.db, principal.tenantId, id);
+		if (!row) return null;
+		await requireAccess(this.authorize, principal, row.queue_name, 'read');
 		return row;
 	}
 
-	async update(principal: Principal,id:string,idempotencyKey:string,raw:unknown) {
-		const input=UpdateAutoscalingPolicySchema.parse(raw);
-		const previous=await readPolicy(this.db,principal.tenantId,id);
-		if(!previous)return null;
-		await requireAccess(this.authorize,principal,previous.queue_name,'configure');
-		return await this.coordinator.execute({
-			...principal,operation:'f06.configure',idempotencyKey,request:{id,...input},
-		},async db=>{
-			const row=await readPolicy(db,principal.tenantId,id,true);
-			if(!row||row.version!==input.version)throw new AutoscalingValidationError('Policy version changed.','VERSION_CONFLICT',409);
-			const pending=await db.query(`SELECT id FROM ${intents(db)} WHERE tenant_id=$1 AND policy_id=$2 AND status='queued'`,[principal.tenantId,id]);
-			if(pending.rowCount)throw new AutoscalingValidationError('Wait for previous scale receipt.','SCALE_PENDING',409);
-			const state=input.paused?'paused':'active';
-			await db.query(`UPDATE ${policies(db)} SET status=$3,version=version+1,updated_at=clock_timestamp(),audit_checksum=$4 WHERE tenant_id=$1 AND id=$2`,
-				[principal.tenantId,id,state,checksum({state,version:row.version+1,payload:row.payload_json})]);
-			await audit(db,principal,id,input.paused?'policy_paused':'policy_resumed');
-			return {id,version:row.version+1,status:state};
-		});
+	async update(principal: Principal, id: string, idempotencyKey: string, raw: unknown) {
+		const input = UpdateAutoscalingPolicySchema.parse(raw);
+		const previous = await readPolicy(this.db, principal.tenantId, id);
+		if (!previous) return null;
+		await requireAccess(this.authorize, principal, previous.queue_name, 'configure');
+		return await this.coordinator.execute(
+			{
+				...principal,
+				operation: 'f06.configure',
+				idempotencyKey,
+				request: { id, ...input },
+			},
+			async (db) => {
+				const row = await readPolicy(db, principal.tenantId, id, true);
+				if (!row || row.version !== input.version)
+					throw new AutoscalingValidationError('Policy version changed.', 'VERSION_CONFLICT', 409);
+				const pending = await db.query(
+					`SELECT id FROM ${intents(db)} WHERE tenant_id=$1 AND policy_id=$2 AND status='queued'`,
+					[principal.tenantId, id],
+				);
+				if (pending.rowCount)
+					throw new AutoscalingValidationError(
+						'Wait for previous scale receipt.',
+						'SCALE_PENDING',
+						409,
+					);
+				const state = input.paused ? 'paused' : 'active';
+				await db.query(
+					`UPDATE ${policies(db)} SET status=$3,version=version+1,updated_at=clock_timestamp(),audit_checksum=$4 WHERE tenant_id=$1 AND id=$2`,
+					[
+						principal.tenantId,
+						id,
+						state,
+						checksum({ state, version: row.version + 1, payload: row.payload_json }),
+					],
+				);
+				await audit(db, principal, id, input.paused ? 'policy_paused' : 'policy_resumed');
+				return { id, version: row.version + 1, status: state };
+			},
+		);
 	}
 
-	async reconcile(principal:Principal,id:string,idempotencyKey:string,expectedVersion:number) {
-		const visible=await readPolicy(this.db,principal.tenantId,id);
-		if(!visible)return null;
-		await requireAccess(this.authorize,principal,visible.queue_name,'reconcile');
+	async reconcile(
+		principal: Principal,
+		id: string,
+		idempotencyKey: string,
+		expectedVersion: number,
+	) {
+		const visible = await readPolicy(this.db, principal.tenantId, id);
+		if (!visible) return null;
+		await requireAccess(this.authorize, principal, visible.queue_name, 'reconcile');
 		// Provider failure does not invent a fallback worker or a telemetry sample.
-		let sample: Awaited<ReturnType<QueueTelemetryProvider>> | null=null;
-		try{sample=await this.observe(principal,visible.queue_name);}catch{ /* fail closed */ }
-		return await this.coordinator.execute({
-			...principal,operation:'f06.reconcile',idempotencyKey,request:{id,expectedVersion},
-		},async db=>{
-			const row=await readPolicy(db,principal.tenantId,id,true);
-			if(!row||row.version!==expectedVersion)throw new AutoscalingValidationError('Policy version changed.','VERSION_CONFLICT',409);
-			if(row.status==='paused')return {id,version:row.version,reason:'paused',intentId:null};
-			const pending=await db.query<{id:string}>(`SELECT id FROM ${intents(db)} WHERE tenant_id=$1 AND policy_id=$2 AND status='queued'`,[principal.tenantId,id]);
-			if(pending.rows[0])return {id,version:row.version,reason:'pending_receipt',intentId:pending.rows[0].id};
-			const now=Date.now();
-			const decision=sample?computeScaleDecision(row.payload_json,sample.telemetry,now,row.payload_json.lastScaleAtMs,sample.maxAuthorizedWorkers):null;
-			let intentId:string|null=null;
-			if(sample&&decision?.desiredWorkers!==null&&decision?.desiredWorkers!==undefined){
-				intentId=randomUUID();
-				await db.query(`INSERT INTO ${intents(db)}(id,tenant_id,policy_id,queue_name,expected_workers,desired_workers,status)
-				 VALUES($1,$2,$3,$4,$5,$6,'queued')`,[intentId,principal.tenantId,id,row.queue_name,sample.telemetry.readyWorkers,decision.desiredWorkers]);
-			}
-			const payload={...row.payload_json,lastDecision:decision};
-			const state=sample&&decision?.reason!=='stale_telemetry'&&decision?.reason!=='capacity_conflict'?'active':'degraded';
-			await db.query(`UPDATE ${policies(db)} SET payload_json=$3::jsonb,status=$4,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
-				WHERE tenant_id=$1 AND id=$2`,[principal.tenantId,id,canonicalNrj8nJson(payload),state,checksum({payload,state,version:row.version+1})]);
-			await audit(db,principal,id,intentId?'scale_queued':'scale_held');
-			return {id,version:row.version+1,reason:decision?.reason??'provider_unavailable',intentId};
-		});
+		let sample: Awaited<ReturnType<QueueTelemetryProvider>> | null = null;
+		try {
+			sample = await this.observe(principal, visible.queue_name);
+		} catch {
+			/* fail closed */
+		}
+		return await this.coordinator.execute(
+			{
+				...principal,
+				operation: 'f06.reconcile',
+				idempotencyKey,
+				request: { id, expectedVersion },
+			},
+			async (db) => {
+				const row = await readPolicy(db, principal.tenantId, id, true);
+				if (!row || row.version !== expectedVersion)
+					throw new AutoscalingValidationError('Policy version changed.', 'VERSION_CONFLICT', 409);
+				if (row.status === 'paused')
+					return { id, version: row.version, reason: 'paused', intentId: null };
+				const pending = await db.query<{ id: string }>(
+					`SELECT id FROM ${intents(db)} WHERE tenant_id=$1 AND policy_id=$2 AND status='queued'`,
+					[principal.tenantId, id],
+				);
+				if (pending.rows[0])
+					return {
+						id,
+						version: row.version,
+						reason: 'pending_receipt',
+						intentId: pending.rows[0].id,
+					};
+				const now = Date.now();
+				const decision = sample
+					? computeScaleDecision(
+							row.payload_json,
+							sample.telemetry,
+							now,
+							row.payload_json.lastScaleAtMs,
+							sample.maxAuthorizedWorkers,
+						)
+					: null;
+				let intentId: string | null = null;
+				if (sample && decision?.desiredWorkers !== null && decision?.desiredWorkers !== undefined) {
+					intentId = randomUUID();
+					await db.query(
+						`INSERT INTO ${intents(db)}(id,tenant_id,policy_id,queue_name,expected_workers,desired_workers,status)
+				 VALUES($1,$2,$3,$4,$5,$6,'queued')`,
+						[
+							intentId,
+							principal.tenantId,
+							id,
+							row.queue_name,
+							sample.telemetry.readyWorkers,
+							decision.desiredWorkers,
+						],
+					);
+				}
+				const payload = { ...row.payload_json, lastDecision: decision };
+				const state =
+					sample &&
+					decision?.reason !== 'stale_telemetry' &&
+					decision?.reason !== 'capacity_conflict'
+						? 'active'
+						: 'degraded';
+				await db.query(
+					`UPDATE ${policies(db)} SET payload_json=$3::jsonb,status=$4,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
+				WHERE tenant_id=$1 AND id=$2`,
+					[
+						principal.tenantId,
+						id,
+						canonicalNrj8nJson(payload),
+						state,
+						checksum({ payload, state, version: row.version + 1 }),
+					],
+				);
+				await audit(db, principal, id, intentId ? 'scale_queued' : 'scale_held');
+				return {
+					id,
+					version: row.version + 1,
+					reason: decision?.reason ?? 'provider_unavailable',
+					intentId,
+				};
+			},
+		);
 	}
 
 	/** A provider must implement idempotent operationId and verify current
 	 * workload/authorization/cap atomically with its own scaling operation. */
-	async dispatch(principal:Principal,intentId:string,adapter:QueueScaleAdapter) {
-		const found=await this.db.query<IntentRow>(`SELECT * FROM ${intents(this.db)} WHERE tenant_id=$1 AND id=$2`,[principal.tenantId,intentId]);
-		const expected=found.rows[0];
-		if(!expected||expected.status!=='queued')return null;
-		await requireAccess(this.authorize,principal,expected.queue_name,'dispatch');
-		const leaseId=randomUUID();
-		const claimed=await this.db.query<IntentRow>(
+	async dispatch(principal: Principal, intentId: string, adapter: QueueScaleAdapter) {
+		const found = await this.db.query<IntentRow>(
+			`SELECT * FROM ${intents(this.db)} WHERE tenant_id=$1 AND id=$2`,
+			[principal.tenantId, intentId],
+		);
+		const expected = found.rows[0];
+		if (!expected || expected.status !== 'queued') return null;
+		await requireAccess(this.authorize, principal, expected.queue_name, 'dispatch');
+		const leaseId = randomUUID();
+		const claimed = await this.db.query<IntentRow>(
 			`UPDATE ${intents(this.db)} SET lease_id=$3,lease_until=clock_timestamp()+interval '60 seconds'
 			 WHERE tenant_id=$1 AND id=$2 AND status='queued' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING *`,
-			[principal.tenantId,intentId,leaseId]);
-		const intent=claimed.rows[0];
-		if(!intent)return null;
-		const request: QueueScaleRequest = {operationId:intentId,tenantId:principal.tenantId,queueName:intent.queue_name,
-			expectedWorkers:intent.expected_workers,desiredWorkers:intent.desired_workers};
+			[principal.tenantId, intentId, leaseId],
+		);
+		const intent = claimed.rows[0];
+		if (!intent) return null;
+		const request: QueueScaleRequest = {
+			operationId: intentId,
+			tenantId: principal.tenantId,
+			queueName: intent.queue_name,
+			expectedWorkers: intent.expected_workers,
+			desiredWorkers: intent.desired_workers,
+		};
 		// On a retry, query the same durable operation before evaluating new telemetry.
 		// This permits recovery after the provider applied but the process lost its lease.
-		let receipt=intent.dispatched_at===null?null:await adapter.lookup(request);
-		if(!receipt){
-			const sample=await this.observe(principal,intent.queue_name);
-			const visible=await readPolicy(this.db,principal.tenantId,intent.policy_id);
-			if(!visible||visible.status==='paused')throw new AutoscalingValidationError('Policy not active.','SCALE_HELD',409);
-			const decision=computeScaleDecision(visible.payload_json,sample.telemetry,Date.now(),visible.payload_json.lastScaleAtMs,sample.maxAuthorizedWorkers);
-			if(decision.desiredWorkers!==intent.desired_workers||sample.telemetry.readyWorkers!==intent.expected_workers){
+		let receipt = intent.dispatched_at === null ? null : await adapter.lookup(request);
+		if (!receipt) {
+			const sample = await this.observe(principal, intent.queue_name);
+			const visible = await readPolicy(this.db, principal.tenantId, intent.policy_id);
+			if (!visible || visible.status === 'paused')
+				throw new AutoscalingValidationError('Policy not active.', 'SCALE_HELD', 409);
+			const decision = computeScaleDecision(
+				visible.payload_json,
+				sample.telemetry,
+				Date.now(),
+				visible.payload_json.lastScaleAtMs,
+				sample.maxAuthorizedWorkers,
+			);
+			if (
+				decision.desiredWorkers !== intent.desired_workers ||
+				sample.telemetry.readyWorkers !== intent.expected_workers
+			) {
 				// A definitively unsent intent may be superseded. An ambiguous dispatch
 				// stays queued for receipt recovery rather than risking a second operation.
-				if(intent.dispatched_at===null){
-					await this.coordinator.execute({...principal,operation:'f06.supersede',idempotencyKey:intentId,request:{intentId}},async db=>{
-						await readPolicy(db,principal.tenantId,intent.policy_id,true);
-						const canceled=await db.query(
-							`UPDATE ${intents(db)} SET status='superseded',lease_id=NULL,lease_until=NULL
+				if (intent.dispatched_at === null) {
+					await this.coordinator.execute(
+						{
+							...principal,
+							operation: 'f06.supersede',
+							idempotencyKey: intentId,
+							request: { intentId },
+						},
+						async (db) => {
+							await readPolicy(db, principal.tenantId, intent.policy_id, true);
+							const canceled = await db.query(
+								`UPDATE ${intents(db)} SET status='superseded',lease_id=NULL,lease_until=NULL
 							 WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND lease_until>clock_timestamp()
-							 AND status='queued' AND dispatched_at IS NULL RETURNING id`,[principal.tenantId,intentId,leaseId]);
-						if(canceled.rowCount!==1)throw new AutoscalingValidationError('Scale lease expired.','SCALE_LEASE_EXPIRED',409);
-						await audit(db,principal,intent.policy_id,'scale_superseded');
-						return {intentId};
-					});
-					return {status:'superseded',intentId};
+							 AND status='queued' AND dispatched_at IS NULL RETURNING id`,
+								[principal.tenantId, intentId, leaseId],
+							);
+							if (canceled.rowCount !== 1)
+								throw new AutoscalingValidationError(
+									'Scale lease expired.',
+									'SCALE_LEASE_EXPIRED',
+									409,
+								);
+							await audit(db, principal, intent.policy_id, 'scale_superseded');
+							return { intentId };
+						},
+					);
+					return { status: 'superseded', intentId };
 				}
-				return {status:'held',intentId};
+				return { status: 'held', intentId };
 			}
-			const marked=await this.db.query(`UPDATE ${intents(this.db)} SET dispatched_at=COALESCE(dispatched_at,clock_timestamp())
+			const marked = await this.db.query(
+				`UPDATE ${intents(this.db)} SET dispatched_at=COALESCE(dispatched_at,clock_timestamp())
 				WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND lease_until>clock_timestamp() AND status='queued' RETURNING id`,
-				[principal.tenantId,intentId,leaseId]);
-			if(marked.rowCount!==1)throw new AutoscalingValidationError('Scale lease expired.','SCALE_LEASE_EXPIRED',409);
-			await requireAccess(this.authorize,principal,intent.queue_name,'dispatch');
-			receipt=await adapter.apply(request);
+				[principal.tenantId, intentId, leaseId],
+			);
+			if (marked.rowCount !== 1)
+				throw new AutoscalingValidationError('Scale lease expired.', 'SCALE_LEASE_EXPIRED', 409);
+			await requireAccess(this.authorize, principal, intent.queue_name, 'dispatch');
+			receipt = await adapter.apply(request);
 		}
-		if(!receipt.applied||receipt.operationId!==intentId||receipt.tenantId!==principal.tenantId||
-			receipt.queueName!==intent.queue_name||receipt.desiredWorkers!==intent.desired_workers||
-			typeof receipt.receiptId!=='string'||!receipt.receiptId||receipt.receiptId.length>255){
-			throw new AutoscalingValidationError('Invalid scaler receipt.','SCALE_RECEIPT_INVALID',502);
+		if (
+			!receipt.applied ||
+			receipt.operationId !== intentId ||
+			receipt.tenantId !== principal.tenantId ||
+			receipt.queueName !== intent.queue_name ||
+			receipt.desiredWorkers !== intent.desired_workers ||
+			typeof receipt.receiptId !== 'string' ||
+			!receipt.receiptId ||
+			receipt.receiptId.length > 255
+		) {
+			throw new AutoscalingValidationError('Invalid scaler receipt.', 'SCALE_RECEIPT_INVALID', 502);
 		}
-		return (await this.coordinator.execute({
-			...principal,operation:'f06.receipt',idempotencyKey:intentId,request:{intentId,receiptDigest:checksum(receipt)},
-		},async db=>{
-			const policy=await readPolicy(db,principal.tenantId,intent.policy_id,true);
-			if(!policy)throw new Error('Scale policy disappeared.');
-			const applied=await db.query(
-				`UPDATE ${intents(db)} SET status='applied',receipt_digest=$4,applied_at=clock_timestamp(),lease_id=NULL,lease_until=NULL
+		return (
+			await this.coordinator.execute(
+				{
+					...principal,
+					operation: 'f06.receipt',
+					idempotencyKey: intentId,
+					request: { intentId, receiptDigest: checksum(receipt) },
+				},
+				async (db) => {
+					const policy = await readPolicy(db, principal.tenantId, intent.policy_id, true);
+					if (!policy) throw new Error('Scale policy disappeared.');
+					const applied = await db.query(
+						`UPDATE ${intents(db)} SET status='applied',receipt_digest=$4,applied_at=clock_timestamp(),lease_id=NULL,lease_until=NULL
 				 WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND lease_until>clock_timestamp() AND status='queued' RETURNING id`,
-				[principal.tenantId,intentId,leaseId,checksum(receipt)]);
-			if(applied.rowCount!==1)throw new AutoscalingValidationError('Scale lease expired.','SCALE_LEASE_EXPIRED',409);
-			const payload={...policy.payload_json,lastScaleAtMs:Date.now()};
-			await db.query(`UPDATE ${policies(db)} SET status='active',payload_json=$3::jsonb,audit_checksum=$4,version=version+1,updated_at=clock_timestamp()
-				WHERE tenant_id=$1 AND id=$2`,[principal.tenantId,policy.id,canonicalNrj8nJson(payload),checksum(payload)]);
-			await audit(db,principal,policy.id,'scale_applied');
-			return {status:'applied',intentId};
-		})).result;
+						[principal.tenantId, intentId, leaseId, checksum(receipt)],
+					);
+					if (applied.rowCount !== 1)
+						throw new AutoscalingValidationError(
+							'Scale lease expired.',
+							'SCALE_LEASE_EXPIRED',
+							409,
+						);
+					const payload = { ...policy.payload_json, lastScaleAtMs: Date.now() };
+					await db.query(
+						`UPDATE ${policies(db)} SET status='active',payload_json=$3::jsonb,audit_checksum=$4,version=version+1,updated_at=clock_timestamp()
+				WHERE tenant_id=$1 AND id=$2`,
+						[principal.tenantId, policy.id, canonicalNrj8nJson(payload), checksum(payload)],
+					);
+					await audit(db, principal, policy.id, 'scale_applied');
+					return { status: 'applied', intentId };
+				},
+			)
+		).result;
 	}
 }
 
