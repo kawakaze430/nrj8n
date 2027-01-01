@@ -79,7 +79,6 @@ export function passesLuhn(value: string) {
 }
 const patterns: Array<{ type: EntityType; regex: RegExp; check?: (match: string) => boolean }> = [
 	{ type: 'ssn', regex: /(?<!\d)\d{3}[ -]\d{2}[ -]\d{4}(?!\d)/g },
-	{ type: 'credit_card', regex: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, check: passesLuhn },
 	{
 		type: 'api_key',
 		regex:
@@ -100,9 +99,33 @@ const patterns: Array<{ type: EntityType; regex: RegExp; check?: (match: string)
 	{ type: 'phi', regex: /\b(?:MRN[- :]+\d{4,16}|ICD(?:-?10)?\s*:\s*[A-Z]\d{2}(?:\.\d{1,4})?)\b/gi },
 	{ type: 'phone', regex: /(?<!\d)(?:\+1[ -]?)?\(?\d{3}\)?[ -]\d{3}[ -]\d{4}(?!\d)/g },
 ];
+/** Evaluate bounded PAN candidates independently at digit-group starts. A
+ * rejected greedy 19-digit run can include a preceding SSN or account
+ * number, and must never consume the start of the real card. */
+function cardSpans(text: string): EntitySpan[] {
+	const spans: EntitySpan[] = [];
+	const digit = (char: string | undefined) => char !== undefined && char >= '0' && char <= '9';
+	for (let start = 0; start < text.length; start++) {
+		if (!digit(text[start]) || digit(text[start - 1])) continue;
+		let end = start;
+		let digits = 0;
+		while (end < text.length && digits < 19) {
+			if (!digit(text[end])) break;
+			end++;
+			digits++;
+			if (digits >= 13 && !digit(text[end]) && passesLuhn(text.slice(start, end))) {
+				spans.push({ start, end, type: 'credit_card' });
+				if (spans.length > 1024) throw new RangeError('DLP finding limit exceeded.');
+			}
+			if (text[end] === ' ' || text[end] === '-') end++;
+		}
+	}
+	return spans;
+}
+
 export function deterministicSpans(text: string): EntitySpan[] {
 	validText(text);
-	const found: EntitySpan[] = [];
+	const found: EntitySpan[] = cardSpans(text);
 	for (const p of patterns) {
 		for (const match of text.matchAll(p.regex)) {
 			if (p.check && !p.check(match[0])) continue;

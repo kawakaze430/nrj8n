@@ -40,12 +40,11 @@ describe('F56 encrypted DLP output and explicit token access', () => {
 		let detectorMode: 'ready' | 'outage' | 'wrong' = 'ready';
 		const authorizer: DlpAuthorizer = async (p, w, d, action) =>
 			p.tenantId === tenantId &&
-				w === workflowId &&
-				d === destinationType &&
-				((p.actorId === 'owner' &&
-					['scan', 'read_metadata', 'review', 'purge'].includes(action)) ||
-					(p.actorId === 'worker' && action === 'egress') ||
-					(p.actorId === 'reviewer' && action === 'detokenize'));
+			w === workflowId &&
+			d === destinationType &&
+			((p.actorId === 'owner' && ['scan', 'read_metadata', 'review', 'purge'].includes(action)) ||
+				(p.actorId === 'worker' && action === 'egress') ||
+				(p.actorId === 'reviewer' && action === 'detokenize'));
 		const policyProvider: DlpPolicyProvider = async (p, w, d) =>
 			p.tenantId === tenantId && w === workflowId && d === destinationType ? { ...policy } : null;
 		const key = { id: 'key-v1', key: randomBytes(32) };

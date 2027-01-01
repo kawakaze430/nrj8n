@@ -72,6 +72,15 @@ describe('F56 deterministic overlap and authenticated vault values', () => {
 		);
 		expect(tokenized.sanitized).not.toContain('demo@example.test');
 	});
+	it('does not skip a valid PAN after a preceding rejected numeric candidate', () => {
+		for (const prefix of ['000-12-3456 ', '12345 ', '000 12 3456 ', '987654321 ']) {
+			const text = prefix + '4111 1111 1111 1111 1234';
+			const ranges = FeatureModule.mergeDlpSpans(text, FeatureModule.deterministicSpans(text));
+			expect(FeatureModule.applyDlpRanges(text, ranges, null).sanitized).not.toContain('4111 1111 1111 1111');
+		}
+		const invalid = FeatureModule.deterministicSpans('4111 1111 1111 1112');
+		expect(invalid.some((range) => range.type === 'credit_card')).toBe(false);
+	});
 	it('binds encrypted data to exact tenant/workflow/destination/run/item and TTL', () => {
 		const now = Date.now(),
 			value = Buffer.from('synthetic-fixture'),

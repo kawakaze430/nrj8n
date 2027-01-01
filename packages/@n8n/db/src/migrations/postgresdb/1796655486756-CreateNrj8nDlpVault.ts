@@ -80,7 +80,7 @@ export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration {
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${runs}) OR EXISTS(SELECT 1 FROM ${values}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('DLP rollback blocked: preserve audit history.');
 		await runQuery(`DROP TABLE ${values}`);
 		await runQuery(`DROP TABLE ${runs}`);
