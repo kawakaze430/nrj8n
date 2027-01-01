@@ -1,8 +1,8 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nEdgeWebhookEvidence1796655486775 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_edge_webhook_responder_f75');
+export class CreateNrj8nEdgeWebhookEvidence1796655486775 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_edge_webhook_responder_f75');
 		await runQuery(`CREATE TABLE ${events}(
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),tenant_id TEXT NOT NULL,endpoint_id TEXT NOT NULL,region TEXT NOT NULL,
 			payload_json JSONB NOT NULL,status TEXT NOT NULL CHECK(status IN('reserved','accepted_202','dispatched')),
@@ -26,8 +26,10 @@ export class CreateNrj8nEdgeWebhookEvidence1796655486775 implements ReversibleMi
 						dispatch_receipt_json->>'tenantId'=tenant_id AND dispatch_receipt_json->>'workflowId'=payload_json->'binding'->>'workflowId' AND
 						dispatch_receipt_json->>'sequence'=receipt_json->>'sequence' AND (dispatch_receipt_json->>'durable')::boolean)))) IS TRUE)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f75_pending_region')} ON ${events}(tenant_id,region,next_attempt_at) WHERE status='reserved'`);
-		const guard=escape.functionName('nrj8n_f75_ingress_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f75_pending_region')} ON ${events}(tenant_id,region,next_attempt_at) WHERE status='reserved'`,
+		);
+		const guard = escape.functionName('nrj8n_f75_ingress_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Edge ingress history is immutable'; END IF;
 			IF (to_jsonb(NEW)-ARRAY['status','version','receipt_json','dispatch_receipt_json','lease_id','lease_until','next_attempt_at','publish_started_at','accepted_at','updated_at']) IS DISTINCT FROM
@@ -40,12 +42,17 @@ export class CreateNrj8nEdgeWebhookEvidence1796655486775 implements ReversibleMi
 				OLD.status='dispatched' THEN RAISE EXCEPTION 'Invalid edge ingress evidence transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f75_ingress_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f75_ingress_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_edge_webhook_responder_f75');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${events}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Ingress rollback blocked: preserve verified webhook history.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_edge_webhook_responder_f75');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${events}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Ingress rollback blocked: preserve verified webhook history.');
 		await runQuery(`DROP TABLE ${events}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f75_ingress_guard')}()`);
 	}
