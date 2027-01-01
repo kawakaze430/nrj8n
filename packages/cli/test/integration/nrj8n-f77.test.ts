@@ -19,7 +19,7 @@ describe('F77 actual PostgreSQL review threads and lease-bound canvas overlay', 
 	it('isolates 20 editors, allows one node lease, retains review threads and checks canonical projection', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
