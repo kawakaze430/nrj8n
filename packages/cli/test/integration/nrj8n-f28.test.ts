@@ -24,7 +24,7 @@ describe('F28 registered graph snapshot and durable enrichment intent',()=>{
 		const tenantId=randomUUID(),principal={tenantId,actorId:'actor'};
 		const prefix=Container.get(DatabaseConfig).tablePrefix;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,createRunner:()=>source.createQueryRunner(),tablePrefix:prefix});
-		const authorize:GraphAuthorizer=(actor,scope)=>Promise.resolve(actor.tenantId===tenantId&&scope.namespace==='graph');
+		const authorize:GraphAuthorizer=async(actor,scope)=>Promise.resolve(actor.tenantId===tenantId&&scope.namespace==='graph');
 		const input={graphNamespace:'graph',seedEntityId:'a',maxHops:2,rejectCycles:true,
 			entities:[{id:'a',label:'A',entityType:'person'},{id:'b',label:'B',entityType:'person'},{id:'c',label:'C',entityType:'person'}],
 			edges:[{source:'a',target:'b',relation:'knows',weight:1},{source:'b',target:'c',relation:'knows',weight:1}]};
@@ -36,10 +36,16 @@ describe('F28 registered graph snapshot and durable enrichment intent',()=>{
 		expect(new Set(results.map((result)=>result.result.graphId)).size).toBe(1);
 		await expect(createLightRagGraphTransaction(coordinator,principal,'one',{...input,maxHops:3},authorize))
 			.rejects.toMatchObject({code:'IDEMPOTENCY_PAYLOAD_CONFLICT'});
-		const runner=source.createQueryRunner();
-		try {
-			await runner.connect();
-			const db=createNrj8nQueryExecutor(runner,prefix);
+		const db=createNrj8nQueryExecutor(
+			{
+				async query(sql,params,useStructuredResult){
+					const runner=source.createQueryRunner();
+					try{return await runner.query(sql,params,useStructuredResult);}
+					finally{await runner.release();}
+				},
+			},prefix,
+		);
+		{
 			const repo=new PostgresBatch6FeatureRepository<LightRagGraphPayload>(db,'nrj8n_graph_sync_entities_f28');
 			const row=await repo.findById(tenantId,id);
 			expect(row?.payload).toMatchObject({queryMode:'local-1hop-fallback',degradedFallbackUsed:true,slaTargetMet:null,visitedEntityIds:['a','b']});
@@ -53,6 +59,6 @@ describe('F28 registered graph snapshot and durable enrichment intent',()=>{
 			expect(claims).toHaveLength(2);
 			expect(claims.every((claim)=>claim.topic==='nrj8n.r42.enrich')).toBe(true);
 			await expect(repo.deleteById(tenantId,id)).rejects.toThrow('Graph snapshot history is immutable');
-		} finally {await runner.release();}
+		}
 	});
 });
