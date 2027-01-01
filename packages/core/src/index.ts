@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { StoragePartitionService, StoragePartitionError, CreateStoragePartitionSchema, UpdateStoragePartitionSchema, AppendStorageRecordSchema, StartStorageBackupSchema, type StoragePartitionAuthority, type StorageBackupTarget } from './prod-batch-4/features/r03-f17-storage-partitioning';
+export { computeTenantShard, partitionMonth, recordMonth, storageDigest, encodeStorageManifest, verifyStorageManifest } from './prod-batch-4/features/r03-f17-storage-protocol';
