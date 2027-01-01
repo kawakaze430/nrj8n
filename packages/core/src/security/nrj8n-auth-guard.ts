@@ -58,8 +58,8 @@ export interface AuthenticatedPrincipal {
 }
 
 export class AuthGuardError extends Error {
-	public readonly statusCode: 401 | 403 | 500;
-	public readonly code: string;
+	readonly statusCode: 401 | 403 | 500;
+	readonly code: string;
 
 	constructor(statusCode: 401 | 403 | 500, code: string, message: string) {
 		super(message);
@@ -98,13 +98,19 @@ function getHeader(
 	name: string,
 ): string | undefined {
 	const lower = name.toLowerCase();
-	for (const [k, v] of Object.entries(headers)) {
-		if (k.toLowerCase() === lower) {
-			if (Array.isArray(v)) return v[0];
-			return v;
-		}
+	const matches = Object.entries(headers).filter(
+		([key, value]) => key.toLowerCase() === lower && value !== undefined,
+	);
+	if (matches.length === 0) return undefined;
+	const value = matches[0]?.[1];
+	if (matches.length !== 1 || typeof value !== 'string') {
+		throw new AuthGuardError(
+			401,
+			'AMBIGUOUS_CREDENTIALS',
+			'Multiple credential values are forbidden.',
+		);
 	}
-	return undefined;
+	return value;
 }
 
 function base64UrlEncode(input: Buffer | string): string {
@@ -153,7 +159,7 @@ export function verifyHs256Jwt(
 		);
 	}
 	const parts = token.split('.');
-	if (parts.length !== 3) {
+	if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) {
 		throw new AuthGuardError(401, 'INVALID_TOKEN_FORMAT', 'Malformed bearer token.');
 	}
 	const [headerB64, payloadB64, sigB64] = parts;
@@ -162,6 +168,9 @@ export function verifyHs256Jwt(
 		header = JSON.parse(base64UrlDecode(headerB64).toString('utf8')) as { alg?: string };
 	} catch {
 		throw new AuthGuardError(401, 'INVALID_TOKEN_HEADER', 'Unreadable bearer token header.');
+	}
+	if (header === null || typeof header !== 'object' || Array.isArray(header)) {
+		throw new AuthGuardError(401, 'INVALID_TOKEN_HEADER', 'Bearer token header must be an object.');
 	}
 	if (header.alg !== 'HS256') {
 		throw new AuthGuardError(401, 'UNSUPPORTED_TOKEN_ALG', 'Only HS256 JWT tokens are accepted.');
@@ -183,12 +192,24 @@ export function verifyHs256Jwt(
 		throw new AuthGuardError(401, 'INVALID_TOKEN_PAYLOAD', 'Unreadable bearer token payload.');
 	}
 
+	if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+		throw new AuthGuardError(
+			401,
+			'INVALID_TOKEN_PAYLOAD',
+			'Bearer token payload must be an object.',
+		);
+	}
 	if (
 		typeof payload.sub !== 'string' ||
-		payload.sub.length === 0 ||
+		payload.sub.trim().length === 0 ||
 		typeof payload.tid !== 'string' ||
-		payload.tid.length === 0 ||
-		typeof payload.exp !== 'number'
+		payload.tid.trim().length === 0 ||
+		typeof payload.exp !== 'number' ||
+		!Number.isSafeInteger(payload.exp) ||
+		(payload.iat !== undefined &&
+			(!Number.isSafeInteger(payload.iat) ||
+				payload.iat > nowEpochSeconds ||
+				payload.iat >= payload.exp))
 	) {
 		throw new AuthGuardError(401, 'INVALID_TOKEN_CLAIMS', 'Bearer token missing required claims.');
 	}
@@ -225,11 +246,13 @@ export class Nrj8nAuthGuard {
 		this.clock = config.clock ?? (() => Date.now());
 	}
 
-	public async authenticate(req: IncomingAuthRequest): Promise<AuthenticatedPrincipal> {
+	async authenticate(req: IncomingAuthRequest): Promise<AuthenticatedPrincipal> {
 		// Fail-closed: reject any spoofable client identity/role headers
 		for (const spoofHeader of SPOOFABLE_IDENTITY_HEADERS) {
-			const val = getHeader(req.headers, spoofHeader);
-			if (val !== undefined && val.trim().length > 0) {
+			const supplied = Object.entries(req.headers).some(
+				([key, value]) => key.toLowerCase() === spoofHeader && value !== undefined,
+			);
+			if (supplied) {
 				throw new AuthGuardError(
 					403,
 					'SPOOFED_IDENTITY_HEADER',
@@ -238,12 +261,22 @@ export class Nrj8nAuthGuard {
 			}
 		}
 
-		const apiKeyHeader =
-			getHeader(req.headers, 'x-n8n-api-key') ?? getHeader(req.headers, 'x-api-key');
+		const primaryApiKey = getHeader(req.headers, 'x-n8n-api-key');
+		const alternateApiKey = getHeader(req.headers, 'x-api-key');
 		const authHeader = getHeader(req.headers, 'authorization');
+		if (
+			[primaryApiKey, alternateApiKey, authHeader].filter((value) => value !== undefined).length > 1
+		) {
+			throw new AuthGuardError(
+				401,
+				'AMBIGUOUS_CREDENTIALS',
+				'Supply exactly one credential header.',
+			);
+		}
+		const apiKeyHeader = primaryApiKey ?? alternateApiKey;
 
 		if (apiKeyHeader && apiKeyHeader.trim().length > 0) {
-			return this.authenticateApiKey(apiKeyHeader.trim());
+			return await this.authenticateApiKey(apiKeyHeader.trim());
 		}
 
 		if (authHeader && /^Bearer\s+/i.test(authHeader)) {
@@ -251,7 +284,7 @@ export class Nrj8nAuthGuard {
 			if (token.length === 0) {
 				throw new AuthGuardError(401, 'MISSING_CREDENTIALS', 'Empty bearer token.');
 			}
-			return this.authenticateSessionJwt(token);
+			return await this.authenticateSessionJwt(token);
 		}
 
 		throw new AuthGuardError(
@@ -320,7 +353,7 @@ export class Nrj8nAuthGuard {
 		};
 	}
 
-	public assertPermission(principal: AuthenticatedPrincipal, requiredPermission: string): void {
+	assertPermission(principal: AuthenticatedPrincipal, requiredPermission: string): void {
 		if (principal.permissions.includes('*') || principal.permissions.includes(requiredPermission)) {
 			return;
 		}
@@ -331,7 +364,7 @@ export class Nrj8nAuthGuard {
 		);
 	}
 
-	public assertTenantMatch(principal: AuthenticatedPrincipal, resourceTenantId: string): void {
+	assertTenantMatch(principal: AuthenticatedPrincipal, resourceTenantId: string): void {
 		if (principal.tenantId !== resourceTenantId) {
 			throw new AuthGuardError(
 				403,
