@@ -37,13 +37,32 @@ describe('R03-F20 (stripe-billing) isolated branch verification', () => {
 	});
 });
 
-describe('R03-F20 strict actual provider boundaries',()=>{
-	it('rejects caller controlled cost and paid status',()=>{
-		expect(FeatureModule.CreateBillingMeterSchema.safeParse({subscriptionId:'sub_fixture',usageSource:'r38',usageEventId:'event-1',meteredUnits:45}).success).toBe(false);
-		expect(FeatureModule.UpdateBillingMeterSchema.safeParse({action:'reconcile',status:'paid'}).success).toBe(false);
-		expect(FeatureModule.previewMeterMinorUnits(1_000_000_000_000,100_000_000)).toBe('100000000000000000000');
+describe('R03-F20 strict actual provider boundaries', () => {
+	it('rejects caller controlled cost and paid status', () => {
+		expect(
+			FeatureModule.CreateBillingMeterSchema.safeParse({
+				subscriptionId: 'sub_fixture',
+				usageSource: 'r38',
+				usageEventId: 'event-1',
+				meteredUnits: 45,
+			}).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateBillingMeterSchema.safeParse({ action: 'reconcile', status: 'paid' })
+				.success,
+		).toBe(false);
+		expect(FeatureModule.previewMeterMinorUnits(1_000_000_000_000, 100_000_000)).toBe(
+			'100000000000000000000',
+		);
 	});
-	it('rejects unsigned and old webhook headers',()=>{
-		expect(FeatureModule.verifyStripeWebhookSignature(Buffer.from('fixture'),'bad',['whsec_fixture_only_not_real'],1000)).toBe(false);
+	it('rejects unsigned and old webhook headers', () => {
+		expect(
+			FeatureModule.verifyStripeWebhookSignature(
+				Buffer.from('fixture'),
+				'bad',
+				['whsec_fixture_only_not_real'],
+				1000,
+			),
+		).toBe(false);
 	});
 });

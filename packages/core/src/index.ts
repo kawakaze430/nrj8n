@@ -40,4 +40,17 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { StripeBillingService, verifyStripeWebhookSignature, parseStripeInvoiceEvidence, projectInvoice, previewMeterMinorUnits, type StripeBillingAuthority, type StripeMeterGateway, type StripePriceBinding, type StripeUsageFact, type StripeEndpointProfile, type StripeInvoiceEvidence, type InvoiceProjection } from './prod-batch-4/features/r03-f20-stripe-billing';
+export {
+	StripeBillingService,
+	verifyStripeWebhookSignature,
+	parseStripeInvoiceEvidence,
+	projectInvoice,
+	previewMeterMinorUnits,
+	type StripeBillingAuthority,
+	type StripeMeterGateway,
+	type StripePriceBinding,
+	type StripeUsageFact,
+	type StripeEndpointProfile,
+	type StripeInvoiceEvidence,
+	type InvoiceProjection,
+} from './prod-batch-4/features/r03-f20-stripe-billing';
