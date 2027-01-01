@@ -433,12 +433,7 @@ export class Nrj8nHitlApprovalController {
 			let version = typeof last === 'string' ? Number(last) : 0;
 			try {
 				for (let attempt = 0; attempt < 15 && !abort.signal.aborted; attempt += 1) {
-					const row = await authorizedApproval(
-						actorId,
-						projectId,
-						workflowId,
-						approvalId,
-					);
+					const row = await authorizedApproval(actorId, projectId, workflowId, approvalId);
 					if (!row) return;
 					const data = snapshot(row, actorId);
 					if (

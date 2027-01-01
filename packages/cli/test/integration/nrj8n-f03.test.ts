@@ -39,8 +39,8 @@ describe('F03 PostgreSQL approval transaction', () => {
 		// callback to actual project/workflow ACL and active approver membership.
 		const authorize: HitlWorkflowAuthorizer = async (_db, principal, workflowId, approvers) =>
 			principal.tenantId === tenantId &&
-				workflowId === 'owned-workflow' &&
-				approvers.every((id) => ['reviewer-a', 'reviewer-b'].includes(id));
+			workflowId === 'owned-workflow' &&
+			approvers.every((id) => ['reviewer-a', 'reviewer-b'].includes(id));
 		const input = {
 			workflowId: 'owned-workflow',
 			nodeId: 'pause-node',
