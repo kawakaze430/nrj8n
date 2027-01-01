@@ -104,7 +104,7 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 	it('mints real RS256 only with a configured authorizer, and revocation invalidates the bearer', async () => {
 		const dataSource = Container.get(DataSource);
 		if (dataSource.options.type !== 'postgres') {
-			expect(dataSource.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(dataSource.options.type);
 			return;
 		}
 		const [project, other] = await Promise.all([createTeamProject(), createTeamProject()]);
@@ -123,7 +123,7 @@ describe('F23 native R37 grant metadata and RS256 security', () => {
 				ledger: new PostgresUsageLedgerRepository(db),
 				keys: { ...pair, keyId: 'r37-test' },
 				authorizeDataset: async (caller, datasetId) =>
-					Promise.resolve(caller.tenantId === project.id && datasetId === input.datasetId),
+					caller.tenantId === project.id && datasetId === input.datasetId,
 			});
 			await expect(
 				service.create(principal, 'denied', { ...input, datasetId: 'unauthorized' }),
