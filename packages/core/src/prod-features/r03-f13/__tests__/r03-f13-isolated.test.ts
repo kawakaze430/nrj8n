@@ -3,7 +3,10 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 
-import type { FeatureStateRow, PostgresUsageLedgerRepository } from '../../../prod-batch-1/db/postgres-repository';
+import type {
+	FeatureStateRow,
+	PostgresUsageLedgerRepository,
+} from '../../../prod-batch-1/db/postgres-repository';
 import type { PostgresBatch3FeatureRepository } from '../../../prod-batch-3/db/batch3-postgres-repository';
 import * as FeatureModule from '../../../prod-batch-3/features/r03-f13-cloudevents-bridge';
 
@@ -47,8 +50,17 @@ describe('F13 safe rule and event-filter behavior', () => {
 		expect(FeatureModule.matchesBridgeFilter({ meta: { status: 'complete' } }, filter)).toBe(true);
 		expect(FeatureModule.matchesBridgeFilter({ meta: { status: 'pending' } }, filter)).toBe(false);
 		expect(FeatureModule.matchesBridgeFilter({}, filter)).toBe(false);
-		expect(FeatureModule.matchesBridgeFilter(Object.create({ status: 'complete' }), '{"path":"status","equals":"complete"}')).toBe(false);
-		for (const invalid of ['process.exit()', '{"path":"__proto__.status","equals":true}', '{"path":"constructor","equals":true}']) {
+		expect(
+			FeatureModule.matchesBridgeFilter(
+				Object.create({ status: 'complete' }),
+				'{"path":"status","equals":"complete"}',
+			),
+		).toBe(false);
+		for (const invalid of [
+			'process.exit()',
+			'{"path":"__proto__.status","equals":true}',
+			'{"path":"constructor","equals":true}',
+		]) {
 			expect(() => FeatureModule.matchesBridgeFilter({}, invalid)).toThrow();
 		}
 	});
@@ -66,8 +78,11 @@ describe('F13 safe rule and event-filter behavior', () => {
 		repo.findByIdempotencyKey.mockResolvedValue(null);
 		repo.createIdempotent.mockImplementation((params) => {
 			const row: FeatureStateRow<Payload> = {
-				...params, id: 'rule-a', version: 1,
-				createdAt: '2027-01-01T00:00:00.000Z', updatedAt: '2027-01-01T00:00:00.000Z',
+				...params,
+				id: 'rule-a',
+				version: 1,
+				createdAt: '2027-01-01T00:00:00.000Z',
+				updatedAt: '2027-01-01T00:00:00.000Z',
 			};
 			return Promise.resolve({ record: row, deduplicated: false });
 		});
@@ -79,17 +94,26 @@ describe('F13 safe rule and event-filter behavior', () => {
 		const replay = await service.create(principal, 'one', input);
 		expect(replay.deduplicated).toBe(true);
 		expect(ledger.append).toHaveBeenCalledTimes(1);
-		await expect(service.create(principal, 'one', { ...input, targetWorkflowId: 'other' }))
-			.rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(
+			service.create(principal, 'one', { ...input, targetWorkflowId: 'other' }),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 	});
 
 	it('rejects malformed or unexpected CloudEvent envelope fields', () => {
 		const valid = {
-			specversion: '1.0', id: 'event', source: '/source', type: 'workflow.completed',
-			tenantid: 'tenant-a', data: { status: 'complete' },
+			specversion: '1.0',
+			id: 'event',
+			source: '/source',
+			type: 'workflow.completed',
+			tenantid: 'tenant-a',
+			data: { status: 'complete' },
 		};
 		expect(FeatureModule.InboundBridgeEventSchema.safeParse(valid).success).toBe(true);
-		expect(FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, specversion: '0.3' }).success).toBe(false);
-		expect(FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, untrusted: true }).success).toBe(false);
+		expect(
+			FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, specversion: '0.3' }).success,
+		).toBe(false);
+		expect(
+			FeatureModule.InboundBridgeEventSchema.safeParse({ ...valid, untrusted: true }).success,
+		).toBe(false);
 	});
 });

@@ -116,7 +116,7 @@ function parseFilter(filterExpression: string) {
 		const parts = filter.path.split('.');
 		if (
 			parts.length > 8 ||
-						parts.some(
+			parts.some(
 				(part) =>
 					!/^[a-zA-Z0-9_-]+$/.test(part) ||
 					['__proto__', 'prototype', 'constructor'].includes(part),
@@ -143,7 +143,12 @@ export function matchesBridgeFilter(data: unknown, filterExpression?: string): b
 	const filter = parseFilter(filterExpression);
 	let current: unknown = data;
 	for (const part of filter.path.split('.')) {
-		if (!current || typeof current !== 'object' || Array.isArray(current) || !Object.hasOwn(current, part)) {
+		if (
+			!current ||
+			typeof current !== 'object' ||
+			Array.isArray(current) ||
+			!Object.hasOwn(current, part)
+		) {
 			return false;
 		}
 		current = (current as Record<string, unknown>)[part];
@@ -163,7 +168,11 @@ export const InboundBridgeEventSchema = z.strictObject({
 	data: z.record(z.string(), z.unknown()),
 });
 
-type TargetAuthorizer = (db: SqlQueryExecutor, tenantId: string, workflowId: string) => Promise<boolean>;
+type TargetAuthorizer = (
+	db: SqlQueryExecutor,
+	tenantId: string,
+	workflowId: string,
+) => Promise<boolean>;
 
 export class CloudEventsBridgeService {
 	private readonly repository: PostgresBatch3FeatureRepository<CloudEventsBridgePayload>;
@@ -450,7 +459,11 @@ export class CloudEventsBridgeService {
 			existing.version,
 		);
 		if (!deleted) {
-			throw new CloudEventsBridgeError(409, 'VERSION_CONFLICT', 'Bridge rule changed before removal.');
+			throw new CloudEventsBridgeError(
+				409,
+				'VERSION_CONFLICT',
+				'Bridge rule changed before removal.',
+			);
 		}
 
 		await this.ledger.append({
@@ -498,11 +511,18 @@ export async function createCloudEventsBridgeRule(
 				);
 			}
 			const service = new CloudEventsBridgeService(
-				new PostgresBatch3FeatureRepository<CloudEventsBridgePayload>(db, 'nrj8n_cloudevents_bridge_f13'),
+				new PostgresBatch3FeatureRepository<CloudEventsBridgePayload>(
+					db,
+					'nrj8n_cloudevents_bridge_f13',
+				),
 				new PostgresUsageLedgerRepository(db),
 			);
 			const created = await service.create(principal, idempotencyKey, input);
-			return { ruleId: created.record.id, status: created.record.status, version: created.record.version };
+			return {
+				ruleId: created.record.id,
+				status: created.record.status,
+				version: created.record.version,
+			};
 		},
 	);
 }
@@ -593,7 +613,8 @@ export async function enqueueCloudEventsBridgeEvent(
 			if (record.status !== 'active') {
 				throw new CloudEventsBridgeError(409, 'BRIDGE_RULE_INACTIVE', 'Bridge rule is not active.');
 			}
-			const matched = event.type === record.payload.sourceEventType &&
+			const matched =
+				event.type === record.payload.sourceEventType &&
 				matchesBridgeFilter(event.data, record.payload.filterExpression);
 			let outboxId: string | null = null;
 			if (matched) {
