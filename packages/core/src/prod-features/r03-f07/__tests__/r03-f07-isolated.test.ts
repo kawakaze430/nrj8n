@@ -38,28 +38,72 @@ describe('R03-F07 (credential-vault) isolated branch verification', () => {
 	});
 });
 
-describe('F07 tenant-bound authenticated envelope',()=>{
-	const key={id:'key-v1',key:randomBytes(32)},secret=Buffer.from('low-entropy-fixture'),binding={tenantId:'tenant-a',credentialId:'credential-a',provider:'oauth',revision:1};
-	it('authenticates all context and generates independent data keys and nonces',()=>{
-		const sealed=FeatureModule.sealCredential(secret,binding,key),second=FeatureModule.sealCredential(secret,binding,key);
-		expect(FeatureModule.openCredential(sealed,binding,key)).toEqual(secret);
+describe('F07 tenant-bound authenticated envelope', () => {
+	const key = { id: 'key-v1', key: randomBytes(32) },
+		secret = Buffer.from('low-entropy-fixture'),
+		binding = {
+			tenantId: 'tenant-a',
+			credentialId: 'credential-a',
+			provider: 'oauth',
+			revision: 1,
+		};
+	it('authenticates all context and generates independent data keys and nonces', () => {
+		const sealed = FeatureModule.sealCredential(secret, binding, key),
+			second = FeatureModule.sealCredential(secret, binding, key);
+		expect(FeatureModule.openCredential(sealed, binding, key)).toEqual(secret);
 		expect(sealed.data.ciphertext).not.toEqual(second.data.ciphertext);
 		expect(sealed.wrappedKey.ciphertext).not.toEqual(second.wrappedKey.ciphertext);
 		expect(JSON.stringify(sealed)).not.toContain(secret.toString());
-		for(const change of [{tenantId:'tenant-b'},{credentialId:'other'},{provider:'different'},{revision:2}]){
-			expect(()=>FeatureModule.openCredential(sealed,{...binding,...change},key)).toThrow();
+		for (const change of [
+			{ tenantId: 'tenant-b' },
+			{ credentialId: 'other' },
+			{ provider: 'different' },
+			{ revision: 2 },
+		]) {
+			expect(() => FeatureModule.openCredential(sealed, { ...binding, ...change }, key)).toThrow();
 		}
-		expect(()=>FeatureModule.openCredential(sealed,binding,{id:key.id,key:randomBytes(32)})).toThrow();
-		expect(()=>FeatureModule.openCredential({...sealed,data:{...sealed.data,tag:'00'.repeat(16)}},binding,key)).toThrow();
-		expect(()=>FeatureModule.openCredential({...sealed,wrappedKey:{...sealed.wrappedKey,tag:'00'.repeat(16)}},binding,key)).toThrow();
+		expect(() =>
+			FeatureModule.openCredential(sealed, binding, { id: key.id, key: randomBytes(32) }),
+		).toThrow();
+		expect(() =>
+			FeatureModule.openCredential(
+				{ ...sealed, data: { ...sealed.data, tag: '00'.repeat(16) } },
+				binding,
+				key,
+			),
+		).toThrow();
+		expect(() =>
+			FeatureModule.openCredential(
+				{ ...sealed, wrappedKey: { ...sealed.wrappedKey, tag: '00'.repeat(16) } },
+				binding,
+				key,
+			),
+		).toThrow();
 	});
-	it('uses keyed tenant-scoped idempotency identity and rejects unsupported refresh',()=>{
-		const requestKey=randomBytes(32);
-		const digest=FeatureModule.credentialRequestDigest(secret,'tenant-a','actor','create',requestKey);
-		expect(digest).toBe(FeatureModule.credentialRequestDigest(secret,'tenant-a','actor','create',requestKey));
-		expect(digest).not.toBe(FeatureModule.credentialRequestDigest(secret,'tenant-b','actor','create',requestKey));
-		expect(digest).not.toBe(FeatureModule.credentialRequestDigest(secret,'tenant-a','actor','rotate',requestKey));
-		expect(FeatureModule.UpdateCredentialVaultSchema.safeParse({action:'refresh',version:1}).success).toBe(false);
-		expect(FeatureModule.UpdateCredentialVaultSchema.safeParse({action:'rotate',version:1}).success).toBe(false);
+	it('uses keyed tenant-scoped idempotency identity and rejects unsupported refresh', () => {
+		const requestKey = randomBytes(32);
+		const digest = FeatureModule.credentialRequestDigest(
+			secret,
+			'tenant-a',
+			'actor',
+			'create',
+			requestKey,
+		);
+		expect(digest).toBe(
+			FeatureModule.credentialRequestDigest(secret, 'tenant-a', 'actor', 'create', requestKey),
+		);
+		expect(digest).not.toBe(
+			FeatureModule.credentialRequestDigest(secret, 'tenant-b', 'actor', 'create', requestKey),
+		);
+		expect(digest).not.toBe(
+			FeatureModule.credentialRequestDigest(secret, 'tenant-a', 'actor', 'rotate', requestKey),
+		);
+		expect(
+			FeatureModule.UpdateCredentialVaultSchema.safeParse({ action: 'refresh', version: 1 })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateCredentialVaultSchema.safeParse({ action: 'rotate', version: 1 }).success,
+		).toBe(false);
 	});
 });

@@ -1,8 +1,8 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nVaultCredentials1796655486707 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const table=escape.tableName('nrj8n_core_f07_state_f07');
+	async up({ escape, runQuery }: MigrationContext) {
+		const table = escape.tableName('nrj8n_core_f07_state_f07');
 		await runQuery(`CREATE TABLE ${table}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,
 			status TEXT NOT NULL CHECK(status IN ('active','revoked')),payload_json JSONB NOT NULL,
@@ -18,8 +18,10 @@ export class CreateNrj8nVaultCredentials1796655486707 implements ReversibleMigra
 				AND payload_json->'envelope' ?& ARRAY['algorithm','keyId','data','wrappedKey']
 				AND payload_json->'envelope'->>'algorithm'='AES-256-GCM'))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f07_credential_recent')} ON ${table}(tenant_id,updated_at DESC)`);
-		const guard=escape.functionName('nrj8n_f07_credential_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f07_credential_recent')} ON ${table}(tenant_id,updated_at DESC)`,
+		);
+		const guard = escape.functionName('nrj8n_f07_credential_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Credential revocation history cannot be deleted'; END IF;
@@ -32,10 +34,13 @@ export class CreateNrj8nVaultCredentials1796655486707 implements ReversibleMigra
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f07_revocation_guard')} BEFORE UPDATE OR DELETE ON ${table}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const table=escape.tableName('nrj8n_core_f07_state_f07');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Vault rollback blocked: preserve credential revocation history.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const table = escape.tableName('nrj8n_core_f07_state_f07');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Vault rollback blocked: preserve credential revocation history.');
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f07_credential_guard')}()`);
 	}
