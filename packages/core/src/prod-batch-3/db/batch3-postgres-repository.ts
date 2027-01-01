@@ -69,7 +69,7 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		this.tableName = tableName;
 	}
 
-	public async createIdempotent(params: {
+	async createIdempotent(params: {
 		tenantId: string;
 		idempotencyKey: string;
 		status: string;
@@ -111,7 +111,7 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		return { record: mapRow<TPayload>(result.rows[0]), deduplicated: false };
 	}
 
-	public async findByIdempotencyKey(
+	async findByIdempotencyKey(
 		tenantId: string,
 		idempotencyKey: string,
 	): Promise<FeatureStateRow<TPayload> | null> {
@@ -125,7 +125,7 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		return result.rows[0] ? mapRow<TPayload>(result.rows[0]) : null;
 	}
 
-	public async findById(tenantId: string, id: string): Promise<FeatureStateRow<TPayload> | null> {
+	async findById(tenantId: string, id: string): Promise<FeatureStateRow<TPayload> | null> {
 		const sql = `
 			SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
 			FROM ${this.tableName}
@@ -136,11 +136,11 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		return result.rows[0] ? mapRow<TPayload>(result.rows[0]) : null;
 	}
 
-	public async listByTenant(
+	async listByTenant(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<TPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<TPayload>>> {
 		const safeLimit = Math.min(Math.max(1, limit), 200);
 		const safeOffset = Math.max(0, offset);
 		const sql = `
@@ -158,7 +158,7 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		return result.rows.map((r) => mapRow<TPayload>(r));
 	}
 
-	public async updateWithOptimisticLock(params: {
+	async updateWithOptimisticLock(params: {
 		tenantId: string;
 		id: string;
 		expectedVersion: number;
@@ -193,7 +193,7 @@ export class PostgresBatch3FeatureRepository<TPayload = Record<string, unknown>>
 		return mapRow<TPayload>(result.rows[0]);
 	}
 
-	public async deleteById(tenantId: string, id: string): Promise<boolean> {
+	async deleteById(tenantId: string, id: string): Promise<boolean> {
 		const sql = `
 			DELETE FROM ${this.tableName}
 			WHERE tenant_id = $1 AND id = $2
