@@ -1,8 +1,9 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nResidencyExecution1796655486761 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const pins=escape.tableName('nrj8n_residency_policies_f61'),runs=escape.tableName('nrj8n_residency_executions_f61');
+export class CreateNrj8nResidencyExecution1796655486761 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const pins = escape.tableName('nrj8n_residency_policies_f61'),
+			runs = escape.tableName('nrj8n_residency_executions_f61');
 		await runQuery(`CREATE TABLE ${pins}(
 			tenant_id TEXT NOT NULL,workspace_id TEXT NOT NULL,region TEXT NOT NULL CHECK(region IN('us','eu','in')),
 			policy_generation INTEGER NOT NULL CHECK(policy_generation>0),policy_revision TEXT NOT NULL,
@@ -34,8 +35,11 @@ export class CreateNrj8nResidencyExecution1796655486761 implements ReversibleMig
 			CHECK(status<>'breach' OR cross_border_bytes>0),
 			CHECK(status<>'unverified' OR (cross_border_bytes=0 AND (unknown_bytes>0 OR audit_json->>'completeCoverage'='false')) IS TRUE)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f61_active_runs')} ON ${runs}(tenant_id,workspace_id) WHERE status IN('reserved','running')`);
-		const pinGuard=escape.functionName('nrj8n_f61_pin_guard'),runGuard=escape.functionName('nrj8n_f61_run_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f61_active_runs')} ON ${runs}(tenant_id,workspace_id) WHERE status IN('reserved','running')`,
+		);
+		const pinGuard = escape.functionName('nrj8n_f61_pin_guard'),
+			runGuard = escape.functionName('nrj8n_f61_run_guard');
 		await runQuery(`CREATE FUNCTION ${pinGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='archived' THEN RAISE EXCEPTION 'Residency policy history is immutable'; END IF;
 			IF ROW(NEW.tenant_id,NEW.workspace_id,NEW.region) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.workspace_id,OLD.region) OR NEW.version<>OLD.version+1
@@ -44,7 +48,9 @@ export class CreateNrj8nResidencyExecution1796655486761 implements ReversibleMig
 				THEN RAISE EXCEPTION 'Invalid residency policy transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f61_pin_immutable')} BEFORE UPDATE OR DELETE ON ${pins} FOR EACH ROW EXECUTE FUNCTION ${pinGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f61_pin_immutable')} BEFORE UPDATE OR DELETE ON ${pins} FOR EACH ROW EXECUTE FUNCTION ${pinGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${runGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status IN('audited','breach','unverified') THEN RAISE EXCEPTION 'Residency execution evidence is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.execution_id,NEW.workflow_id,NEW.region,NEW.policy_generation,NEW.placement_json,NEW.placement_digest,NEW.input_ref,NEW.input_digest,NEW.queue_name) IS DISTINCT FROM
@@ -53,13 +59,21 @@ export class CreateNrj8nResidencyExecution1796655486761 implements ReversibleMig
 				THEN RAISE EXCEPTION 'Invalid regional execution transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f61_run_immutable')} BEFORE UPDATE OR DELETE ON ${runs} FOR EACH ROW EXECUTE FUNCTION ${runGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f61_run_immutable')} BEFORE UPDATE OR DELETE ON ${runs} FOR EACH ROW EXECUTE FUNCTION ${runGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const pins=escape.tableName('nrj8n_residency_policies_f61'),runs=escape.tableName('nrj8n_residency_executions_f61');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${pins}) OR EXISTS(SELECT 1 FROM ${runs}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw Error('Residency rollback blocked: preserve execution and egress evidence.');
-		await runQuery(`DROP TABLE ${runs}`);await runQuery(`DROP TABLE ${pins}`);
-		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f61_run_guard')}()`);await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f61_pin_guard')}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const pins = escape.tableName('nrj8n_residency_policies_f61'),
+			runs = escape.tableName('nrj8n_residency_executions_f61');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${pins}) OR EXISTS(SELECT 1 FROM ${runs}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw Error('Residency rollback blocked: preserve execution and egress evidence.');
+		await runQuery(`DROP TABLE ${runs}`);
+		await runQuery(`DROP TABLE ${pins}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f61_run_guard')}()`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f61_pin_guard')}()`);
 	}
 }

@@ -40,5 +40,19 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { RegionPinningService,RegionPinningError,type ResidencyAuthority,type NativeRegionalExecution,type NativeResidencyPolicy } from './prod-batch-13/features/r03-f61-region-pinning';
-export { signResidencyAudit,verifyResidencyAudit,regionalQueueName,verifyRegionalAccess,type Region,type RegionalPlacement,type ResidencyAuditReceipt } from './prod-batch-13/features/r03-f61-residency-guard';
+export {
+	RegionPinningService,
+	RegionPinningError,
+	type ResidencyAuthority,
+	type NativeRegionalExecution,
+	type NativeResidencyPolicy,
+} from './prod-batch-13/features/r03-f61-region-pinning';
+export {
+	signResidencyAudit,
+	verifyResidencyAudit,
+	regionalQueueName,
+	verifyRegionalAccess,
+	type Region,
+	type RegionalPlacement,
+	type ResidencyAuditReceipt,
+} from './prod-batch-13/features/r03-f61-residency-guard';
