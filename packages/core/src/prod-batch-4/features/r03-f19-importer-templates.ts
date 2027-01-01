@@ -265,10 +265,7 @@ export class ImporterTemplateService {
 		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<ImporterTemplatePayload>> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ImporterTemplatePayload>> {
 		const record = await this.repo.findById(tenantId, id);
 		if (!record) {
 			throw new ImporterTemplateError(404, 'NOT_FOUND', `Importer template ${id} not found.`);
