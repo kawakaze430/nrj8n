@@ -46,7 +46,7 @@ export class TestBatch8PostgresExecutor extends TestPostgresSqlExecutor {
 	): Promise<SqlQueryResult<TRow>> {
 		const table = detectBatch8Table(sql);
 		if (!table) {
-			return super.query<TRow>(sql, params);
+			return await super.query<TRow>(sql, params);
 		}
 
 		const rows = this.batch8Tables.get(table) ?? [];
