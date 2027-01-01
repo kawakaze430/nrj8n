@@ -89,7 +89,8 @@ function translateError(error: unknown): never {
 		if (error.statusCode === 400) throw new BadRequestError(error.message);
 		if (error.statusCode === 403) throw new ForbiddenError(error.message);
 		if (error.statusCode === 404) throw new NotFoundError(error.message);
-		if (error.statusCode === 409) throw new ConflictError(error.message, undefined, { code: error.code });
+		if (error.statusCode === 409)
+			throw new ConflictError(error.message, undefined, { code: error.code });
 	}
 	if (error instanceof Nrj8nIdempotencyConflict) {
 		throw new ConflictError(error.message, undefined, { code: error.code });
@@ -134,9 +135,10 @@ export class Nrj8nHitlApprovalController {
 
 	private async admit(projectId: string, bucket: string, res: Response) {
 		await this.withExecutor(async (db) => {
-			const limits = bucket === 'f03:stream'
-				? { capacity: 5, refillPerSecond: 0.2 }
-				: { capacity: 60, refillPerSecond: 1 };
+			const limits =
+				bucket === 'f03:stream'
+					? { capacity: 5, refillPerSecond: 0.2 }
+					: { capacity: 60, refillPerSecond: 1 };
 			const result = await new PostgresTenantRateLimiter(db, limits).consume(projectId, bucket);
 			if (!result.allowed) {
 				res.setHeader('Retry-After', String(result.retryAfterSeconds));
@@ -197,29 +199,49 @@ export class Nrj8nHitlApprovalController {
 	}
 
 	private async loadApproval(projectId: string, id: string) {
-		return await this.withExecutor(async (db) =>
-			await new PostgresFeatureStateRepository<HitlApprovalPayload>(db, 'nrj8n_core_f03_state_f03')
-				.findById(projectId, id),
+		return await this.withExecutor(
+			async (db) =>
+				await new PostgresFeatureStateRepository<HitlApprovalPayload>(
+					db,
+					'nrj8n_core_f03_state_f03',
+				).findById(projectId, id),
 		);
 	}
 
-	private async authorizedApproval(actorId: string, projectId: string, workflowId: string, id: string) {
+	private async authorizedApproval(
+		actorId: string,
+		projectId: string,
+		workflowId: string,
+		id: string,
+	) {
 		const row = await this.loadApproval(projectId, id);
 		if (
 			!row ||
 			row.payload.workflowId !== workflowId ||
-			!(await this.hasWorkflowAccess(this.dataSource.manager, actorId, projectId, workflowId, 'read'))
-		) return null;
+			!(await this.hasWorkflowAccess(
+				this.dataSource.manager,
+				actorId,
+				projectId,
+				workflowId,
+				'read',
+			))
+		)
+			return null;
 		if (row.payload.createdBy === actorId) return row;
 		if (!row.payload.approvers.includes(actorId)) return null;
-		if (!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, [actorId]))) return null;
+		if (!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, [actorId])))
+			return null;
 		return row;
 	}
 
 	/** Coordinator's callback shares exactly the active TypeORM query runner.
 	 * The pre-check also covers cached idempotency responses. */
 	private transactionContext(
-		actorId: string, projectId: string, workflowId: string, mode: 'create' | 'read', nodeId?: string,
+		actorId: string,
+		projectId: string,
+		workflowId: string,
+		mode: 'create' | 'read',
+		nodeId?: string,
 	) {
 		let runner: ReturnType<DataSource['createQueryRunner']> | undefined;
 		const coordinator = new Nrj8nMutationCoordinator({
@@ -230,33 +252,85 @@ export class Nrj8nHitlApprovalController {
 			},
 			tablePrefix: this.databaseConfig.tablePrefix,
 		});
-		const authorize: HitlWorkflowAuthorizer = async (_db, principal, requestedWorkflowId, approvers) => {
-			if (!runner?.isTransactionActive || principal.actorId !== actorId ||
-				principal.tenantId !== projectId || requestedWorkflowId !== workflowId) return false;
-			return await this.hasWorkflowAccess(runner.manager, actorId, projectId, workflowId, mode, nodeId) &&
-				await this.validApprovers(runner.manager, projectId, workflowId, approvers);
+		const authorize: HitlWorkflowAuthorizer = async (
+			_db,
+			principal,
+			requestedWorkflowId,
+			approvers,
+		) => {
+			if (
+				!runner?.isTransactionActive ||
+				principal.actorId !== actorId ||
+				principal.tenantId !== projectId ||
+				requestedWorkflowId !== workflowId
+			)
+				return false;
+			return (
+				(await this.hasWorkflowAccess(
+					runner.manager,
+					actorId,
+					projectId,
+					workflowId,
+					mode,
+					nodeId,
+				)) && (await this.validApprovers(runner.manager, projectId, workflowId, approvers))
+			);
 		};
 		return { coordinator, authorize };
 	}
 
 	@Post('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes')
 	@ProjectScope('workflow:update')
-	async create(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('workflowId') workflowId: string) {
+	async create(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+	) {
 		await this.requireProject(req, projectId);
 		const key = readIdempotencyKey(req);
 		const parsed = CreateHitlApprovalSchema.safeParse(req.body);
-		if (!parsed.success || parsed.data.workflowId !== workflowId) throw new BadRequestError('Invalid approval request.');
+		if (!parsed.success || parsed.data.workflowId !== workflowId)
+			throw new BadRequestError('Invalid approval request.');
 		const actorId = req.user.id;
 		await this.admit(projectId, 'f03:write', res);
-		if (!(await this.hasWorkflowAccess(this.dataSource.manager, actorId, projectId, workflowId, 'create', parsed.data.nodeId))) {
+		if (
+			!(await this.hasWorkflowAccess(
+				this.dataSource.manager,
+				actorId,
+				projectId,
+				workflowId,
+				'create',
+				parsed.data.nodeId,
+			))
+		) {
 			throw new NotFoundError('Workflow or node not found.');
 		}
-		if (!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, parsed.data.approvers))) {
+		if (
+			!(await this.validApprovers(
+				this.dataSource.manager,
+				projectId,
+				workflowId,
+				parsed.data.approvers,
+			))
+		) {
 			throw new ForbiddenError('One or more approvers lack active project and workflow access.');
 		}
-		const { coordinator, authorize } = this.transactionContext(actorId, projectId, workflowId, 'create', parsed.data.nodeId);
+		const { coordinator, authorize } = this.transactionContext(
+			actorId,
+			projectId,
+			workflowId,
+			'create',
+			parsed.data.nodeId,
+		);
 		try {
-			const result = await createHitlApprovalTransaction(coordinator, { tenantId: projectId, actorId }, key, parsed.data, authorize);
+			const result = await createHitlApprovalTransaction(
+				coordinator,
+				{ tenantId: projectId, actorId },
+				key,
+				parsed.data,
+				authorize,
+			);
 			res.status(result.deduplicated ? 200 : 201);
 			return { ...result.result, deduplicated: result.deduplicated };
 		} catch (error) {
@@ -266,7 +340,13 @@ export class Nrj8nHitlApprovalController {
 
 	@Get('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId')
 	@ProjectScope('workflow:read')
-	async read(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('workflowId') workflowId: string, @Param('approvalId') approvalId: string) {
+	async read(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') approvalId: string,
+	) {
 		await this.requireProject(req, projectId);
 		await this.admit(projectId, 'f03:read', res);
 		const row = await this.authorizedApproval(req.user.id, projectId, workflowId, approvalId);
@@ -274,39 +354,72 @@ export class Nrj8nHitlApprovalController {
 		return snapshot(row, req.user.id);
 	}
 
-	@Post('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId/decision')
+	@Post(
+		'/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId/decision',
+	)
 	@ProjectScope('workflow:read')
-	async decide(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('workflowId') workflowId: string, @Param('approvalId') approvalId: string) {
+	async decide(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') approvalId: string,
+	) {
 		await this.requireProject(req, projectId);
 		const key = readIdempotencyKey(req);
 		const parsed = UpdateHitlApprovalSchema.safeParse(req.body);
 		if (!parsed.success) throw new BadRequestError('Invalid approval decision.');
 		const actorId = req.user.id;
 		const row = await this.authorizedApproval(actorId, projectId, workflowId, approvalId);
-		if (!row?.payload.approvers.includes(actorId) ||
-			!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, [actorId]))) {
+		if (
+			!row?.payload.approvers.includes(actorId) ||
+			!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, [actorId]))
+		) {
 			throw new NotFoundError('Approval not found.');
 		}
 		await this.admit(projectId, 'f03:write', res);
-		const { coordinator, authorize } = this.transactionContext(actorId, projectId, workflowId, 'read');
+		const { coordinator, authorize } = this.transactionContext(
+			actorId,
+			projectId,
+			workflowId,
+			'read',
+		);
 		try {
-			const result = await decideHitlApprovalTransaction(coordinator, { tenantId: projectId, actorId }, approvalId, key, parsed.data, authorize);
+			const result = await decideHitlApprovalTransaction(
+				coordinator,
+				{ tenantId: projectId, actorId },
+				approvalId,
+				key,
+				parsed.data,
+				authorize,
+			);
 			return { ...result.result, deduplicated: result.deduplicated };
 		} catch (error) {
 			translateError(error);
 		}
 	}
 
-	@Get('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId/progress')
+	@Get(
+		'/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId/progress',
+	)
 	@ProjectScope('workflow:read')
-	async progress(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('workflowId') workflowId: string, @Param('approvalId') approvalId: string) {
+	async progress(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') approvalId: string,
+	) {
 		await this.requireProject(req, projectId);
 		const actorId = req.user.id;
 		const first = await this.authorizedApproval(actorId, projectId, workflowId, approvalId);
 		if (!first) throw new NotFoundError('Approval not found.');
 		await this.admit(projectId, 'f03:stream', res);
 		const last = req.headers['last-event-id'];
-		if (last !== undefined && (typeof last !== 'string' || !/^\d{1,10}$/.test(last) || Number(last) > first.version)) {
+		if (
+			last !== undefined &&
+			(typeof last !== 'string' || !/^\d{1,10}$/.test(last) || Number(last) > first.version)
+		) {
 			throw new BadRequestError('Invalid progress cursor.');
 		}
 		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -320,16 +433,26 @@ export class Nrj8nHitlApprovalController {
 			let version = typeof last === 'string' ? Number(last) : 0;
 			try {
 				for (let attempt = 0; attempt < 15 && !abort.signal.aborted; attempt += 1) {
-					const row = await controller.authorizedApproval(actorId, projectId, workflowId, approvalId);
+					const row = await controller.authorizedApproval(
+						actorId,
+						projectId,
+						workflowId,
+						approvalId,
+					);
 					if (!row) return;
 					const data = snapshot(row, actorId);
-					if (row.version !== version || data.expired || ['approved','rejected'].includes(row.status)) {
+					if (
+						row.version !== version ||
+						data.expired ||
+						['approved', 'rejected'].includes(row.status)
+					) {
 						version = row.version;
 						yield `id: ${version}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`;
 					} else {
 						yield ': heartbeat\n\n';
 					}
-					if (data.expired || ['approved','rejected'].includes(row.status) || attempt === 14) return;
+					if (data.expired || ['approved', 'rejected'].includes(row.status) || attempt === 14)
+						return;
 					await sleep(1000, undefined, { signal: abort.signal });
 				}
 			} catch (error) {

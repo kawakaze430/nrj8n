@@ -24,22 +24,26 @@ export const HITL_APPROVAL_EVENT_TYPE =
 	'com.kestrel.r03.human_in_the_loop_approval_nodes.v1' as const;
 const HITL_APPROVAL_EVENT_SOURCE = '/kestrel/core/r03-f03-hitl-approvals';
 
-export const CreateHitlApprovalSchema = z.object({
-	workflowId: z.string().trim().min(1).max(255),
-	nodeId: z.string().trim().min(1).max(255),
-	title: z.string().trim().min(1).max(512),
-	requiredQuorum: z.number().int().min(1).max(20).default(1),
-	approvers: z.array(z.string().trim().min(1).max(255)).min(1).max(100),
-	expiresInSeconds: z.number().int().min(60).max(604800).default(3600),
-	metadata: z.record(z.string(), z.unknown()).optional(),
-}).strict();
+export const CreateHitlApprovalSchema = z
+	.object({
+		workflowId: z.string().trim().min(1).max(255),
+		nodeId: z.string().trim().min(1).max(255),
+		title: z.string().trim().min(1).max(512),
+		requiredQuorum: z.number().int().min(1).max(20).default(1),
+		approvers: z.array(z.string().trim().min(1).max(255)).min(1).max(100),
+		expiresInSeconds: z.number().int().min(60).max(604800).default(3600),
+		metadata: z.record(z.string(), z.unknown()).optional(),
+	})
+	.strict();
 
-export const UpdateHitlApprovalSchema = z.object({
-	version: z.number().int().min(1),
-	decision: z.enum(['approve', 'reject', 'escalate']),
-	comment: z.string().max(4096).optional(),
-	lamportClock: z.number().int().min(0).max(1_000_000_000),
-}).strict();
+export const UpdateHitlApprovalSchema = z
+	.object({
+		version: z.number().int().min(1),
+		decision: z.enum(['approve', 'reject', 'escalate']),
+		comment: z.string().max(4096).optional(),
+		lamportClock: z.number().int().min(0).max(1_000_000_000),
+	})
+	.strict();
 
 export type CreateHitlApprovalInput = z.infer<typeof CreateHitlApprovalSchema>;
 export type UpdateHitlApprovalInput = z.infer<typeof UpdateHitlApprovalSchema>;
@@ -101,9 +105,15 @@ export class HitlApprovalError extends Error {
 }
 
 function validatePrincipal(principal: HitlPrincipal) {
-	if (![principal.tenantId, principal.actorId].every((value) =>
-		typeof value === 'string' && value.trim().length > 0 &&
-		Buffer.byteLength(value, 'utf8') <= 255 && !value.includes('\0'))) {
+	if (
+		![principal.tenantId, principal.actorId].every(
+			(value) =>
+				typeof value === 'string' &&
+				value.trim().length > 0 &&
+				Buffer.byteLength(value, 'utf8') <= 255 &&
+				!value.includes('\0'),
+		)
+	) {
 		throw new HitlApprovalError('INVALID_PRINCIPAL', 'Invalid authenticated scope.', 400);
 	}
 }
@@ -139,11 +149,17 @@ export function applyHitlDecision(
 ) {
 	validatePrincipal(principal);
 	const parsed = UpdateHitlApprovalSchema.parse(raw);
-	if (existing.tenantId !== principal.tenantId || !existing.payload.approvers.includes(principal.actorId)) {
+	if (
+		existing.tenantId !== principal.tenantId ||
+		!existing.payload.approvers.includes(principal.actorId)
+	) {
 		throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
 	}
-	if (!Number.isFinite(nowMs) || !Number.isFinite(Date.parse(existing.payload.expiresAt)) ||
-		nowMs >= Date.parse(existing.payload.expiresAt)) {
+	if (
+		!Number.isFinite(nowMs) ||
+		!Number.isFinite(Date.parse(existing.payload.expiresAt)) ||
+		nowMs >= Date.parse(existing.payload.expiresAt)
+	) {
 		throw new HitlApprovalError('HITL_APPROVAL_EXPIRED', 'Approval has expired.', 409);
 	}
 	if (!['pending', 'escalated'].includes(existing.status)) {
@@ -165,9 +181,17 @@ export function applyHitlDecision(
 	};
 	const decisions = [...existing.payload.decisions, decision];
 	const rejected = decisions.some((entry) => entry.decision === 'reject');
-	const quorumMet = !rejected && decisions.filter((entry) => entry.decision === 'approve').length >= existing.payload.requiredQuorum;
-	const status: HitlApprovalStatus = rejected ? 'rejected' : quorumMet ? 'approved'
-		: decisions.some((entry) => entry.decision === 'escalate') ? 'escalated' : 'pending';
+	const quorumMet =
+		!rejected &&
+		decisions.filter((entry) => entry.decision === 'approve').length >=
+			existing.payload.requiredQuorum;
+	const status: HitlApprovalStatus = rejected
+		? 'rejected'
+		: quorumMet
+			? 'approved'
+			: decisions.some((entry) => entry.decision === 'escalate')
+				? 'escalated'
+				: 'pending';
 	const payload: HitlApprovalPayload = {
 		...existing.payload,
 		decisions,
@@ -189,19 +213,40 @@ export class HitlApprovalService {
 
 	/** This service performs DB-only operations; production callers use the transaction
 	 * wrappers below. No notification is sent before durable state commits. */
-	async create(principal: HitlPrincipal, idempotencyKey: string, raw: CreateHitlApprovalInput): Promise<CreateHitlApprovalResult> {
+	async create(
+		principal: HitlPrincipal,
+		idempotencyKey: string,
+		raw: CreateHitlApprovalInput,
+	): Promise<CreateHitlApprovalResult> {
 		validatePrincipal(principal);
-		if (!idempotencyKey.trim() || Buffer.byteLength(idempotencyKey, 'utf8') > 255 || idempotencyKey.includes('\0')) {
+		if (
+			!idempotencyKey.trim() ||
+			Buffer.byteLength(idempotencyKey, 'utf8') > 255 ||
+			idempotencyKey.includes('\0')
+		) {
 			throw new HitlApprovalError('INVALID_IDEMPOTENCY_KEY', 'Invalid idempotency key.', 400);
 		}
 		const startedAt = performance.now();
 		const { input, json } = normalizeCreate(raw);
-		const requestDigest = createHash('sha256').update(canonicalNrj8nJson({ actorId: principal.actorId, json })).digest('hex');
+		const requestDigest = createHash('sha256')
+			.update(canonicalNrj8nJson({ actorId: principal.actorId, json }))
+			.digest('hex');
 		const replay = (record: FeatureStateRow<HitlApprovalPayload>): CreateHitlApprovalResult => {
-			if (record.payload.requestDigest !== requestDigest || record.payload.createdBy !== principal.actorId) {
-				throw new HitlApprovalError('IDEMPOTENCY_PAYLOAD_CONFLICT', 'Approval key already belongs to another request.', 409);
+			if (
+				record.payload.requestDigest !== requestDigest ||
+				record.payload.createdBy !== principal.actorId
+			) {
+				throw new HitlApprovalError(
+					'IDEMPOTENCY_PAYLOAD_CONFLICT',
+					'Approval key already belongs to another request.',
+					409,
+				);
 			}
-			return { record, deduplicated: true, degradedFallbackUsed: record.payload.degradedFallbackUsed };
+			return {
+				record,
+				deduplicated: true,
+				degradedFallbackUsed: record.payload.degradedFallbackUsed,
+			};
 		};
 		const prior = await this.repo.findByIdempotencyKey(principal.tenantId, idempotencyKey);
 		if (prior) return replay(prior);
@@ -213,7 +258,12 @@ export class HitlApprovalService {
 			subject: `${input.workflowId}:${input.nodeId}`,
 			tenantId: principal.tenantId,
 			nowIso: new Date(now).toISOString(),
-			data: { workflowId: input.workflowId, nodeId: input.nodeId, requiredQuorum: input.requiredQuorum, expiresAt },
+			data: {
+				workflowId: input.workflowId,
+				nodeId: input.nodeId,
+				requiredQuorum: input.requiredQuorum,
+				expiresAt,
+			},
 		});
 		const payload: HitlApprovalPayload = {
 			workflowId: input.workflowId,
@@ -233,14 +283,25 @@ export class HitlApprovalService {
 			degradedFallbackUsed: true,
 		};
 		const { record, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId, idempotencyKey, status: 'pending', payload,
-			auditChecksum: sha256Canonical({ tenantId: principal.tenantId, idempotencyKey, status: 'pending', payload }),
+			tenantId: principal.tenantId,
+			idempotencyKey,
+			status: 'pending',
+			payload,
+			auditChecksum: sha256Canonical({
+				tenantId: principal.tenantId,
+				idempotencyKey,
+				status: 'pending',
+				payload,
+			}),
 		});
 		if (deduplicated) return replay(record);
 		await this.ledger.append({
-			tenantId: principal.tenantId, actorId: principal.actorId,
-			featureId: HITL_APPROVAL_FEATURE_ID, entityId: record.id,
-			action: 'hitl_approval.create', latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
+			tenantId: principal.tenantId,
+			actorId: principal.actorId,
+			featureId: HITL_APPROVAL_FEATURE_ID,
+			entityId: record.id,
+			action: 'hitl_approval.create',
+			latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
 		});
 		return { record, deduplicated: false, degradedFallbackUsed: true };
 	}
@@ -256,15 +317,28 @@ export class HitlApprovalService {
 	async decide(principal: HitlPrincipal, id: string, input: UpdateHitlApprovalInput) {
 		const startedAt = performance.now();
 		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+		if (!existing)
+			throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
 		const { status, payload } = applyHitlDecision(existing, principal, input);
 		const record = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId, id, expectedVersion: existing.version, status, payload,
-			auditChecksum: sha256Canonical({ tenantId: principal.tenantId, id, version: existing.version + 1, status, payload }),
+			tenantId: principal.tenantId,
+			id,
+			expectedVersion: existing.version,
+			status,
+			payload,
+			auditChecksum: sha256Canonical({
+				tenantId: principal.tenantId,
+				id,
+				version: existing.version + 1,
+				status,
+				payload,
+			}),
 		});
 		await this.ledger.append({
-			tenantId: principal.tenantId, actorId: principal.actorId,
-			featureId: HITL_APPROVAL_FEATURE_ID, entityId: id,
+			tenantId: principal.tenantId,
+			actorId: principal.actorId,
+			featureId: HITL_APPROVAL_FEATURE_ID,
+			entityId: id,
 			action: `hitl_approval.decide.${input.decision}`,
 			latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
 		});
@@ -274,68 +348,127 @@ export class HitlApprovalService {
 	async remove(principal: HitlPrincipal, id: string): Promise<boolean> {
 		const row = await this.repo.findById(principal.tenantId, id);
 		if (!row) return false;
-		throw new HitlApprovalError('HITL_APPROVAL_IMMUTABLE', 'Approval decisions and history cannot be deleted.', 409);
+		throw new HitlApprovalError(
+			'HITL_APPROVAL_IMMUTABLE',
+			'Approval decisions and history cannot be deleted.',
+			409,
+		);
 	}
 }
 
-export type HitlWorkflowAuthorizer = (db: SqlQueryExecutor, principal: HitlPrincipal, workflowId: string, approvers: readonly string[]) => Promise<boolean>;
+export type HitlWorkflowAuthorizer = (
+	db: SqlQueryExecutor,
+	principal: HitlPrincipal,
+	workflowId: string,
+	approvers: readonly string[],
+) => Promise<boolean>;
 
 export async function createHitlApprovalTransaction(
-	coordinator: Nrj8nMutationCoordinator, principal: HitlPrincipal, key: string, raw: CreateHitlApprovalInput,
+	coordinator: Nrj8nMutationCoordinator,
+	principal: HitlPrincipal,
+	key: string,
+	raw: CreateHitlApprovalInput,
 	authorize: HitlWorkflowAuthorizer,
 ) {
 	const { input, json } = normalizeCreate(raw);
-	return await coordinator.execute({
-		...principal, operation: 'nrj8n.hitl.create', idempotencyKey: key,
-		request: { normalized: json },
-	}, async (db) => {
-		if (!(await authorize(db, principal, input.workflowId, input.approvers))) {
-			throw new HitlApprovalError('WORKFLOW_TARGET_FORBIDDEN', 'Workflow or approver access denied.', 403);
-		}
-		const service = new HitlApprovalService({
-			repo: new PostgresFeatureStateRepository<HitlApprovalPayload>(db, 'nrj8n_core_f03_state_f03'),
-			ledger: new PostgresUsageLedgerRepository(db),
-		});
-		const created = await service.create(principal, key, input);
-		if (!created.deduplicated) {
-			await new PostgresNrj8nOutbox(db).enqueue({
-				tenantId: principal.tenantId, eventKey: `hitl:${created.record.id}:created`,
-				topic: 'nrj8n.hitl.approval.created',
-				payload: { approvalId: created.record.id, eventId: created.record.payload.cloudEvent.id },
+	return await coordinator.execute(
+		{
+			...principal,
+			operation: 'nrj8n.hitl.create',
+			idempotencyKey: key,
+			request: { normalized: json },
+		},
+		async (db) => {
+			if (!(await authorize(db, principal, input.workflowId, input.approvers))) {
+				throw new HitlApprovalError(
+					'WORKFLOW_TARGET_FORBIDDEN',
+					'Workflow or approver access denied.',
+					403,
+				);
+			}
+			const service = new HitlApprovalService({
+				repo: new PostgresFeatureStateRepository<HitlApprovalPayload>(
+					db,
+					'nrj8n_core_f03_state_f03',
+				),
+				ledger: new PostgresUsageLedgerRepository(db),
 			});
-		}
-		return { approvalId: created.record.id, status: created.record.status, version: created.record.version };
-	});
+			const created = await service.create(principal, key, input);
+			if (!created.deduplicated) {
+				await new PostgresNrj8nOutbox(db).enqueue({
+					tenantId: principal.tenantId,
+					eventKey: `hitl:${created.record.id}:created`,
+					topic: 'nrj8n.hitl.approval.created',
+					payload: { approvalId: created.record.id, eventId: created.record.payload.cloudEvent.id },
+				});
+			}
+			return {
+				approvalId: created.record.id,
+				status: created.record.status,
+				version: created.record.version,
+			};
+		},
+	);
 }
 
 export async function decideHitlApprovalTransaction(
-	coordinator: Nrj8nMutationCoordinator, principal: HitlPrincipal, id: string, key: string, raw: UpdateHitlApprovalInput,
+	coordinator: Nrj8nMutationCoordinator,
+	principal: HitlPrincipal,
+	id: string,
+	key: string,
+	raw: UpdateHitlApprovalInput,
 	authorize: HitlWorkflowAuthorizer,
 ) {
 	const input = UpdateHitlApprovalSchema.parse(raw);
-	return await coordinator.execute({
-		...principal, operation: 'nrj8n.hitl.decide', idempotencyKey: key,
-		request: { id, decision: input.decision, version: input.version, lamportClock: input.lamportClock,
-			...(input.comment === undefined ? {} : { comment: input.comment }) },
-	}, async (db) => {
-		const table = qualifyNrj8nTable(db, 'nrj8n_core_f03_state_f03');
-		const locked = await db.query(`SELECT id FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [principal.tenantId, id]);
-		if (locked.rowCount !== 1) throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
-		const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(db, 'nrj8n_core_f03_state_f03');
-		const existing = await repo.findById(principal.tenantId, id);
-		if (!existing || !(await authorize(db, principal, existing.payload.workflowId, [principal.actorId]))) {
-			throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
-		}
-		const service = new HitlApprovalService({
-			repo,
-			ledger: new PostgresUsageLedgerRepository(db),
-		});
-		const record = await service.decide(principal, id, input);
-		await new PostgresNrj8nOutbox(db).enqueue({
-			tenantId: principal.tenantId, eventKey: `hitl:${record.id}:v${record.version}`,
-			topic: 'nrj8n.hitl.approval.decision',
-			payload: { approvalId: record.id, status: record.status, version: record.version },
-		});
-		return { approvalId: record.id, status: record.status, version: record.version, checksum: record.auditChecksum };
-	});
+	return await coordinator.execute(
+		{
+			...principal,
+			operation: 'nrj8n.hitl.decide',
+			idempotencyKey: key,
+			request: {
+				id,
+				decision: input.decision,
+				version: input.version,
+				lamportClock: input.lamportClock,
+				...(input.comment === undefined ? {} : { comment: input.comment }),
+			},
+		},
+		async (db) => {
+			const table = qualifyNrj8nTable(db, 'nrj8n_core_f03_state_f03');
+			const locked = await db.query(
+				`SELECT id FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+				[principal.tenantId, id],
+			);
+			if (locked.rowCount !== 1)
+				throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+			const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
+				db,
+				'nrj8n_core_f03_state_f03',
+			);
+			const existing = await repo.findById(principal.tenantId, id);
+			if (
+				!existing ||
+				!(await authorize(db, principal, existing.payload.workflowId, [principal.actorId]))
+			) {
+				throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+			}
+			const service = new HitlApprovalService({
+				repo,
+				ledger: new PostgresUsageLedgerRepository(db),
+			});
+			const record = await service.decide(principal, id, input);
+			await new PostgresNrj8nOutbox(db).enqueue({
+				tenantId: principal.tenantId,
+				eventKey: `hitl:${record.id}:v${record.version}`,
+				topic: 'nrj8n.hitl.approval.decision',
+				payload: { approvalId: record.id, status: record.status, version: record.version },
+			});
+			return {
+				approvalId: record.id,
+				status: record.status,
+				version: record.version,
+				checksum: record.auditChecksum,
+			};
+		},
+	);
 }
