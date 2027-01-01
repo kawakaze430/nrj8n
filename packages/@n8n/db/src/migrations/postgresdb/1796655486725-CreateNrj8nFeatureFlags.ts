@@ -37,7 +37,7 @@ export class CreateNrj8nFeatureFlags1796655486725 implements ReversibleMigration
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${flags}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Feature flag rollback blocked: retain rollout identities.');
 		await runQuery(`DROP TABLE ${flags}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f25_flag_guard')}()`);
