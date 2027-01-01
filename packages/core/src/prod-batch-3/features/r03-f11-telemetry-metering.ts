@@ -70,7 +70,7 @@ export class TelemetryMeteringService {
 		this.otelExportFn = params.otelExportFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreateTelemetryEventInput,
@@ -151,22 +151,22 @@ export class TelemetryMeteringService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<TelemetryMeteringPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<TelemetryMeteringPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<TelemetryMeteringPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdateTelemetryEventInput,
@@ -209,7 +209,7 @@ export class TelemetryMeteringService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
