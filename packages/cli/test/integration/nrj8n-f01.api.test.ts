@@ -45,9 +45,7 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		]);
 		const project = await createTeamProject(undefined, member);
 		expect((await testServer.authlessAgent.get(route(project.id))).status).toBe(401);
-		expect(
-			(await testServer.authAgentFor(stranger).get(route(project.id))).status,
-		).toBe(403);
+		expect((await testServer.authAgentFor(stranger).get(route(project.id))).status).toBe(403);
 		const spoofed = await testServer
 			.authAgentFor(owner)
 			.get(route(project.id))
@@ -79,12 +77,14 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		expect(invalid.status).toBe(400);
 
 		const responses = await Promise.all(
-			Array.from({ length: 5 }, async () =>
-				await testServer
-					.authAgentFor(owner)
-					.post(route(project.id))
-					.set('Idempotency-Key', 'one')
-					.send(input),
+			Array.from(
+				{ length: 5 },
+				async () =>
+					await testServer
+						.authAgentFor(owner)
+						.post(route(project.id))
+						.set('Idempotency-Key', 'one')
+						.send(input),
 			),
 		);
 		expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
@@ -118,16 +118,19 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		const encryptionKeyHex = createHmac('sha256', Container.get(InstanceSettings).encryptionKey)
 			.update('nrj8n-durable-dag-v1')
 			.digest('hex');
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = dataSource.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = dataSource.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const repo = new PostgresFeatureStateRepository<DurableDagPayload>(
 				db,

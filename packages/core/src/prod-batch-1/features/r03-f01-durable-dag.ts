@@ -365,10 +365,7 @@ export class DurableDagWorkflowService {
 		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<DurableDagPayload> | null> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<DurableDagPayload> | null> {
 		return await this.repo.findById(tenantId, id);
 	}
 
@@ -534,10 +531,7 @@ export async function createDurableDagExecution(
 		},
 		async (db) => {
 			const service = new DurableDagWorkflowService({
-				repo: new PostgresFeatureStateRepository<DurableDagPayload>(
-					db,
-					'nrj8n_core_f01_state_f01',
-				),
+				repo: new PostgresFeatureStateRepository<DurableDagPayload>(db, 'nrj8n_core_f01_state_f01'),
 				ledger: new PostgresUsageLedgerRepository(db),
 				encryptionKeyHex,
 			});

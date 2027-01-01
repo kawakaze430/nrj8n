@@ -96,11 +96,7 @@ export class Nrj8nDurableDagController {
 
 	@Post('/projects/:projectId/durable-dag-workflow-runtime')
 	@ProjectScope('project:update')
-	async create(
-		req: AuthenticatedRequest,
-		res: Response,
-		@Param('projectId') projectId: string,
-	) {
+	async create(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
 		await this.requireProject(req, projectId);
 		const key = req.headers['idempotency-key'];
 		const occurrences = req.rawHeaders.filter(

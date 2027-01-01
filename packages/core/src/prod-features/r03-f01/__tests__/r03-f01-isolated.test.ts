@@ -133,9 +133,7 @@ describe('F01 durable DAG domain behavior', () => {
 		expect(service.decryptCheckpoint(result.record)).toEqual(input.initialContext);
 		expect(service.decryptDefinition(result.record)).toEqual([nodes[1], nodes[0]]);
 		expect(JSON.stringify(result.record.payload)).not.toContain('never-plaintext');
-		expect(() =>
-			service.decryptCheckpoint({ ...result.record, tenantId: 'tenant-b' }),
-		).toThrow();
+		expect(() => service.decryptCheckpoint({ ...result.record, tenantId: 'tenant-b' })).toThrow();
 		expect(() =>
 			service.decryptCheckpoint({ ...result.record, idempotencyKey: 'another-key' }),
 		).toThrow();
@@ -202,9 +200,9 @@ describe('F01 durable DAG domain behavior', () => {
 		await expect(
 			service.update(principal, b.id, { version: b.version, status: 'running' }),
 		).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
-		await expect(
-			service.remove({ tenantId: 'tenant-b', actorId: 'actor-b' }, b.id),
-		).resolves.toBe(false);
+		await expect(service.remove({ tenantId: 'tenant-b', actorId: 'actor-b' }, b.id)).resolves.toBe(
+			false,
+		);
 		expect(repo.deleteVersioned).not.toHaveBeenCalled();
 		await expect(service.remove(principal, b.id)).resolves.toBe(true);
 	});
