@@ -53,7 +53,7 @@ export interface FrozenSdkContractPayload {
 	readonly contractName: string;
 	readonly protocol: 'openapi3.1' | 'grpc-proto3' | 'cloudevents1.0';
 	readonly semver: string;
-	readonly targetLanguages: readonly ('typescript' | 'python' | 'go' | 'java')[];
+	readonly targetLanguages: ReadonlyArray<'typescript' | 'python' | 'go' | 'java'>;
 	readonly specDigestSha256: string;
 	readonly frozen: boolean;
 	readonly deprecationNotice?: string;
@@ -62,8 +62,8 @@ export interface FrozenSdkContractPayload {
 }
 
 export class FrozenSdkError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -91,7 +91,7 @@ export class FrozenSdkContractService {
 		this.publishSdkFn = params.publishSdkFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreateFrozenSdkContractInput,
@@ -171,22 +171,22 @@ export class FrozenSdkContractService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<FrozenSdkContractPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<FrozenSdkContractPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<FrozenSdkContractPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdateFrozenSdkContractInput,
@@ -229,7 +229,7 @@ export class FrozenSdkContractService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
