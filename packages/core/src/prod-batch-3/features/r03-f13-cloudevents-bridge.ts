@@ -241,10 +241,7 @@ export class CloudEventsBridgeService {
 		return await this.repository.listByTenant(normalizedTenantId, limit, offset);
 	}
 
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<CloudEventsBridgePayload>> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<CloudEventsBridgePayload>> {
 		const normalizedTenantId = assertNonEmptyString(tenantId, 'tenantId', 'INVALID_TENANT_ID');
 		const normalizedId = assertNonEmptyString(id, 'id', 'INVALID_ID');
 		const record = await this.repository.findById(normalizedTenantId, normalizedId);
