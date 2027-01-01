@@ -22,7 +22,7 @@ describe('F13 registered PostgreSQL bridge', () => {
 	it('registers a scoped rule and atomically deduplicates event identity across actors', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const [project, other] = await Promise.all([createTeamProject(), createTeamProject()]);
