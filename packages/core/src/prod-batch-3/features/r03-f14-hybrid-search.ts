@@ -1,312 +1,129 @@
-import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch3FeatureRepository } from '../db/batch3-postgres-repository';
-
-export const HYBRID_SEARCH_EVENT_TYPE =
-	'com.kestrel.r03.r24_hybrid_lexical_vector_search_adapter.v1' as const;
-
-export const HYBRID_SEARCH_FEATURE_ID = 'R03-F14' as const;
-
-export const CreateSearchIndexSchema = z.object({
-	indexName: z.string().trim().min(1).max(128),
-	documentId: z.string().trim().min(1).max(256),
-	contentText: z.string().min(1).max(16000),
-	embeddingDim: z.number().int().min(8).max(4096).default(1536),
-	lexicalWeight: z.number().min(0).max(1).default(0.5),
-	vectorWeight: z.number().min(0).max(1).default(0.5),
-});
-
-export type CreateSearchIndexInput = z.infer<typeof CreateSearchIndexSchema>;
-
-export const SearchIndexStatusSchema = z.enum([
-	'indexed',
-	'reindexing',
-	'degraded_lexical',
-	'archived',
-]);
-
-export type SearchIndexStatus = z.infer<typeof SearchIndexStatusSchema>;
-
-export const UpdateSearchIndexSchema = z.object({
-	version: z.number().int().min(1),
-	status: SearchIndexStatusSchema,
-	lexicalWeight: z.number().min(0).max(1).optional(),
-	vectorWeight: z.number().min(0).max(1).optional(),
-});
-
-export type UpdateSearchIndexInput = z.infer<typeof UpdateSearchIndexSchema>;
-
-export interface HybridSearchPrincipal {
-	tenantId: string;
-	actorId: string;
+import {z} from 'zod';
+import {randomUUID,createHash} from 'node:crypto';
+import {type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson} from '../../prod-batch-1/db/nrj8n-mutation';
+import {qualifyNrj8nTable,PostgresTenantRateLimiter,PostgresUsageLedgerRepository,type SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
+import {fuseAuthorizedRanks,computeReciprocalRankFusion,type RankedCandidate} from './r03-f14-rank-fusion';
+export const HYBRID_SEARCH_EVENT_TYPE='com.kestrel.r03.r24_hybrid_lexical_vector_search_adapter.v1' as const;
+export const HYBRID_SEARCH_FEATURE_ID='R03-F14' as const;
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Hex=z.string().regex(/^[a-f0-9]{64}$/);
+export const CreateSearchIndexSchema=z.object({indexName:Ref,documentId:Ref,revision:Ref}).strict();
+export const UpdateSearchIndexSchema=z.object({id:Hex}).strict();
+export const QueryHybridSearchSchema=z.object({indexName:Ref,query:z.string().trim().min(1).max(2048),limit:z.number().int().min(1).max(50).default(10),lexicalWeight:z.number().min(0).max(1).default(0.5),vectorWeight:z.number().min(0).max(1).default(0.5)}).strict().refine(x=>x.lexicalWeight+x.vectorWeight>0);
+export type CreateSearchIndexInput=z.infer<typeof CreateSearchIndexSchema>;
+export type UpdateSearchIndexInput=z.infer<typeof UpdateSearchIndexSchema>;
+export type HybridSearchPrincipal={tenantId:string;actorId:string};
+type Action='index'|'sync'|'query'|'read';
+type Document={tenantId:string;indexName:string;documentId:string;revision:string;contentRef:string;contentDigest:string;aclDigest:string;};
+type IndexScope={tenantId:string;indexName:string;indexRevision:string;aclGeneration:string;indexRef:string};
+type RankedResponse={state:'ranked';scope:IndexScope;requestId:string;channel:'lexical'|'vector';candidates:RankedCandidate[]}|{state:'unavailable'};
+type AuthorizedDoc=RankedCandidate&{tenantId:string;indexName:string;indexRevision:string;aclGeneration:string;contentRef:string;allowed:boolean};
+type SyncReceipt={tenantId:string;indexName:string;documentId:string;revision:string;contentDigest:string;aclDigest:string;operationId:string;receiptId:string;lexicalIndexed:boolean;vectorIndexed:boolean};
+export type HybridSearchPayload=Document;
+export type HybridSearchAuthority={
+	authorize(p:HybridSearchPrincipal,indexName:string,action:Action):Promise<boolean>;
+	/** F52 canonical, ACL-tagged committed CDC document; never index caller text. */
+	resolveDocument(p:HybridSearchPrincipal,input:CreateSearchIndexInput):Promise<Document|null>;
+	/** R24 index adapter must deduplicate stable operationId and return actual receipt. */
+	syncIndex(p:HybridSearchPrincipal,document:Document,operationId:string):Promise<SyncReceipt|null>;
+	resolveIndex(p:HybridSearchPrincipal,indexName:string):Promise<IndexScope|null>;
+	lexical(p:HybridSearchPrincipal,scope:IndexScope,requestId:string,query:string,limit:number):Promise<RankedResponse>;
+	vector(p:HybridSearchPrincipal,scope:IndexScope,requestId:string,query:string,limit:number):Promise<RankedResponse>;
+	/** Current R22 document ACL and authorized content reference, not cached
+	 * provider labels or snippets. Denied candidates are omitted from ranking. */
+	filterAuthorized(p:HybridSearchPrincipal,scope:IndexScope,candidates:RankedCandidate[]):Promise<AuthorizedDoc[]>;
+};
+type Row=Record<string,unknown>&{id:string;tenant_id:string;index_name:string;document_id:string;revision:string;document_json:Document;document_digest:string;status:'pending'|'indexed'|'degraded_lexical';version:number;receipt_json:SyncReceipt|null;};
+export class HybridSearchError extends Error{constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='HybridSearchError';}}
+const fail=(code:string,message:string,status=409)=>new HybridSearchError(status,code,message);
+const hash=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJson(v)).digest('hex');
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_hybrid_search_index_f14');
+const scope=(p:HybridSearchPrincipal)=>{Ref.parse(p.tenantId);Ref.parse(p.actorId);};
+async function access(a:HybridSearchAuthority,p:HybridSearchPrincipal,indexName:string,action:Action){scope(p);if(!await a.authorize(p,indexName,action))throw fail('SEARCH_FORBIDDEN','Search index access denied.',403);}
+async function read(db:SqlQueryExecutor,p:HybridSearchPrincipal,id:string,lock=false){return (await db.query<Row>(`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;}
+function dto(r:Row){return {id:r.id,indexName:r.index_name,documentId:r.document_id,revision:r.revision,status:r.status,version:r.version,receiptId:r.receipt_json?.receiptId??null,degradedFallbackUsed:r.status==='degraded_lexical'};}
+function checkedDocument(p:HybridSearchPrincipal,input:CreateSearchIndexInput,d:Document|null):d is Document{
+	return !!d&&d.tenantId===p.tenantId&&d.indexName===input.indexName&&d.documentId===input.documentId&&d.revision===input.revision&&Ref.safeParse(d.contentRef).success&&Hex.safeParse(d.contentDigest).success&&Hex.safeParse(d.aclDigest).success;
 }
-
-export interface HybridSearchPayload {
-	indexName: string;
-	documentId: string;
-	contentDigestSha256: string;
-	tokenCount: number;
-	embeddingDim: number;
-	lexicalWeight: number;
-	vectorWeight: number;
-	rrfBaselineScore: number;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	degradedFallbackUsed: boolean;
+function verifiedIndex(r:Row,receipt:SyncReceipt|null):receipt is SyncReceipt{
+	return !!receipt&&Object.is(receipt.lexicalIndexed,true)&&typeof receipt.vectorIndexed==='boolean'&&receipt.tenantId===r.tenant_id&&receipt.indexName===r.index_name&&receipt.documentId===r.document_id&&receipt.revision===r.revision&&
+		receipt.contentDigest===r.document_json.contentDigest&&receipt.aclDigest===r.document_json.aclDigest&&receipt.operationId===hash(['f14-sync',r.id])&&Ref.safeParse(receipt.receiptId).success;
 }
-
-export interface CreateSearchIndexResult {
-	record: FeatureStateRow<HybridSearchPayload>;
-	deduplicated: boolean;
-	degradedFallbackUsed: boolean;
+function validScope(p:HybridSearchPrincipal,indexName:string,s:IndexScope|null):s is IndexScope{
+	return !!s&&s.tenantId===p.tenantId&&s.indexName===indexName&&[s.indexRevision,s.aclGeneration,s.indexRef].every(v=>Ref.safeParse(v).success);
 }
-
-export function computeReciprocalRankFusion(
-	lexicalRank: number,
-	vectorRank: number,
-	k = 60,
-): number {
-	if (
-		!Number.isFinite(lexicalRank) ||
-		!Number.isFinite(vectorRank) ||
-		!Number.isFinite(k) ||
-		lexicalRank <= 0 ||
-		vectorRank <= 0 ||
-		k < 0
-	) {
-		throw new RangeError(
-			'Ranks must be finite positive numbers and k must be a finite non-negative number.',
-		);
-	}
-	return 1 / (k + lexicalRank) + 1 / (k + vectorRank);
+function checkRanked(s:IndexScope,id:string,channel:'lexical'|'vector',r:RankedResponse){
+	if(r.state==='unavailable')return null;
+	if(r.state!=='ranked'||r.requestId!==id||r.channel!==channel||r.scope.tenantId!==s.tenantId||r.scope.indexName!==s.indexName||r.scope.indexRevision!==s.indexRevision||r.scope.aclGeneration!==s.aclGeneration||r.scope.indexRef!==s.indexRef||!Array.isArray(r.candidates)||r.candidates.length>200)
+		throw fail('SEARCH_RESULT_SCOPE_MISMATCH','R24 search response scope or request changed.');
+	return r.candidates.map(c=>({documentId:Ref.parse(c.documentId),revision:Ref.parse(c.revision)}));
 }
-
-function countTokens(contentText: string): number {
-	const trimmed = contentText.trim();
-	if (trimmed.length === 0) {
-		return 0;
-	}
-	return trimmed.split(/\s+/).length;
+const candidateKey=(c:RankedCandidate)=>JSON.stringify([c.documentId,c.revision]);
+function authorizedDocs(s:IndexScope,candidates:RankedCandidate[],docs:AuthorizedDoc[]){
+	const ids=new Set(candidates.map(candidateKey)),result=new Map<string,AuthorizedDoc>(),documentIds=new Set<string>();
+	for(const doc of docs){const id=candidateKey(doc);if(!ids.has(id)||doc.tenantId!==s.tenantId||doc.indexName!==s.indexName||doc.indexRevision!==s.indexRevision||doc.aclGeneration!==s.aclGeneration||result.has(id)||documentIds.has(doc.documentId)||!Ref.safeParse(doc.contentRef).success||!Object.is(doc.allowed,true))throw fail('SEARCH_ACL_SCOPE_MISMATCH','Document ACL scope or identity changed.');
+		result.set(id,doc);documentIds.add(doc.documentId);}
+	return result;
 }
-
-export class HybridSearchService {
-	private readonly repo: PostgresBatch3FeatureRepository<HybridSearchPayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly vectorEmbedFn?: (text: string, dim: number) => Promise<number>;
-
-	constructor(
-		repo: PostgresBatch3FeatureRepository<HybridSearchPayload>,
-		ledger: PostgresUsageLedgerRepository,
-		circuitBreaker: SlidingWindowCircuitBreaker = new SlidingWindowCircuitBreaker(),
-		vectorEmbedFn?: (text: string, dim: number) => Promise<number>,
-	) {
-		this.repo = repo;
-		this.ledger = ledger;
-		this.circuitBreaker = circuitBreaker;
-		this.vectorEmbedFn = vectorEmbedFn;
+export class HybridSearchService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:HybridSearchAuthority){}
+	async create(p:HybridSearchPrincipal,key:string,raw:CreateSearchIndexInput){
+		const input=CreateSearchIndexSchema.parse(raw);await access(this.authority,p,input.indexName,'index');
+		const source=await this.authority.resolveDocument(p,input);
+		if(!checkedDocument(p,input,source))throw fail('SEARCH_DOCUMENT_UNVERIFIED','Committed source document not found.',403);
+		const document={tenantId:p.tenantId,...input,contentRef:source.contentRef,contentDigest:source.contentDigest,aclDigest:source.aclDigest},digest=hash(document),id=hash(['f14-document',p.tenantId,input.indexName,input.documentId,input.revision]);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f14.index',idempotencyKey:key,request:{...input,documentDigest:digest}},async db=>{
+			const ins=await db.query(`INSERT INTO ${table(db)}(id,tenant_id,index_name,document_id,revision,document_json,document_digest,status) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,'pending') ON CONFLICT(id) DO NOTHING RETURNING id`,[id,p.tenantId,input.indexName,input.documentId,input.revision,JSON.stringify(document),digest]);
+			const saved=await read(db,p,id,true);if(!saved||saved.document_digest!==digest)throw fail('SEARCH_DOCUMENT_CONFLICT','Document revision changed.');
+			if(ins.rowCount===1)await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:id,topic:'nrj8n.search.sync',payload:{id}});
+			return {id};
+		});return dto(await this.required(p,id,'read'));
 	}
-
-	async create(
-		principal: HybridSearchPrincipal,
-		idempotencyKey: string,
-		rawInput: unknown,
-	): Promise<CreateSearchIndexResult> {
-		const startedAt = Date.now();
-		const parsed = CreateSearchIndexSchema.parse(rawInput);
-		const contentDigestSha256 = sha256Canonical({
-			indexName: parsed.indexName,
-			documentId: parsed.documentId,
-			contentText: parsed.contentText,
-		});
-		const tokenCount = countTokens(parsed.contentText);
-
-		const { result: embedScore, degradedFallbackUsed } = await this.circuitBreaker.execute(
-			async () => {
-				if (this.vectorEmbedFn) {
-					return await this.vectorEmbedFn(parsed.contentText, parsed.embeddingDim);
-				}
-				return 1;
-			},
-			() => 0,
-		);
-
-		const status: SearchIndexStatus = degradedFallbackUsed ? 'degraded_lexical' : 'indexed';
-		const effectiveVectorRank = degradedFallbackUsed || embedScore <= 0 ? 1000 : 1;
-		const rrfBaselineScore = computeReciprocalRankFusion(1, effectiveVectorRank);
-
-		const cloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
-			type: HYBRID_SEARCH_EVENT_TYPE,
-			source: '/kestrel/r03/r24-hybrid-search',
-			subject: `${parsed.indexName}:${parsed.documentId}`,
-			tenantId: principal.tenantId,
-			data: {
-				indexName: parsed.indexName,
-				documentId: parsed.documentId,
-				contentDigestSha256,
-				tokenCount,
-				embeddingDim: parsed.embeddingDim,
-				lexicalWeight: parsed.lexicalWeight,
-				vectorWeight: parsed.vectorWeight,
-				rrfBaselineScore,
-				degradedFallbackUsed,
-				status,
-			},
-		});
-
-		const payload: HybridSearchPayload = {
-			indexName: parsed.indexName,
-			documentId: parsed.documentId,
-			contentDigestSha256,
-			tokenCount,
-			embeddingDim: parsed.embeddingDim,
-			lexicalWeight: parsed.lexicalWeight,
-			vectorWeight: parsed.vectorWeight,
-			rrfBaselineScore,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			status,
-			payload,
-		});
-
-		const { record, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			status,
-			payload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: HYBRID_SEARCH_FEATURE_ID,
-			entityId: record.id,
-			action: deduplicated ? 'create_deduplicated' : 'create',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return {
-			record,
-			deduplicated,
-			degradedFallbackUsed,
-		};
+	async getById(p:HybridSearchPrincipal,id:string){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)return null;await access(this.authority,p,row.index_name,'read');return dto(row);}
+	async update(p:HybridSearchPrincipal,raw:UpdateSearchIndexInput){
+		const {id}=UpdateSearchIndexSchema.parse(raw),row=await this.required(p,id,'sync');
+		if(row.status==='indexed')return dto(row);
+		const source=await this.authority.resolveDocument(p,{indexName:row.index_name,documentId:row.document_id,revision:row.revision});
+		if(!source||source.tenantId!==p.tenantId||source.contentDigest!==row.document_json.contentDigest||source.aclDigest!==row.document_json.aclDigest)throw fail('SEARCH_DOCUMENT_CHANGED','Source or ACL revision changed.');
+		const received=await this.authority.syncIndex(p,row.document_json,hash(['f14-sync',id]));
+		if(!verifiedIndex(row,received))throw fail('SEARCH_PROVIDER_PENDING','Real lexical index acknowledgement missing.',503);
+		const receipt:SyncReceipt={tenantId:received.tenantId,indexName:received.indexName,documentId:received.documentId,revision:received.revision,contentDigest:received.contentDigest,aclDigest:received.aclDigest,operationId:received.operationId,receiptId:received.receiptId,lexicalIndexed:true,vectorIndexed:received.vectorIndexed};
+		const status=receipt.vectorIndexed?'indexed':'degraded_lexical';
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f14.sync',idempotencyKey:hash([id,receipt.receiptId]),request:{id,receiptDigest:hash(receipt)}},async db=>{
+			const current=await read(db,p,id,true);if(!current)throw Error('Index record missing.');
+			if(current.status==='indexed'){if(!current.receipt_json||hash(current.receipt_json)!==hash(receipt))throw fail('SEARCH_RECEIPT_CONFLICT','Index receipt changed.');return {id};}
+			if(current.receipt_json?.receiptId===receipt.receiptId){if(hash(current.receipt_json)!==hash(receipt))throw fail('SEARCH_RECEIPT_CONFLICT','Receipt changed.');return {id};}
+			await db.query(`UPDATE ${table(db)} SET status=$3,receipt_json=$4::jsonb,version=version+1 WHERE tenant_id=$1 AND id=$2`,[p.tenantId,id,status,JSON.stringify(receipt)]);return {id};
+		});return dto(await this.required(p,id,'read'));
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<HybridSearchPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
+	async query(p:HybridSearchPrincipal,raw:z.input<typeof QueryHybridSearchSchema>){
+		const start=performance.now(),input=QueryHybridSearchSchema.parse(raw);await access(this.authority,p,input.indexName,'query');
+		const admitted=await new PostgresTenantRateLimiter(this.db,{capacity:120,refillPerSecond:20}).consume(p.tenantId,'f14:query');
+		if(!admitted.allowed)throw fail('SEARCH_RATE_LIMIT','Search quota exhausted.',429);
+		const index=await this.authority.resolveIndex(p,input.indexName);
+		if(!validScope(p,input.indexName,index))throw fail('SEARCH_INDEX_UNVERIFIED','R24 index scope unavailable.',503);
+		const requestId=randomUUID(),candidateLimit=Math.min(200,input.limit*4);
+		const [lr,vr]=await Promise.all([this.authority.lexical(p,index,requestId,input.query,candidateLimit),this.authority.vector(p,index,requestId,input.query,candidateLimit)]);
+		const lexical=checkRanked(index,requestId,'lexical',lr),vector=checkRanked(index,requestId,'vector',vr);
+		if(!lexical&&!vector)throw fail('SEARCH_PROVIDER_UNAVAILABLE','Lexical and vector search unavailable.',503);
+		const candidates=[...new Map([...(lexical??[]),...(vector??[])].map(c=>[candidateKey(c),c])).values()];
+		const docs=authorizedDocs(index,candidates,await this.authority.filterAuthorized(p,index,candidates));
+		// ACL generation must still match after authorization; never return a
+		// stale scope if index ACLs changed during the provider round trip.
+		const current=await this.authority.resolveIndex(p,input.indexName);if(!validScope(p,input.indexName,current)||hash(current)!==hash(index))throw fail('SEARCH_ACL_CHANGED','Index permission generation changed.');
+		const mode=lexical&&vector?'hybrid':lexical?'lexical_only':'vector_only';
+		const weightL=mode==='lexical_only'?1:input.lexicalWeight,weightV=mode==='vector_only'?1:input.vectorWeight;
+		const fused=fuseAuthorizedRanks(lexical??[],vector??[],[...docs.values()],input.limit,weightL,weightV);
+		const result=fused.map(c=>({...c,contentRef:docs.get(candidateKey(c))?.contentRef}));
+		const elapsedMs=Math.max(0,Math.round(performance.now()-start));
+		await new PostgresUsageLedgerRepository(this.db).append({...p,featureId:HYBRID_SEARCH_FEATURE_ID,entityId:input.indexName,action:'query_'+mode,latencyMs:elapsedMs});
+		return {mode,degradedFallbackUsed:mode!=='hybrid',results:result,elapsedMs};
 	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<HybridSearchPayload> | null> {
-		return await this.repo.findById(tenantId, id);
+	async dispatch(p:HybridSearchPrincipal){
+		scope(p);const box=new PostgresNrj8nOutbox(this.db),[event]=await box.claim(p.tenantId,1,30,'nrj8n.search.sync');
+		if(!event)return null;
+		try{const {id}=z.object({id:Hex}).strict().parse(event.payload),result=await this.update(p,{id});if(result.status==='indexed'){if(!await box.complete(p.tenantId,event.id,event.leaseId))throw fail('SEARCH_LEASE_LOST','Worker lease expired.');}else await box.retry(p.tenantId,event.id,event.leaseId,5);return result;}
+		catch(error){await box.retry(p.tenantId,event.id,event.leaseId,5);throw error;}
 	}
-
-	async update(
-		principal: HybridSearchPrincipal,
-		id: string,
-		rawInput: unknown,
-	): Promise<FeatureStateRow<HybridSearchPayload>> {
-		const startedAt = Date.now();
-		const parsed = UpdateSearchIndexSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			throw new Error(`Hybrid search index record not found: ${id}`);
-		}
-
-		const nextLexicalWeight = parsed.lexicalWeight ?? existing.payload.lexicalWeight;
-		const nextVectorWeight = parsed.vectorWeight ?? existing.payload.vectorWeight;
-		const nextDegraded =
-			parsed.status === 'degraded_lexical' ? true : existing.payload.degradedFallbackUsed;
-
-		const cloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
-			type: HYBRID_SEARCH_EVENT_TYPE,
-			source: '/kestrel/r03/r24-hybrid-search',
-			subject: `${existing.payload.indexName}:${existing.payload.documentId}`,
-			tenantId: principal.tenantId,
-			data: {
-				indexName: existing.payload.indexName,
-				documentId: existing.payload.documentId,
-				contentDigestSha256: existing.payload.contentDigestSha256,
-				tokenCount: existing.payload.tokenCount,
-				embeddingDim: existing.payload.embeddingDim,
-				lexicalWeight: nextLexicalWeight,
-				vectorWeight: nextVectorWeight,
-				rrfBaselineScore: existing.payload.rrfBaselineScore,
-				degradedFallbackUsed: nextDegraded,
-				status: parsed.status,
-			},
-		});
-
-		const updatedPayload: HybridSearchPayload = {
-			...existing.payload,
-			lexicalWeight: nextLexicalWeight,
-			vectorWeight: nextVectorWeight,
-			degradedFallbackUsed: nextDegraded,
-			cloudEvent,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: parsed.version,
-			status: parsed.status,
-			payload: updatedPayload,
-		});
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: parsed.version,
-			status: parsed.status,
-			payload: updatedPayload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: HYBRID_SEARCH_FEATURE_ID,
-			entityId: updated.id,
-			action: 'update',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return updated;
-	}
-
-	async remove(principal: HybridSearchPrincipal, id: string): Promise<boolean> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: HYBRID_SEARCH_FEATURE_ID,
-			entityId: id,
-			action: deleted ? 'delete' : 'delete_noop',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return deleted;
-	}
+	private async required(p:HybridSearchPrincipal,id:string,action:Action){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)throw fail('SEARCH_NOT_FOUND','Index record missing.',404);await access(this.authority,p,row.index_name,action);return row;}
 }
+export {computeReciprocalRankFusion};
