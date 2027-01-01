@@ -27,10 +27,10 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 			worker = { tenantId, actorId: 'worker' };
 		const authorize: QueueScaleAuthorizer = async (p, queue, action) =>
 			p.tenantId === tenantId &&
-				queue === 'work' &&
-				(p.actorId === 'owner'
-					? action !== 'dispatch'
-					: p.actorId === 'worker' && action === 'dispatch');
+			queue === 'work' &&
+			(p.actorId === 'owner'
+				? action !== 'dispatch'
+				: p.actorId === 'worker' && action === 'dispatch');
 		let available = true,
 			readyWorkers = 2,
 			queueDepth = 250,
