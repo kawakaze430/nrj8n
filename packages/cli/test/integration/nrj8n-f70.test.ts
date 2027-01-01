@@ -10,7 +10,7 @@ describe('F70 immutable source audit chain and receipt-bound WORM packet',()=>{
 	afterAll(async()=>await testDb.terminate());
 	it('appends concurrent signed events once, verifies actual Merkle range and requires durable retention/export receipt',async()=>{
 		const source=Container.get(DataSource);
-		if(source.options.type!=='postgres'){expect(source.options.type).toBe('sqlite');return;}
+		if(source.options.type!=='postgres'){expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);return;}
 		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'source-worker'},other={tenantId,actorId:'source-two'},exporterPrincipal={tenantId,actorId:'exporter'};
 		const prefix=Container.get(DatabaseConfig).tablePrefix;
 		const db=createNrj8nQueryExecutor(
