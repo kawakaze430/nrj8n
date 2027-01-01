@@ -1,8 +1,9 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_telemetry_metering_f11'),rollups=escape.tableName('nrj8n_usage_rollups_f11');
+export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_telemetry_metering_f11'),
+			rollups = escape.tableName('nrj8n_usage_rollups_f11');
 		await runQuery(`CREATE TABLE ${events}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('ingested','exported')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -25,8 +26,10 @@ export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigratio
 			units BIGINT NOT NULL CHECK(units>=0),event_count BIGINT NOT NULL CHECK(event_count>0),
 			PRIMARY KEY(tenant_id,usage_day,unit_kind,billable)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f11_usage_recent')} ON ${events}(tenant_id,usage_day,created_at)`);
-		const guard=escape.functionName('nrj8n_f11_usage_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f11_usage_recent')} ON ${events}(tenant_id,usage_day,created_at)`,
+		);
+		const guard = escape.functionName('nrj8n_f11_usage_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Canonical usage evidence is immutable'; END IF;
@@ -42,11 +45,16 @@ export class CreateNrj8nUsageEvidence1796655486711 implements ReversibleMigratio
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f11_usage_immutable')} BEFORE UPDATE OR DELETE ON ${events}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_telemetry_metering_f11'),rollups=escape.tableName('nrj8n_usage_rollups_f11');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${rollups}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Usage rollback blocked: preserve billing evidence.');
-		await runQuery(`DROP TABLE ${rollups}`);await runQuery(`DROP TABLE ${events}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_telemetry_metering_f11'),
+			rollups = escape.tableName('nrj8n_usage_rollups_f11');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${rollups}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Usage rollback blocked: preserve billing evidence.');
+		await runQuery(`DROP TABLE ${rollups}`);
+		await runQuery(`DROP TABLE ${events}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f11_usage_guard')}()`);
 	}
 }
