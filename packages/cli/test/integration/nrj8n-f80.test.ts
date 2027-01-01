@@ -22,7 +22,7 @@ describe('F80 actual budget-reserved phase receipts and independent approval', (
 	it('does not fabricate plan/shadow/promotion and preserves hard budgets and approval evidence', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
