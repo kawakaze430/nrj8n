@@ -267,6 +267,36 @@ export function mintEmbedJwt(
 
 type Verification = { valid: true; payload: EmbedJwtPayload } | { valid: false; reason: string };
 
+function validEmbedClaims(
+	payload: Record<string, unknown> | null,
+	expectedScope: EmbedScope,
+	origin: string,
+	expectedWidgets: string[],
+): payload is Record<string, unknown> & { iat: number; exp: number; jti: string } {
+	const widgets = payload?.widgets;
+	return !(
+		!payload ||
+		payload.iss !== EMBED_JWT_ISSUER ||
+		payload.aud !== EMBED_JWT_AUDIENCE ||
+		payload.sub !== expectedScope.actorId ||
+		payload.tid !== expectedScope.tenantId ||
+		payload.did !== expectedScope.dashboardName ||
+		payload.dataset !== expectedScope.datasetId ||
+		payload.gid !== expectedScope.grantId ||
+		payload.origin !== origin ||
+		!Array.isArray(widgets) ||
+		widgets.length !== expectedWidgets.length ||
+		!expectedWidgets.every((widget, index) => widget === widgets[index]) ||
+		payload.ver !== expectedScope.tokenVersion ||
+		typeof payload.jti !== 'string' ||
+		!payload.jti ||
+		typeof payload.iat !== 'number' ||
+		typeof payload.exp !== 'number' ||
+		!Number.isSafeInteger(payload.iat) ||
+		!Number.isSafeInteger(payload.exp)
+	);
+}
+
 export function verifyEmbedJwt(
 	token: string,
 	publicKeyMaterial: KeyMaterial,
@@ -317,28 +347,7 @@ export function verifyEmbedJwt(
 		return { valid: false, reason: 'INVALID_SIGNATURE' };
 	}
 	const payload = parseJsonObject(payloadBytes);
-	const widgets = payload?.widgets;
-	if (
-		!payload ||
-		payload.iss !== EMBED_JWT_ISSUER ||
-		payload.aud !== EMBED_JWT_AUDIENCE ||
-		payload.sub !== expectedScope.actorId ||
-		payload.tid !== expectedScope.tenantId ||
-		payload.did !== expectedScope.dashboardName ||
-		payload.dataset !== expectedScope.datasetId ||
-		payload.gid !== expectedScope.grantId ||
-		payload.origin !== origin ||
-		!Array.isArray(widgets) ||
-		widgets.length !== expectedWidgets.length ||
-		!expectedWidgets.every((widget, index) => widget === widgets[index]) ||
-		payload.ver !== expectedScope.tokenVersion ||
-		typeof payload.jti !== 'string' ||
-		!payload.jti ||
-		typeof payload.iat !== 'number' ||
-		typeof payload.exp !== 'number' ||
-		!Number.isSafeInteger(payload.iat) ||
-		!Number.isSafeInteger(payload.exp)
-	)
+	if (!validEmbedClaims(payload, expectedScope, origin, expectedWidgets))
 		return { valid: false, reason: 'INVALID_CLAIMS' };
 	const now = nowEpochSeconds ?? Math.floor(Date.now() / 1000);
 	if (

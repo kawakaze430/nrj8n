@@ -135,7 +135,7 @@ export class Nrj8nAnalyticsGrantController {
 		const key = this.key(req);
 		const input = CreateEmbeddedAnalyticsSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid analytics grant.');
-		await this.withAdmission(projectId, 'f23:write', res, () => Promise.resolve());
+		await this.withAdmission(projectId, 'f23:write', res, async () => undefined);
 		try {
 			const created = await createEmbeddedAnalyticsTransaction(
 				this.coordinator(),
@@ -201,7 +201,7 @@ export class Nrj8nAnalyticsGrantController {
 		const idempotencyKey = this.key(req);
 		const input = UpdateEmbeddedAnalyticsSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid grant update.');
-		await this.withAdmission(projectId, 'f23:write', res, () => Promise.resolve());
+		await this.withAdmission(projectId, 'f23:write', res, async () => undefined);
 		try {
 			const result = await this.coordinator().execute(
 				{
@@ -247,7 +247,7 @@ export class Nrj8nAnalyticsGrantController {
 		@Param('projectId') projectId: string,
 	) {
 		await this.requireProject(req, projectId);
-		await this.withAdmission(projectId, 'f23:write', res, () => Promise.resolve());
+		await this.withAdmission(projectId, 'f23:write', res, async () => undefined);
 		// No synthetic local signing secret or unverified dataset authorization.
 		throw new ServiceUnavailableError(
 			'R37 dataset authorization and RSA signing keys must be configured.',

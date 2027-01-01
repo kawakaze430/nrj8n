@@ -75,13 +75,13 @@ function setup(configured = false) {
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
-		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
+		rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const previous = rows.get(id);
-		if (previous) return Promise.resolve({ record: previous, deduplicated: true });
+		if (previous) return { record: previous, deduplicated: true };
 		const row: Row = {
 			...params,
 			id,
@@ -90,24 +90,24 @@ function setup(configured = false) {
 			updatedAt: '2027-01-01T00:00:00.000Z',
 		};
 		rows.set(id, row);
-		return Promise.resolve({ record: row, deduplicated: false });
+		return { record: row, deduplicated: false };
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
-		return Promise.resolve(row?.tenantId === tenantId ? row : null);
+		return row?.tenantId === tenantId ? row : null;
 	});
-	repo.updateWithOptimisticLock.mockImplementation((params) => {
+	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const previous = rows.get(params.id);
 		if (
 			!previous ||
 			previous.version !== params.expectedVersion ||
 			previous.tenantId !== params.tenantId
 		) {
-			return Promise.reject(new Error('VERSION_CONFLICT'));
+			throw new Error('VERSION_CONFLICT');
 		}
 		const row = { ...previous, ...params, version: previous.version + 1 };
 		rows.set(params.id, row);
-		return Promise.resolve(row);
+		return row;
 	});
 	return {
 		service: new FeatureModule.EmbeddedAnalyticsService({
@@ -116,12 +116,10 @@ function setup(configured = false) {
 			...(configured
 				? {
 						keys,
-						authorizeDataset: (caller, datasetId) =>
-							Promise.resolve(
-								caller.tenantId === scope.tenantId &&
-									caller.actorId === scope.actorId &&
-									datasetId === scope.datasetId,
-							),
+						authorizeDataset: async (caller, datasetId) =>
+							caller.tenantId === scope.tenantId &&
+							caller.actorId === scope.actorId &&
+							datasetId === scope.datasetId,
 					}
 				: {}),
 		}),
