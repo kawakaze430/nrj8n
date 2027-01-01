@@ -39,3 +39,15 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	HitlApprovalService,
+	HitlApprovalError,
+	CreateHitlApprovalSchema,
+	UpdateHitlApprovalSchema,
+	createHitlApprovalTransaction,
+	decideHitlApprovalTransaction,
+	type HitlApprovalPayload,
+	type HitlWorkflowAuthorizer,
+} from './prod-batch-1/features/r03-f03-hitl-approvals';
+export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
