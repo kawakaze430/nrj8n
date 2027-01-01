@@ -1,356 +1,84 @@
+import { createHash,createHmac,randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch4FeatureRepository } from '../db/batch4-postgres-repository';
-
-/**
- * R03-F19: Zero-Friction Importer & Interactive Templates.
- * Validates imported workflow DAGs using Kahn's topological sort algorithm,
- * persists state via parameterized PostgreSQL repositories, and records
- * tamper-evident usage ledger entries with circuit-breaker resilience.
- */
-
-export const IMPORTER_TEMPLATE_EVENT_TYPE =
-	'com.kestrel.r03.zero_friction_importer_interactive_templates.v1' as const;
-
-export const ImportNodeSchema = z.object({
-	id: z.string().trim().min(1).max(64),
-	type: z.string().trim().min(1).max(128),
-});
-
-export const ImportEdgeSchema = z.object({
-	from: z.string().trim().min(1).max(64),
-	to: z.string().trim().min(1).max(64),
-});
-
-export const CreateImporterTemplateSchema = z.object({
-	templateName: z.string().trim().min(2).max(128),
-	sourcePlatform: z.enum(['zapier', 'make', 'n8n', 'custom']),
-	nodes: z.array(ImportNodeSchema).min(1).max(200),
-	edges: z.array(ImportEdgeSchema).default([]),
-	category: z.string().trim().min(1).max(64).default('automation'),
-});
-
-export const UpdateImporterTemplateSchema = z.object({
-	version: z.number().int().min(1),
-	status: z.enum(['imported', 'published', 'archived']),
-	category: z.string().trim().min(1).max(64).optional(),
-});
-
-export class ImporterTemplateError extends Error {
-	readonly statusCode: number;
-	readonly code: string;
-
-	constructor(statusCode: number, code: string, message: string) {
-		super(message);
-		this.name = 'ImporterTemplateError';
-		this.statusCode = statusCode;
-		this.code = code;
-	}
+import { type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
+import { PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { convertWorkflowExport,buildDisabledWorkflow,validateDagAcyclicKahn,type ImportPreview,type ImportPlatform } from './r03-f19-workflow-import';
+export const IMPORTER_TEMPLATE_EVENT_TYPE='com.kestrel.r03.zero_friction_importer_interactive_templates.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Id=z.string().uuid();
+export const CreateImporterTemplateSchema=z.object({workspaceId:Ref,templateName:z.string().trim().min(2).max(128),sourcePlatform:z.enum(['n8n','make','zapier','custom']),document:z.unknown()}).strict();
+export const UpdateImporterTemplateSchema=z.object({version:z.number().int().positive(),action:z.enum(['instantiate','archive'])}).strict();
+type Principal={tenantId:string;actorId:string};
+type Draft=ReturnType<typeof buildDisabledWorkflow>;
+type Row=Record<string,unknown>&{id:string;workspace_id:string;template_name:string;source_platform:ImportPlatform;preview_json:ImportPreview;preview_digest:string;status:'preview'|'instantiated'|'archived';version:number;workflow_id:string|null;};
+export interface ImporterAuthority{
+	authorize(p:Principal,workspaceId:string,action:'import'|'read'|'instantiate'|'archive'):Promise<boolean>;
+	/** Native allowed-node registry, exact versions authorized for workspace. */
+	resolveNodeVersions(p:Principal,workspaceId:string,types:readonly string[]):Promise<Record<string,number>>;
+	/** DB-only native project/WorkflowRepository adapter, same transaction.
+	 * Import remains disabled; never execute or auto-link source credentials. */
+	createDisabledDraft(db:SqlQueryExecutor,p:Principal,workspaceId:string,draft:Draft,draftDigest:string):Promise<{workflowId:string;active:false;draftDigest:string}>;
 }
-
-export function validateDagAcyclicKahn(
-	nodes: ReadonlyArray<{ id: string }>,
-	edges: ReadonlyArray<{ from: string; to: string }>,
-): string[] {
-	const nodeIds = new Set<string>();
-	const inDegree = new Map<string, number>();
-	const adjacency = new Map<string, string[]>();
-
-	for (const node of nodes) {
-		if (nodeIds.has(node.id)) {
-			throw new ImporterTemplateError(
-				400,
-				'DUPLICATE_NODE_ID',
-				`Duplicate workflow node ID detected: ${node.id}`,
-			);
-		}
-		nodeIds.add(node.id);
-		inDegree.set(node.id, 0);
-		adjacency.set(node.id, []);
+export class ImporterTemplateError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='ImporterTemplateError';}
+}
+const fail=(code:string,message:string,status=409)=>new ImporterTemplateError(status,code,message);
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_import_previews_f19');
+const hash=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJson(v)).digest('hex');
+async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){
+	const r=(await db.query<Row>(`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0];if(!r)throw fail('IMPORT_NOT_FOUND','Import preview unavailable.',404);return r;
+}
+function dto(r:Row){return {id:r.id,workspaceId:r.workspace_id,name:r.template_name,sourcePlatform:r.source_platform,preview:{nodes:r.preview_json.nodes.map(n=>({...n})),edges:r.preview_json.edges.map(e=>({...e})),topologicalOrder:[...r.preview_json.topologicalOrder],unmappedCount:r.preview_json.unmappedCount},previewDigest:r.preview_digest,status:r.status,version:r.version,workflowId:r.workflow_id};}
+export class ImporterTemplateService{
+	private readonly requestKey:Buffer;
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:ImporterAuthority,key:Buffer){
+		if(!Buffer.isBuffer(key)||key.length!==32)throw Error('Persistent import HMAC key required.');
+		this.requestKey=Buffer.from(key);
 	}
-
-	for (const edge of edges) {
-		if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
-			throw new ImporterTemplateError(
-				400,
-				'INVALID_EDGE_REFERENCE',
-				`Edge references unknown node ID: ${edge.from} -> ${edge.to}`,
-			);
-		}
-		const neighbors = adjacency.get(edge.from);
-		if (neighbors) {
-			neighbors.push(edge.to);
-		}
-		inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
+	private async authorize(p:Principal,w:string,a:'import'|'read'|'instantiate'|'archive'){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);if(!Object.is(await this.authority.authorize(p,w,a),true))throw fail('IMPORT_ACCESS_DENIED','Import workspace access denied.',403);
 	}
-
-	const queue: string[] = [];
-	for (const node of nodes) {
-		if ((inDegree.get(node.id) ?? 0) === 0) {
-			queue.push(node.id);
-		}
+	async create(p:Principal,key:string,raw:unknown){
+		const i=CreateImporterTemplateSchema.parse(raw);await this.authorize(p,i.workspaceId,'import');
+		const json=canonicalNrj8nJson(i.document);if(Buffer.byteLength(json,'utf8')>1048576)throw fail('IMPORT_TOO_LARGE','Import file exceeds 1 MiB.',400);
+		const inputDigest=createHmac('sha256',this.requestKey).update(canonicalNrj8nJson([p.tenantId,p.actorId,i.workspaceId,i.sourcePlatform])).update(json).digest('hex');
+		const preview=convertWorkflowExport(i.sourcePlatform,JSON.parse(json)),digest=hash(preview);
+		return await this.coordinator.execute({...p,operation:'f19.preview',idempotencyKey:key,request:{workspaceId:i.workspaceId,templateName:i.templateName,sourcePlatform:i.sourcePlatform,inputDigest,previewDigest:digest}},async db=>{
+			const id=randomUUID();const inserted=await db.query<Row>(`INSERT INTO ${table(db)}(id,tenant_id,workspace_id,template_name,source_platform,preview_json,preview_digest,status)
+			 VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,'preview') RETURNING *`,[id,p.tenantId,i.workspaceId,i.templateName,i.sourcePlatform,canonicalNrj8nJson(preview),digest]);
+			const r=inserted.rows[0];if(!r)throw Error('Preview insert failed.');
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F19',entityId:id,action:'preview',latencyMs:0});
+			return dto(r);
+		});
 	}
-
-	const topologicalOrder: string[] = [];
-	let head = 0;
-	while (head < queue.length) {
-		const current = queue[head];
-		head += 1;
-		if (current === undefined) {
-			continue;
+	async getById(p:Principal,id:string){
+		Id.parse(id);const r=await read(this.db,p,id);await this.authorize(p,r.workspace_id,'read');return dto(r);
+	}
+	async update(p:Principal,id:string,key:string,raw:unknown){
+		Id.parse(id);const i=UpdateImporterTemplateSchema.parse(raw),r=await read(this.db,p,id);await this.authorize(p,r.workspace_id,i.action);
+		let draft:Draft|null=null,draftDigest:string|null=null;
+		if(i.action==='instantiate'){
+			if(r.preview_json.unmappedCount)throw fail('IMPORT_UNMAPPED','Resolve unsupported steps before native import.');
+			const types=[...new Set(r.preview_json.nodes.map(n=>n.targetType).filter((t):t is string=>!!t))];
+			const versions=await this.authority.resolveNodeVersions(p,r.workspace_id,types);
+			draft=buildDisabledWorkflow(r.preview_json,r.template_name,versions);draftDigest=hash(draft);
 		}
-		topologicalOrder.push(current);
-
-		const neighbors = adjacency.get(current) ?? [];
-		for (const neighbor of neighbors) {
-			const nextDegree = (inDegree.get(neighbor) ?? 0) - 1;
-			inDegree.set(neighbor, nextDegree);
-			if (nextDegree === 0) {
-				queue.push(neighbor);
+		return await this.coordinator.execute({...p,operation:'f19.resolve',idempotencyKey:key,request:{id,...i,draftDigest}},async db=>{
+			const current=await read(db,p,id,true);
+			if(current.status==='archived'||current.version!==i.version||hash(current.preview_json)!==current.preview_digest||current.preview_digest!==r.preview_digest)throw fail('IMPORT_VERSION_CONFLICT','Preview state changed.');
+			let workflowId=current.workflow_id;
+			if(i.action==='instantiate'){
+				if(current.status!=='preview'||!draft||!draftDigest)throw fail('IMPORT_ALREADY_INSTANTIATED','Preview already instantiated.');
+				const receipt=await this.authority.createDisabledDraft(db,p,current.workspace_id,draft,draftDigest);
+				if(!Ref.safeParse(receipt.workflowId).success||!Object.is(receipt.active,false)||receipt.draftDigest!==draftDigest)throw fail('IMPORT_DRAFT_MISMATCH','Native disabled workflow receipt invalid.');
+				workflowId=receipt.workflowId;
 			}
-		}
-	}
-
-	if (topologicalOrder.length !== nodeIds.size) {
-		throw new ImporterTemplateError(
-			400,
-			'DAG_CYCLE_DETECTED',
-			'Workflow template graph contains a cycle and cannot be topologically sorted.',
-		);
-	}
-
-	return topologicalOrder;
-}
-
-export interface ImporterTemplatePayload {
-	readonly templateName: string;
-	readonly sourcePlatform: 'zapier' | 'make' | 'n8n' | 'custom';
-	readonly category: string;
-	readonly nodeCount: number;
-	readonly edgeCount: number;
-	readonly topologicalOrder: readonly string[];
-	readonly templateDigestSha256: string;
-	readonly cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	readonly degradedFallbackUsed: boolean;
-}
-
-export class ImporterTemplateService {
-	private readonly repo: PostgresBatch4FeatureRepository<ImporterTemplatePayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly catalogSyncFn?: (name: string) => Promise<void>;
-
-	constructor(
-		repo: PostgresBatch4FeatureRepository<ImporterTemplatePayload>,
-		ledger: PostgresUsageLedgerRepository,
-		options?: {
-			circuitBreaker?: SlidingWindowCircuitBreaker;
-			catalogSyncFn?: (name: string) => Promise<void>;
-		},
-	) {
-		this.repo = repo;
-		this.ledger = ledger;
-		this.circuitBreaker = options?.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		this.catalogSyncFn = options?.catalogSyncFn;
-	}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: unknown,
-	): Promise<{ record: FeatureStateRow<ImporterTemplatePayload>; deduplicated: boolean }> {
-		const startedAt = Date.now();
-		const normalizedKey = idempotencyKey.trim();
-		if (normalizedKey.length === 0) {
-			throw new ImporterTemplateError(
-				400,
-				'INVALID_IDEMPOTENCY_KEY',
-				'Idempotency key must be a non-empty string.',
-			);
-		}
-
-		const parsed = CreateImporterTemplateSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			const details = parsed.error.issues
-				.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-				.join('; ');
-			throw new ImporterTemplateError(400, 'VALIDATION_ERROR', details);
-		}
-
-		const input = parsed.data;
-		const topologicalOrder = validateDagAcyclicKahn(input.nodes, input.edges);
-		const templateDigestSha256 = sha256Canonical({
-			templateName: input.templateName,
-			sourcePlatform: input.sourcePlatform,
-			category: input.category,
-			nodes: input.nodes,
-			edges: input.edges,
-			topologicalOrder,
+			const status=i.action==='instantiate'?'instantiated':'archived';
+			const updated=await db.query<Row>(`UPDATE ${table(db)} SET status=$3,version=version+1,workflow_id=$4 WHERE tenant_id=$1 AND id=$2 RETURNING *`,[p.tenantId,id,status,workflowId]);
+			const saved=updated.rows[0];if(!saved)throw Error('Preview update failed.');
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F19',entityId:id,action:i.action,latencyMs:0});
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f19:'+id+':'+saved.version,topic:IMPORTER_TEMPLATE_EVENT_TYPE,payload:{id,status,workflowId,previewDigest:saved.preview_digest}});
+			return dto(saved);
 		});
-
-		const syncOutcome = await this.circuitBreaker.execute(
-			async () => {
-				if (this.catalogSyncFn) {
-					await this.catalogSyncFn(input.templateName);
-				}
-				return true;
-			},
-			() => false,
-		);
-
-		const cloudEvent = buildCloudEventEnvelope<Record<string, unknown>>({
-			type: IMPORTER_TEMPLATE_EVENT_TYPE,
-			source: '/kestrel/r03/f19/importer-templates',
-			subject: input.templateName,
-			tenantId: principal.tenantId,
-			data: {
-				templateName: input.templateName,
-				sourcePlatform: input.sourcePlatform,
-				category: input.category,
-				nodeCount: input.nodes.length,
-				edgeCount: input.edges.length,
-				topologicalOrder,
-				templateDigestSha256,
-				degradedFallbackUsed: syncOutcome.degradedFallbackUsed,
-			},
-		});
-
-		const payload: ImporterTemplatePayload = {
-			templateName: input.templateName,
-			sourcePlatform: input.sourcePlatform,
-			category: input.category,
-			nodeCount: input.nodes.length,
-			edgeCount: input.edges.length,
-			topologicalOrder,
-			templateDigestSha256,
-			cloudEvent,
-			degradedFallbackUsed: syncOutcome.degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical(payload);
-		const created = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey: normalizedKey,
-			status: 'imported',
-			payload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F19',
-			entityId: created.record.id,
-			action: created.deduplicated ? 'importer_template.create_dedup' : 'importer_template.create',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return created;
-	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<ImporterTemplatePayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ImporterTemplatePayload>> {
-		const record = await this.repo.findById(tenantId, id);
-		if (!record) {
-			throw new ImporterTemplateError(404, 'NOT_FOUND', `Importer template ${id} not found.`);
-		}
-		return record;
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: unknown,
-	): Promise<FeatureStateRow<ImporterTemplatePayload>> {
-		const startedAt = Date.now();
-		const parsed = UpdateImporterTemplateSchema.safeParse(rawInput);
-		if (!parsed.success) {
-			const details = parsed.error.issues
-				.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-				.join('; ');
-			throw new ImporterTemplateError(400, 'VALIDATION_ERROR', details);
-		}
-
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			throw new ImporterTemplateError(404, 'NOT_FOUND', `Importer template ${id} not found.`);
-		}
-
-		const input = parsed.data;
-		const nextCategory = input.category ?? existing.payload.category;
-		const cloudEvent = buildCloudEventEnvelope<Record<string, unknown>>({
-			type: IMPORTER_TEMPLATE_EVENT_TYPE,
-			source: '/kestrel/r03/f19/importer-templates',
-			subject: existing.payload.templateName,
-			tenantId: principal.tenantId,
-			data: {
-				id,
-				templateName: existing.payload.templateName,
-				sourcePlatform: existing.payload.sourcePlatform,
-				category: nextCategory,
-				status: input.status,
-				version: input.version + 1,
-				templateDigestSha256: existing.payload.templateDigestSha256,
-			},
-		});
-
-		const updatedPayload: ImporterTemplatePayload = {
-			...existing.payload,
-			category: nextCategory,
-			cloudEvent,
-		};
-
-		const auditChecksum = sha256Canonical(updatedPayload);
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			status: input.status,
-			payload: updatedPayload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F19',
-			entityId: updated.id,
-			action: 'importer_template.update',
-			latencyMs: Date.now() - startedAt,
-		});
-
-		return updated;
-	}
-
-	async remove(principal: { tenantId: string; actorId: string }, id: string): Promise<boolean> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F19',
-				entityId: id,
-				action: 'importer_template.delete',
-				latencyMs: Date.now() - startedAt,
-			});
-		}
-		return deleted;
 	}
 }
+export {validateDagAcyclicKahn};
