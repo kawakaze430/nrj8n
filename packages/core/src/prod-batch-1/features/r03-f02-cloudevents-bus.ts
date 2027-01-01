@@ -205,10 +205,7 @@ export class CloudEventsBusService {
 		return updated;
 	}
 
-	async remove(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<boolean> {
+	async remove(principal: { tenantId: string; actorId: string }, id: string): Promise<boolean> {
 		const startMs = Date.now();
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
