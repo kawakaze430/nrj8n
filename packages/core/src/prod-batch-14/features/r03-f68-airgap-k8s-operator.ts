@@ -90,14 +90,14 @@ export class AirgapK8sOperatorService {
 		const startedAt = Date.now();
 		const input = CreateAirgapK8sSchema.parse(rawInput);
 
-		if (input.outboundTelemetryDisabled === false) {
+		if (!input.outboundTelemetryDisabled) {
 			throw new AirgapK8sOperatorError(
 				403,
 				'AIRGAP_OUTBOUND_TELEMETRY_FORBIDDEN',
 				'Outbound telemetry must remain disabled in air-gapped sovereign clusters.',
 			);
 		}
-		if (input.fips140TlsEnabled === false) {
+		if (!input.fips140TlsEnabled) {
 			throw new AirgapK8sOperatorError(
 				400,
 				'AIRGAP_FIPS_TLS_REQUIRED',
