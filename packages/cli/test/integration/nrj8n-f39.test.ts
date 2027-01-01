@@ -58,7 +58,7 @@ describe('F39 real PostgreSQL encrypted desktop operation store', () => {
 	it('deduplicates registration, serializes concurrent device revisions and preserves real conflict receipts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
