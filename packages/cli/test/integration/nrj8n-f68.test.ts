@@ -20,7 +20,7 @@ describe('F68 airgap plan state and verified cluster observations', () => {
 	it('generates scoped manifests, deduplicates plans and requires a current observation before ready', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -70,32 +70,26 @@ describe('F68 airgap plan state and verified cluster observations', () => {
 		let available = true,
 			profileChanged = false;
 		const authorize: AirgapAuthorizer = async (p, cluster, namespace, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					cluster === config.clusterName &&
-					namespace === config.namespace &&
-					(p.actorId === 'owner'
-						? action !== 'record_observation'
-						: p.actorId === 'observer' && action === 'record_observation'),
-			);
+			p.tenantId === tenantId &&
+				cluster === config.clusterName &&
+				namespace === config.namespace &&
+				(p.actorId === 'owner'
+					? action !== 'record_observation'
+					: p.actorId === 'observer' && action === 'record_observation');
 		const resolveProfile: AirgapProfileProvider = async (p) =>
-			Promise.resolve(
-				available && p.tenantId === tenantId
-					? {
-							...profile,
-							tlsPolicyEvidenceDigest: profileChanged
-								? 'e'.repeat(64)
-								: profile.tlsPolicyEvidenceDigest,
-						}
-					: null,
-			);
+			available && p.tenantId === tenantId
+				? {
+						...profile,
+						tlsPolicyEvidenceDigest: profileChanged
+							? 'e'.repeat(64)
+							: profile.tlsPolicyEvidenceDigest,
+					}
+				: null;
 		const receipts = new Map<string, AirgapReceipt>();
 		const readObservation: AirgapObservationProvider = async (p, uid, _op, receiptId) =>
-			Promise.resolve(
-				p.tenantId === tenantId && uid === profile.clusterUid
-					? (receipts.get(receiptId) ?? null)
-					: null,
-			);
+			p.tenantId === tenantId && uid === profile.clusterUid
+				? (receipts.get(receiptId) ?? null)
+				: null;
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
