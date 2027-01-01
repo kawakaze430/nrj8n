@@ -3,6 +3,9 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as FeatureModule from '../../../prod-batch-9/features/r03-f43-capability-credentials';
 
+import {generateKeyPairSync} from 'node:crypto';
+import {CAPABILITY_AUDIENCE,signStepCapabilityToken,verifyStepCapabilityToken} from '../../../prod-batch-9/features/r03-f43-capability-token';
+
 const repositoryRoot = resolve(__dirname, '../../../../../..');
 
 describe('R03-F43 (capability-credentials) isolated branch verification', () => {
@@ -34,5 +37,17 @@ describe('R03-F43 (capability-credentials) isolated branch verification', () => 
 		const source = readFileSync(featurePath, 'utf8');
 		expect(source).not.toMatch(/x-tenant-id|x-actor-id|x-actor-roles|x-actor-permissions/i);
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
+	});
+});
+
+describe('F43 signed scope-bound capability',()=>{
+	it('rejects expiry, adjacent node, credential, action and digest changes',()=>{
+		const keys=generateKeyPairSync('ed25519'),now=Date.now();
+		const context={tenantId:'tenant',actorId:'actor',workflowId:'workflow',executionId:'execution',stepId:'step',nodeId:'node',credentialRef:'credential',action:'stripe:read_only',inputDigest:'a'.repeat(64)};
+		const claims={...context,audience:CAPABILITY_AUDIENCE,version:1 as const,jti:'b'.repeat(64),issuedAtMs:now,expiresAtMs:now+1000,vaultKeyId:'vault',policyRevision:'rev',signerKeyId:'signer'};
+		const token=signStepCapabilityToken(claims,keys.privateKey);
+		expect(verifyStepCapabilityToken(token,context,now,keys.publicKey)).toEqual(claims);
+		for(const changed of [{...context,nodeId:'adjacent'},{...context,action:'gmail:draft_only'},{...context,credentialRef:'other'},{...context,inputDigest:'c'.repeat(64)}])expect(()=>verifyStepCapabilityToken(token,changed,now,keys.publicKey)).toThrow();
+		expect(()=>verifyStepCapabilityToken(token,context,now+1000,keys.publicKey)).toThrow();
 	});
 });
