@@ -40,4 +40,13 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { SemanticDedupService,dedupFingerprint,validateDedupPolicy,hitRateBasisPoints,type SemanticDedupAuthority,type VerifiedDedupDelivery,type DedupFingerprintKey,type DedupFingerprintPolicy } from './prod-batch-13/features/r03-f63-semantic-dedup';
+export {
+	SemanticDedupService,
+	dedupFingerprint,
+	validateDedupPolicy,
+	hitRateBasisPoints,
+	type SemanticDedupAuthority,
+	type VerifiedDedupDelivery,
+	type DedupFingerprintKey,
+	type DedupFingerprintPolicy,
+} from './prod-batch-13/features/r03-f63-semantic-dedup';

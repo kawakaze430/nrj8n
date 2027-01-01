@@ -1,8 +1,10 @@
-import type {MigrationContext,ReversibleMigration} from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const configs=escape.tableName('nrj8n_semantic_event_dedup_f63'),keys=escape.tableName('nrj8n_dedup_identities_f63'),events=escape.tableName('nrj8n_dedup_observations_f63');
+export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const configs = escape.tableName('nrj8n_semantic_event_dedup_f63'),
+			keys = escape.tableName('nrj8n_dedup_identities_f63'),
+			events = escape.tableName('nrj8n_dedup_observations_f63');
 		await runQuery(`CREATE TABLE ${configs}(
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),tenant_id TEXT NOT NULL,trigger_id TEXT NOT NULL,
 			policy_json JSONB NOT NULL,key_commitment CHAR(64) NOT NULL CHECK(key_commitment~'^[a-f0-9]{64}$'),
@@ -22,7 +24,9 @@ export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration
 			expires_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(tenant_id,trigger_id,fingerprint),
 			FOREIGN KEY(tenant_id,trigger_id) REFERENCES ${configs}(tenant_id,trigger_id)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f63_expired')} ON ${keys}(tenant_id,trigger_id,expires_at)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f63_expired')} ON ${keys}(tenant_id,trigger_id,expires_at)`,
+		);
 		await runQuery(`CREATE TABLE ${events}(
 			tenant_id TEXT NOT NULL,trigger_id TEXT NOT NULL,observation_id TEXT NOT NULL,
 			fingerprint CHAR(64) NOT NULL CHECK(fingerprint~'^[a-f0-9]{64}$'),payload_digest CHAR(64) NOT NULL CHECK(payload_digest~'^[a-f0-9]{64}$'),
@@ -31,8 +35,12 @@ export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration
 			PRIMARY KEY(tenant_id,trigger_id,observation_id),FOREIGN KEY(tenant_id,trigger_id) REFERENCES ${configs}(tenant_id,trigger_id),
 			CHECK((decision IN('accepted','duplicate'))=(admission_id IS NOT NULL))
 		)`);
-		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f63_single_admission')} ON ${events}(tenant_id,trigger_id,admission_id) WHERE decision='accepted'`);
-		const configGuard=escape.functionName('nrj8n_f63_config_guard'),keyGuard=escape.functionName('nrj8n_f63_window_guard'),eventGuard=escape.functionName('nrj8n_f63_observation_guard');
+		await runQuery(
+			`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f63_single_admission')} ON ${events}(tenant_id,trigger_id,admission_id) WHERE decision='accepted'`,
+		);
+		const configGuard = escape.functionName('nrj8n_f63_config_guard'),
+			keyGuard = escape.functionName('nrj8n_f63_window_guard'),
+			eventGuard = escape.functionName('nrj8n_f63_observation_guard');
 		await runQuery(`CREATE FUNCTION ${configGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Dedup trigger history is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.trigger_id,NEW.key_commitment,NEW.created_at) IS DISTINCT FROM ROW(OLD.id,OLD.tenant_id,OLD.trigger_id,OLD.key_commitment,OLD.created_at) OR
@@ -48,7 +56,9 @@ export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration
 			ELSE RAISE EXCEPTION 'Invalid dedup metric increment'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_config_immutable')} BEFORE UPDATE OR DELETE ON ${configs} FOR EACH ROW EXECUTE FUNCTION ${configGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_config_immutable')} BEFORE UPDATE OR DELETE ON ${configs} FOR EACH ROW EXECUTE FUNCTION ${configGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${keyGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF OLD.expires_at>clock_timestamp() THEN RAISE EXCEPTION 'Active dedup window cannot be shortened or removed'; END IF;
 			IF TG_OP='DELETE' THEN RETURN OLD; END IF;
@@ -56,15 +66,31 @@ export class CreateNrj8nDedupWindows1796655486763 implements ReversibleMigration
 				THEN RAISE EXCEPTION 'Invalid dedup window replacement'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_window_immutable')} BEFORE UPDATE OR DELETE ON ${keys} FOR EACH ROW EXECUTE FUNCTION ${keyGuard}()`);
-		await runQuery(`CREATE FUNCTION ${eventGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Dedup observation history is immutable'; END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_observation_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${eventGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_window_immutable')} BEFORE UPDATE OR DELETE ON ${keys} FOR EACH ROW EXECUTE FUNCTION ${keyGuard}()`,
+		);
+		await runQuery(
+			`CREATE FUNCTION ${eventGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Dedup observation history is immutable'; END; $$`,
+		);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f63_observation_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${eventGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const configs=escape.tableName('nrj8n_semantic_event_dedup_f63'),keys=escape.tableName('nrj8n_dedup_identities_f63'),events=escape.tableName('nrj8n_dedup_observations_f63');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${configs}) OR EXISTS(SELECT 1 FROM ${keys}) OR EXISTS(SELECT 1 FROM ${events}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Dedup rollback blocked: preserve trigger admission evidence.');
-		for(const t of [events,keys,configs])await runQuery(`DROP TABLE ${t}`);
-		for(const f of ['nrj8n_f63_observation_guard','nrj8n_f63_window_guard','nrj8n_f63_config_guard'])await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const configs = escape.tableName('nrj8n_semantic_event_dedup_f63'),
+			keys = escape.tableName('nrj8n_dedup_identities_f63'),
+			events = escape.tableName('nrj8n_dedup_observations_f63');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${configs}) OR EXISTS(SELECT 1 FROM ${keys}) OR EXISTS(SELECT 1 FROM ${events}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Dedup rollback blocked: preserve trigger admission evidence.');
+		for (const t of [events, keys, configs]) await runQuery(`DROP TABLE ${t}`);
+		for (const f of [
+			'nrj8n_f63_observation_guard',
+			'nrj8n_f63_window_guard',
+			'nrj8n_f63_config_guard',
+		])
+			await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
 	}
 }
