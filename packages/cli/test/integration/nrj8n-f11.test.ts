@@ -23,7 +23,7 @@ describe('F11 canonical signed usage and receipt-bound export', () => {
 	it('counts one signed event globally per tenant/source, rolls exact units and recovers actual export receipt', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
