@@ -72,7 +72,7 @@ export class CredentialVaultService {
 		this.oauthBrokerSyncFn = params.oauthBrokerSyncFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: z.infer<typeof CreateCredentialVaultSchema>,
@@ -144,26 +144,26 @@ export class CredentialVaultService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public decryptSecret(record: FeatureStateRow<CredentialVaultPayload>): string {
+	decryptSecret(record: FeatureStateRow<CredentialVaultPayload>): string {
 		return aes256GcmDecrypt(record.payload.encryptedSecret, this.encryptionKeyHex);
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<CredentialVaultPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<CredentialVaultPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<CredentialVaultPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: z.infer<typeof UpdateCredentialVaultSchema>,
@@ -224,7 +224,7 @@ export class CredentialVaultService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
