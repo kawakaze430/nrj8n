@@ -33,8 +33,8 @@ const APPROVED_COMMERCIAL_MODELS: Record<
 
 export class OpenWeightAiError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -186,14 +186,14 @@ export class OpenWeightAiStrategyService {
 	}
 
 	async list(tenantId: string, limit = 50): Promise<FeatureStateRow<OpenWeightAiPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit);
+		return await this.repo.listByTenant(tenantId, limit);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<OpenWeightAiPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
@@ -206,7 +206,7 @@ export class OpenWeightAiStrategyService {
 		if (!current) {
 			throw new OpenWeightAiError(404, 'STRATEGY_NOT_FOUND', `Strategy ${id} not found`);
 		}
-		return this.repo.updateWithOptimisticLock({
+		return await this.repo.updateWithOptimisticLock({
 			tenantId: principal.tenantId,
 			id,
 			expectedVersion: input.version,
@@ -219,6 +219,6 @@ export class OpenWeightAiStrategyService {
 	}
 
 	async remove(tenantId: string, id: string): Promise<boolean> {
-		return this.repo.deleteById(tenantId, id);
+		return await this.repo.deleteById(tenantId, id);
 	}
 }
