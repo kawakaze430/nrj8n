@@ -1,10 +1,10 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nDesktopSyncStore1796655486739 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const devices=escape.tableName('nrj8n_desktop_sync_state_f39');
-		const docs=escape.tableName('nrj8n_desktop_docs_f39');
-		const receipts=escape.tableName('nrj8n_desktop_receipts_f39');
+	async up({ escape, runQuery }: MigrationContext) {
+		const devices = escape.tableName('nrj8n_desktop_sync_state_f39');
+		const docs = escape.tableName('nrj8n_desktop_docs_f39');
+		const receipts = escape.tableName('nrj8n_desktop_receipts_f39');
 		await runQuery(`CREATE TABLE ${devices} (
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
 			payload JSONB NOT NULL,created_by TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -19,7 +19,9 @@ export class CreateNrj8nDesktopSyncStore1796655486739 implements ReversibleMigra
 				 (payload->>'syncStatus'='conflicts-recorded' AND (payload->>'conflictCount')::bigint>0)) AND
 				NOT(payload ?| ARRAY['coldLaunchMs','idleRamMb','slaTargetMet','keychainBacked','tlsPinSha256']))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f39_devices_recent')} ON ${devices}(tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f39_devices_recent')} ON ${devices}(tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${docs}(
 			tenant_id TEXT NOT NULL,document_id TEXT NOT NULL,revision BIGINT NOT NULL CHECK(revision BETWEEN 0 AND 9007199254740990),
 			tombstone BOOLEAN NOT NULL,encrypted_body JSONB,last_op_id TEXT,last_device_id TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -44,14 +46,16 @@ export class CreateNrj8nDesktopSyncStore1796655486739 implements ReversibleMigra
 				((status='accepted' AND server_revision=(delta_json->>'baseRevision')::bigint+1) OR
 				 (status='conflict' AND server_revision<>(delta_json->>'baseRevision')::bigint)))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f39_receipt_document')} ON ${receipts}(tenant_id,document_id,server_revision)`);
-		const receiptGuard=escape.functionName('nrj8n_f39_receipt_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f39_receipt_document')} ON ${receipts}(tenant_id,document_id,server_revision)`,
+		);
+		const receiptGuard = escape.functionName('nrj8n_f39_receipt_guard');
 		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'Desktop operation receipts are immutable'; END;
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f39_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipts}
 			FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
-		const docGuard=escape.functionName('nrj8n_f39_doc_guard');
+		const docGuard = escape.functionName('nrj8n_f39_doc_guard');
 		await runQuery(`CREATE FUNCTION ${docGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Desktop document history cannot be deleted'; END IF;
@@ -63,7 +67,7 @@ export class CreateNrj8nDesktopSyncStore1796655486739 implements ReversibleMigra
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f39_doc_immutable')} BEFORE UPDATE OR DELETE ON ${docs}
 			FOR EACH ROW EXECUTE FUNCTION ${docGuard}()`);
-		const deviceGuard=escape.functionName('nrj8n_f39_device_guard');
+		const deviceGuard = escape.functionName('nrj8n_f39_device_guard');
 		await runQuery(`CREATE FUNCTION ${deviceGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Desktop device history cannot be deleted'; END IF;
@@ -83,14 +87,19 @@ export class CreateNrj8nDesktopSyncStore1796655486739 implements ReversibleMigra
 			FOR EACH ROW EXECUTE FUNCTION ${deviceGuard}()`);
 	}
 
-	async down({escape,runQuery}:MigrationContext){
-		const devices=escape.tableName('nrj8n_desktop_sync_state_f39');
-		const docs=escape.tableName('nrj8n_desktop_docs_f39');
-		const receipts=escape.tableName('nrj8n_desktop_receipts_f39');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${devices}) OR
+	async down({ escape, runQuery }: MigrationContext) {
+		const devices = escape.tableName('nrj8n_desktop_sync_state_f39');
+		const docs = escape.tableName('nrj8n_desktop_docs_f39');
+		const receipts = escape.tableName('nrj8n_desktop_receipts_f39');
+		const rows = await runQuery<
+			Array<{ has_data: boolean }>
+		>(`SELECT EXISTS(SELECT 1 FROM ${devices}) OR
 			EXISTS(SELECT 1 FROM ${docs}) OR EXISTS(SELECT 1 FROM ${receipts}) AS has_data`);
-		const data:unknown=rows[0]?.has_data;
-		if(typeof data!=='boolean'||data)throw new Error('Desktop sync rollback blocked: preserve device and operation history first.');
+		const data: unknown = rows[0]?.has_data;
+		if (typeof data !== 'boolean' || data)
+			throw new Error(
+				'Desktop sync rollback blocked: preserve device and operation history first.',
+			);
 		await runQuery(`DROP TABLE ${receipts}`);
 		await runQuery(`DROP TABLE ${docs}`);
 		await runQuery(`DROP TABLE ${devices}`);
