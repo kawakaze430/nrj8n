@@ -1,4 +1,7 @@
-import { convertWorkflowExport,buildDisabledWorkflow } from '../../../prod-batch-4/features/r03-f19-workflow-import';
+import {
+	convertWorkflowExport,
+	buildDisabledWorkflow,
+} from '../../../prod-batch-4/features/r03-f19-workflow-import';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,14 +41,51 @@ describe('R03-F19 (importer-templates) isolated branch verification', () => {
 	});
 });
 
-describe('F19 supported export conversion',()=>{
-	it('strips raw credentials and executable parameters, preserves main ports, rejects unknown/cycles',()=>{
-		const preview=convertWorkflowExport('n8n',{nodes:[{name:'Start',type:'n8n-nodes-base.manualTrigger'},{name:'HTTP',type:'n8n-nodes-base.httpRequest',parameters:{url:'SECRET'},credentials:{auth:'SECRET'}}],connections:{Start:{main:[[],[{node:'HTTP',type:'main',index:0}]]}}});
-		expect(preview.edges).toEqual([{from:'step-1',to:'step-2',outputIndex:1,inputIndex:0}]);
+describe('F19 supported export conversion', () => {
+	it('strips raw credentials and executable parameters, preserves main ports, rejects unknown/cycles', () => {
+		const preview = convertWorkflowExport('n8n', {
+			nodes: [
+				{ name: 'Start', type: 'n8n-nodes-base.manualTrigger' },
+				{
+					name: 'HTTP',
+					type: 'n8n-nodes-base.httpRequest',
+					parameters: { url: 'SECRET' },
+					credentials: { auth: 'SECRET' },
+				},
+			],
+			connections: { Start: { main: [[], [{ node: 'HTTP', type: 'main', index: 0 }]] } },
+		});
+		expect(preview.edges).toEqual([
+			{ from: 'step-1', to: 'step-2', outputIndex: 1, inputIndex: 0 },
+		]);
 		expect(JSON.stringify(preview)).not.toContain('SECRET');
-		const draft=buildDisabledWorkflow(preview,'Fixture',{'n8n-nodes-base.manualTrigger':1,'n8n-nodes-base.httpRequest':2});
-		expect(draft.active).toBe(false);expect(draft.nodes[1].parameters).toEqual({});
-		expect(()=>buildDisabledWorkflow(convertWorkflowExport('n8n',{nodes:[{name:'code',type:'n8n-nodes-base.code'}],connections:{}}),'Unsafe',{})).toThrow();
-		expect(()=>convertWorkflowExport('custom',{nodes:[{id:'a',type:'n8n-nodes-base.set'},{id:'b',type:'n8n-nodes-base.if'}],edges:[{from:'a',to:'b'},{from:'b',to:'a'}]})).toThrow();
+		const draft = buildDisabledWorkflow(preview, 'Fixture', {
+			'n8n-nodes-base.manualTrigger': 1,
+			'n8n-nodes-base.httpRequest': 2,
+		});
+		expect(draft.active).toBe(false);
+		expect(draft.nodes[1].parameters).toEqual({});
+		expect(() =>
+			buildDisabledWorkflow(
+				convertWorkflowExport('n8n', {
+					nodes: [{ name: 'code', type: 'n8n-nodes-base.code' }],
+					connections: {},
+				}),
+				'Unsafe',
+				{},
+			),
+		).toThrow();
+		expect(() =>
+			convertWorkflowExport('custom', {
+				nodes: [
+					{ id: 'a', type: 'n8n-nodes-base.set' },
+					{ id: 'b', type: 'n8n-nodes-base.if' },
+				],
+				edges: [
+					{ from: 'a', to: 'b' },
+					{ from: 'b', to: 'a' },
+				],
+			}),
+		).toThrow();
 	});
 });
