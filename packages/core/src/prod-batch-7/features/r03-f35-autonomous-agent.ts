@@ -16,8 +16,8 @@ export const AUTONOMOUS_AGENT_EVENT_TYPE =
 
 export class AutonomousAgentError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -53,7 +53,7 @@ export interface AutonomousAgentRunPayload {
 	goal: string;
 	maxSteps: number;
 	maxBudgetUsd: number;
-	planSteps: readonly z.infer<typeof PlanStepSchema>[];
+	planSteps: ReadonlyArray<z.infer<typeof PlanStepSchema>>;
 	topologicalOrder: readonly string[];
 	planManifestSha256: string;
 	runState: 'planned' | 'running' | 'completed' | 'halted';
@@ -67,7 +67,7 @@ export interface AutonomousAgentRunPayload {
 }
 
 export function validatePlanDagKahn(
-	steps: readonly { id: string; dependsOn: readonly string[] }[],
+	steps: ReadonlyArray<{ id: string; dependsOn: readonly string[] }>,
 ): { topologicalOrder: string[]; isAcyclic: boolean } {
 	const stepIds = new Set(steps.map((step) => step.id));
 	const inDegree = new Map<string, number>();
@@ -264,15 +264,15 @@ export class AutonomousAgentService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<AutonomousAgentRunPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<AutonomousAgentRunPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<AutonomousAgentRunPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
