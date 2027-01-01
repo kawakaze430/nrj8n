@@ -61,7 +61,7 @@ function display(value: unknown, max = 160) {
 function uniqueBy<T>(values: readonly T[], key: (x: T) => string) {
 	return new Set(values.map(key)).size === values.length;
 }
-function extractNodes(rawNodes: readonly unknown[], safeLabels: Record<string,string>) {
+function extractNodes(rawNodes: readonly unknown[], safeLabels: Record<string, string>) {
 	const names = new Map<string, string>(),
 		nodes: RunbookNode[] = [];
 	for (const value of rawNodes) {
@@ -89,7 +89,7 @@ function extractNodes(rawNodes: readonly unknown[], safeLabels: Record<string,st
 		throw new Error('Duplicate node identity or incomplete approved display labels.');
 	return { names, nodes };
 }
-function extractEdges(connections: Record<string, unknown>, names: ReadonlyMap<string,string>) {
+function extractEdges(connections: Record<string, unknown>, names: ReadonlyMap<string, string>) {
 	const edges: RunbookEdge[] = [];
 	for (const [source, channels] of Object.entries(connections)) {
 		const from = names.get(source),
