@@ -39,3 +39,21 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	GitOpsVersioningError,
+	GitOpsVersioningService,
+	CreateGitOpsVersionSchema,
+	UpdateGitOpsVersionSchema,
+	createGitOpsRevisionTransaction,
+	queueGitOpsPromotionTransaction,
+	dispatchGitOpsPromotion,
+	readGitOpsEnvironment,
+	type GitOpsVersionPayload,
+	type GitOpsAuthorizer,
+	type GitOpsPolicyEvaluator,
+	type GitOpsKeyResolver,
+	type GitOpsDeployAdapter,
+} from './prod-batch-1/features/r03-f05-gitops-versioning';
+export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
+export { GITOPS_GENESIS, publicKeyId } from './prod-batch-1/features/r03-f05-manifest';
