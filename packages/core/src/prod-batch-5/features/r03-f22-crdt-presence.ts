@@ -60,8 +60,8 @@ export interface CrdtSnapshotPayload {
 }
 
 export class CrdtPresenceError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -108,7 +108,7 @@ export class CrdtPresenceService {
 		this.relayWsFn = params.relayWsFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: CreateCrdtSnapshotInput,
@@ -212,15 +212,15 @@ export class CrdtPresenceService {
 		return { record: created.record, deduplicated: created.deduplicated, latencyMs };
 	}
 
-	public async list(tenantId: string, limit = 50, offset = 0) {
+	async list(tenantId: string, limit = 50, offset = 0) {
 		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(tenantId: string, id: string) {
+	async getById(tenantId: string, id: string) {
 		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: UpdateCrdtSnapshotInput,
@@ -280,7 +280,7 @@ export class CrdtPresenceService {
 		return { record: updated, latencyMs };
 	}
 
-	public async delete(
+	async delete(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<{ deleted: boolean; latencyMs: number }> {
