@@ -1,269 +1,131 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch14FeatureRepository } from '../db/batch14-postgres-repository';
+import { canonicalNrj8nJson,type Nrj8nMutationCoordinator,PostgresNrj8nOutbox } from '../../prod-batch-1/db/nrj8n-mutation';
+import { qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { planCalendarFires,validateCalendarSchedule,type CalendarSnapshot,type CalendarSchedule,type FireSlot } from './r03-f67-calendar-engine';
 
-export const DETERMINISTIC_SCHEDULER_EVENT_TYPE =
-	'com.kestrel.r03.deterministic_cron_timezone_holiday_aware_scheduler.v1';
-
-export class DeterministicSchedulerError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'DeterministicSchedulerError';
-	}
+export const DETERMINISTIC_SCHEDULER_EVENT_TYPE='com.kestrel.r03.deterministic_cron_timezone_holiday_aware_scheduler.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,128}$/),Hex=z.string().regex(/^[a-f0-9]{64}$/);
+const Catchup=z.enum(['skip_missed','catchup_latest_one','catchup_all']);
+const CalendarId=z.enum(['IN_RBI','US_NYSE','EU_TARGET2','NONE']);
+export const CreateDeterministicSchedulerSchema=z.object({scheduleName:Ref,workflowId:Ref,cronExpression:z.string().min(9).max(128),timezone:z.string().min(1).max(64),holidayCalendar:CalendarId.default('NONE'),businessDayOffset:z.enum(['none','last_business_day_of_month','next_business_day']).default('none'),catchupPolicy:Catchup.default('catchup_latest_one'),startAtMs:z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()}).strict();
+export const UpdateDeterministicSchedulerSchema=z.object({version:z.number().int().positive(),scheduleStatus:z.enum(['active','paused','archived']),catchupPolicy:Catchup.optional()}).strict();
+export type CreateDeterministicSchedulerInput=z.input<typeof CreateDeterministicSchedulerSchema>;
+export type UpdateDeterministicSchedulerInput=z.infer<typeof UpdateDeterministicSchedulerSchema>;
+type Principal={tenantId:string;actorId:string};
+type Action='configure'|'read'|'tick'|'dispatch';
+type SchedulePayload=CalendarSchedule&{scheduleName:string;workflowId:string};
+export type DeterministicSchedulerPayload=SchedulePayload;
+export type SchedulerAuthority={
+	authorize(p:Principal,workflowId:string,action:Action):Promise<boolean>;
+	/** Resolve a trusted versioned bank/market calendar. NONE still declares
+	 * weekend rules and a coverage interval; client holiday arrays are forbidden. */
+	readCalendar(p:Principal,calendarId:string,timezone:string):Promise<CalendarSnapshot|null>;
+	/** Native workflow runner must deduplicate this stable fire ID durably. */
+	startWorkflow(request:{tenantId:string;workflowId:string;scheduleId:string;fireId:string;localKey:string;scheduledAtMs:number}):Promise<unknown>;
+};
+type State=Record<string,unknown>&{id:string;tenant_id:string;workflow_id:string;config_json:SchedulePayload;version:number;status:'active'|'paused'|'archived';cursor_ms:string|number;};
+type Fire=Record<string,unknown>&{id:string;tenant_id:string;schedule_id:string;workflow_id:string;local_key:string;scheduled_ms:string|number;receipt_id:string|null;};
+const Receipt=z.object({tenantId:Ref,workflowId:Ref,scheduleId:Hex,fireId:Hex,localKey:z.string(),scheduledAtMs:z.number().int(),receiptId:Ref,started:z.literal(true)}).strict();
+export class DeterministicSchedulerError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='DeterministicSchedulerError';}
 }
-
-export const CreateDeterministicSchedulerSchema = z.object({
-	scheduleName: z.string().min(3).max(128),
-	cronExpression: z.string().min(9).max(64),
-	timezone: z.string().min(3).max(64),
-	holidayCalendar: z.enum(['IN_RBI', 'US_NYSE', 'EU_TARGET2', 'NONE']).default('IN_RBI'),
-	holidayDatesIso: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).default([]),
-	businessDayOffset: z
-		.enum(['none', 'last_business_day_of_month', 'next_business_day'])
-		.default('none'),
-	catchupPolicy: z
-		.enum(['skip_missed', 'catchup_latest_one', 'catchup_all'])
-		.default('catchup_latest_one'),
-	simulationYears: z.number().int().min(1).max(20).default(10),
-});
-
-export const UpdateDeterministicSchedulerSchema = z.object({
-	version: z.number().int().min(1),
-	catchupPolicy: z.enum(['skip_missed', 'catchup_latest_one', 'catchup_all']).optional(),
-	holidayDatesIso: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
-	scheduleStatus: z.enum(['active', 'paused', 'archived']),
-});
-
-export type CreateDeterministicSchedulerInput = z.infer<typeof CreateDeterministicSchedulerSchema>;
-export type UpdateDeterministicSchedulerInput = z.infer<typeof UpdateDeterministicSchedulerSchema>;
-
-export interface DeterministicSchedulerPayload {
-	scheduleName: string;
-	cronExpression: string;
-	timezone: string;
-	holidayCalendar: 'IN_RBI' | 'US_NYSE' | 'EU_TARGET2' | 'NONE';
-	holidayDatesIso: string[];
-	businessDayOffset: 'none' | 'last_business_day_of_month' | 'next_business_day';
-	catchupPolicy: 'skip_missed' | 'catchup_latest_one' | 'catchup_all';
-	simulationYears: number;
-	dstDoubleFiresDetected: number;
-	missedFiresDetected: number;
-	leaderLockKeySha256: string;
-	scheduleStatus: 'active' | 'paused' | 'archived';
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+const fail=(code:string,message:string,status=409)=>new DeterministicSchedulerError(status,code,message);
+const hash=(x:unknown)=>createHash('sha256').update(canonicalNrj8nJson(x)).digest('hex');
+const schedules=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_deterministic_scheduler_f67');
+const fires=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_schedule_fires_f67');
+function scope(p:Principal){Ref.parse(p.tenantId);Ref.parse(p.actorId);}
+async function authorize(a:SchedulerAuthority,p:Principal,workflowId:string,action:Action){
+	scope(p);if(!await a.authorize(p,workflowId,action))throw fail('SCHEDULER_FORBIDDEN','Scheduler access denied.',403);
 }
-
-function isValidIanaTimezone(tz: string): boolean {
-	try {
-		Intl.DateTimeFormat(undefined, { timeZone: tz });
-		return true;
-	} catch {
-		return false;
-	}
+async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){return (await db.query<State>(`SELECT * FROM ${schedules(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;}
+async function time(db:SqlQueryExecutor){const r=await db.query<{ms:string|number}>('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS ms');const t=Number(r.rows[0]?.ms);if(!Number.isSafeInteger(t))throw new Error('Database clock unavailable.');return t;}
+function dto(row:State){return {id:row.id,workflowId:row.workflow_id,scheduleName:row.config_json.scheduleName,config:row.config_json,version:row.version,status:row.status,cursorMs:Number(row.cursor_ms)};}
+function fireId(row:State,slot:FireSlot){return hash(['f67-fire-v1',row.tenant_id,row.id,slot.localKey]);}
+async function persistFire(db:SqlQueryExecutor,p:Principal,row:State,slot:FireSlot){
+	const id=fireId(row,slot);
+	const inserted=await db.query(`INSERT INTO ${fires(db)} (id,tenant_id,schedule_id,workflow_id,local_key,scheduled_ms)
+		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING RETURNING id`,[id,p.tenantId,row.id,row.workflow_id,slot.localKey,slot.scheduledAtMs]);
+	if(inserted.rowCount!==1)throw fail('SCHEDULER_DUPLICATE_SLOT','Logical local fire already reserved; cursor invariant violated.');
+	await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:id,topic:'nrj8n.schedule.fire',payload:{id,scheduleId:row.id}});
+	return {id,...slot};
 }
-
-export class DeterministicSchedulerService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch14FeatureRepository<DeterministicSchedulerPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateDeterministicSchedulerInput,
-	): Promise<{
-		record: FeatureStateRow<DeterministicSchedulerPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateDeterministicSchedulerSchema.parse(rawInput);
-
-		if (!isValidIanaTimezone(input.timezone)) {
-			throw new DeterministicSchedulerError(
-				400,
-				'SCHEDULER_INVALID_TIMEZONE',
-				`Timezone "${input.timezone}" is not a valid IANA timezone.`,
-			);
-		}
-
-		const cronParts = input.cronExpression.trim().split(/\s+/);
-		if (cronParts.length !== 5 && cronParts.length !== 6) {
-			throw new DeterministicSchedulerError(
-				400,
-				'SCHEDULER_INVALID_CRON',
-				'cronExpression must have 5 or 6 space-separated fields.',
-			);
-		}
-
-		const leaderLockKeySha256 = sha256Canonical({
-			tenantId: principal.tenantId,
-			scheduleName: input.scheduleName,
-			cronExpression: input.cronExpression,
-			timezone: input.timezone,
+export class DeterministicSchedulerService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:SchedulerAuthority){}
+	async create(p:Principal,key:string,raw:CreateDeterministicSchedulerInput){
+		const input=CreateDeterministicSchedulerSchema.parse(raw);
+		await authorize(this.authority,p,input.workflowId,'configure');
+		const calendar=await this.authority.readCalendar(p,input.holidayCalendar,input.timezone);
+		if(!calendar||calendar.calendarId!==input.holidayCalendar)throw fail('SCHEDULER_CALENDAR_UNAVAILABLE','Verified calendar unavailable.',503);
+		const config:SchedulePayload={scheduleName:input.scheduleName,workflowId:input.workflowId,cronExpression:input.cronExpression,timezone:input.timezone,businessDayOffset:input.businessDayOffset,catchupPolicy:input.catchupPolicy,calendar};
+		validateCalendarSchedule(config);
+		const id=hash(['f67-schedule',p.tenantId,input.workflowId,input.scheduleName]);
+		const request={...input,startAtMs:input.startAtMs??null,calendarRevision:calendar.revision,calendarDigest:hash(calendar)};
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f67.create',idempotencyKey:key,request},async db=>{
+			const now=await time(db),start=input.startAtMs??now;
+			if(start<now-31*86400000||start>now+86400000)throw fail('SCHEDULER_START_BOUNDS','Start time outside permitted backfill bounds.',400);
+			const res=await db.query(`INSERT INTO ${schedules(db)}(id,tenant_id,workflow_id,config_json,status,cursor_ms) VALUES($1,$2,$3,$4::jsonb,'active',$5) ON CONFLICT(id) DO NOTHING RETURNING id`,[id,p.tenantId,input.workflowId,JSON.stringify(config),start]);
+			if(res.rowCount!==1)throw fail('SCHEDULER_NAME_CONFLICT','Schedule already exists.');
+			return {id};
 		});
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: DETERMINISTIC_SCHEDULER_EVENT_TYPE,
-			source: 'urn:nrj8n:batch14:r03-f67',
-			subject: input.scheduleName,
-			tenantId: principal.tenantId,
-			data: {
-				scheduleName: input.scheduleName,
-				timezone: input.timezone,
-				holidayCalendar: input.holidayCalendar,
-				dstDoubleFiresDetected: 0,
-				missedFiresDetected: 0,
-				leaderLockKeySha256,
-			},
-		});
-
-		const payload: DeterministicSchedulerPayload = {
-			scheduleName: input.scheduleName,
-			cronExpression: input.cronExpression,
-			timezone: input.timezone,
-			holidayCalendar: input.holidayCalendar,
-			holidayDatesIso: [...new Set(input.holidayDatesIso)].sort(),
-			businessDayOffset: input.businessDayOffset,
-			catchupPolicy: input.catchupPolicy,
-			simulationYears: input.simulationYears,
-			dstDoubleFiresDetected: 0,
-			missedFiresDetected: 0,
-			leaderLockKeySha256,
-			scheduleStatus: 'active',
-			degradedFallbackUsed: this.circuitBreaker.getState() === 'OPEN',
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F67',
-			entityId: row.id,
-			action: deduplicated ? 'create_deduplicated' : 'create',
-			latencyMs,
-		});
-
-		return { record: row, deduplicated, latencyMs };
+		return dto(await this.required(p,id,'read'));
 	}
-
-	async list(
-		principal: { tenantId: string },
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<DeterministicSchedulerPayload>>> {
-		return await this.repo.listByTenant(principal.tenantId, limit, offset);
-	}
-
-	async getById(
-		principal: { tenantId: string },
-		id: string,
-	): Promise<FeatureStateRow<DeterministicSchedulerPayload> | null> {
-		return await this.repo.findById(principal.tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateDeterministicSchedulerInput,
-	): Promise<{
-		record: FeatureStateRow<DeterministicSchedulerPayload> | null;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = UpdateDeterministicSchedulerSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return { record: null, latencyMs: Math.max(0, Date.now() - startedAt) };
-		}
-
-		const current = existing.payload;
-		const nextHolidays = input.holidayDatesIso
-			? [...new Set(input.holidayDatesIso)].sort()
-			: current.holidayDatesIso;
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: DETERMINISTIC_SCHEDULER_EVENT_TYPE,
-			source: 'urn:nrj8n:batch14:r03-f67',
-			subject: current.scheduleName,
-			tenantId: principal.tenantId,
-			data: {
-				scheduleName: current.scheduleName,
-				scheduleStatus: input.scheduleStatus,
-				holidayCount: nextHolidays.length,
-			},
+	async getById(p:Principal,id:string){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)return null;await authorize(this.authority,p,row.workflow_id,'read');return dto(row);}
+	async update(p:Principal,id:string,key:string,raw:UpdateDeterministicSchedulerInput){
+		const input=UpdateDeterministicSchedulerSchema.parse(raw),visible=await this.required(p,id,'configure');
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f67.update',idempotencyKey:key,request:{id,...input,catchupPolicy:input.catchupPolicy??null}},async db=>{
+			const current=await read(db,p,id,true);
+			if(!current||current.version!==input.version||current.status==='archived')throw fail('SCHEDULER_VERSION_CONFLICT','Schedule version changed.');
+			const config={...current.config_json,catchupPolicy:input.catchupPolicy??current.config_json.catchupPolicy};
+			await db.query(`UPDATE ${schedules(db)} SET config_json=$3::jsonb,status=$4,version=version+1 WHERE tenant_id=$1 AND id=$2`,[p.tenantId,id,JSON.stringify(config),input.scheduleStatus]);
+			return {id};
 		});
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: {
-				...current,
-				catchupPolicy: input.catchupPolicy ?? current.catchupPolicy,
-				holidayDatesIso: nextHolidays,
-				scheduleStatus: input.scheduleStatus,
-				cloudEvent,
-			},
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (updated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F67',
-				entityId: id,
-				action: 'update',
-				latencyMs,
-			});
-		}
-
-		return { record: updated, latencyMs };
+		await authorize(this.authority,p,visible.workflow_id,'read');
+		return dto(await this.required(p,id,'read'));
 	}
-
-	async delete(principal: { tenantId: string; actorId: string }, id: string): Promise<boolean> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F67',
-				entityId: id,
-				action: 'delete',
-				latencyMs: Math.max(0, Date.now() - startedAt),
-			});
-		}
-		return deleted;
+	/** Distributed row lock elects exactly one transaction to advance the UTC
+	 * cursor; every logical wall-minute intent and the outbox commit together. */
+	async tick(p:Principal,id:string,key:string){
+		await this.required(p,id,'tick');
+		return await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f67.tick',idempotencyKey:key,request:{id}},async db=>{
+			const row=await read(db,p,id,true);
+			if(!row)throw fail('SCHEDULER_NOT_FOUND','Schedule missing.',404);
+			if(row.status!=='active')return {fires:[],cursorMs:Number(row.cursor_ms)};
+			const now=await time(db),after=Number(row.cursor_ms);
+			if(now<=after)return {fires:[],cursorMs:after};
+			const plan=planCalendarFires(row.config_json,after,now,200);
+			const reserved:Array<{id:string;localKey:string;scheduledAtMs:number}>=[];
+			for(const slot of plan.fires)reserved.push(await persistFire(db,p,row,slot));
+			await db.query(`UPDATE ${schedules(db)} SET cursor_ms=$3 WHERE tenant_id=$1 AND id=$2`,[p.tenantId,id,plan.cursor]);
+			return {fires:reserved,cursorMs:plan.cursor};
+		});
+	}
+	async dispatch(p:Principal){
+		scope(p);const outbox=new PostgresNrj8nOutbox(this.db);
+		const [event]=await outbox.claim(p.tenantId,1,30,'nrj8n.schedule.fire');
+		if(!event)return null;
+		try{
+			const parsed=z.object({id:Hex,scheduleId:Hex}).strict().parse(event.payload);
+			const row=(await this.db.query<Fire>(`SELECT * FROM ${fires(this.db)} WHERE tenant_id=$1 AND id=$2 AND schedule_id=$3`,[p.tenantId,parsed.id,parsed.scheduleId])).rows[0];
+			if(!row)throw fail('SCHEDULER_FIRE_MISSING','Fire reservation missing.');
+			await authorize(this.authority,p,row.workflow_id,'dispatch');
+			const request={tenantId:p.tenantId,workflowId:row.workflow_id,scheduleId:row.schedule_id,fireId:row.id,localKey:row.local_key,scheduledAtMs:Number(row.scheduled_ms)};
+			if(!row.receipt_id){
+				const receipt=Receipt.parse(await this.authority.startWorkflow(request));
+				if(Object.entries(request).some(([k,v])=>receipt[k as keyof typeof request]!==v))throw fail('SCHEDULER_RECEIPT_MISMATCH','Workflow start receipt does not match fire.');
+				await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f67.dispatch',idempotencyKey:row.id,request:{...request,receiptId:receipt.receiptId}},async db=>{
+					const result=await db.query(`UPDATE ${fires(db)} SET receipt_id=$3 WHERE tenant_id=$1 AND id=$2 AND receipt_id IS NULL RETURNING id`,[p.tenantId,row.id,receipt.receiptId]);
+					if(result.rowCount!==1){const saved=(await db.query<Fire>(`SELECT * FROM ${fires(db)} WHERE tenant_id=$1 AND id=$2`,[p.tenantId,row.id])).rows[0];if(saved?.receipt_id!==receipt.receiptId)throw fail('SCHEDULER_RECEIPT_CONFLICT','Fire receipt changed.');}
+					return {id:row.id};
+				});
+			}
+			if(!await outbox.complete(p.tenantId,event.id,event.leaseId))throw fail('SCHEDULER_LEASE_LOST','Worker lease expired.');
+			return request;
+		}catch(error){await outbox.retry(p.tenantId,event.id,event.leaseId,5);throw error;}
+	}
+	private async required(p:Principal,id:string,action:Action){
+		Hex.parse(id);scope(p);const row=await read(this.db,p,id);
+		if(!row)throw fail('SCHEDULER_NOT_FOUND','Schedule missing.',404);
+		await authorize(this.authority,p,row.workflow_id,action);return row;
 	}
 }
