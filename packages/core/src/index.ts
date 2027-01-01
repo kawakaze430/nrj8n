@@ -39,3 +39,7 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { NeuralOcrService, NeuralOcrError, CreateNeuralOcrSchema, UpdateNeuralOcrSchema, type NeuralOcrAuthority, type VerifiedOcrAttachment } from './prod-batch-6/features/r03-f30-neural-ocr';
+export { inspectNormalizedPng, ocrDigest, ocrScopeDigest, normalizeOcrWords, meanOcrConfidence, selectConfidenceRoutedEngine, parseTesseractTsv, formatMarkdownTable, routeVerifiedOcrPage, type WordBBox, type NeuralOcrEngine } from './prod-batch-6/features/r03-f30-ocr-protocol';
+export { TesseractCpuAdapter } from './prod-batch-6/features/r03-f30-tesseract';

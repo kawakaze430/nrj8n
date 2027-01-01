@@ -1,352 +1,101 @@
-import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch6FeatureRepository } from '../db/batch6-postgres-repository';
-
-export const NEURAL_OCR_EVENT_TYPE = 'com.kestrel.r03.r34_neural_ocr_r43_attachment_ingestion.v1';
-
-export type NeuralOcrEngine = 'tesseract-cpu' | 'paddle-ocr' | 'surya-layout' | 'minicpm-v';
-
-export class NeuralOcrError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'NeuralOcrError';
-	}
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson} from '../../prod-batch-1/db/nrj8n-mutation';
+import {PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
+import {inspectNormalizedPng,ocrScopeDigest,meanOcrConfidence,selectConfidenceRoutedEngine,routeVerifiedOcrPage,type NeuralOcrEngine,type NeuralOcrPage,type CpuOcrPage} from './r03-f30-ocr-protocol';
+import {TesseractCpuAdapter} from './r03-f30-tesseract';
+export {selectConfidenceRoutedEngine} from './r03-f30-ocr-protocol';
+export const NEURAL_OCR_EVENT_TYPE='com.kestrel.r03.r34_neural_ocr_r43_attachment_ingestion.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Id=z.string().uuid(),Hex=z.string().regex(/^[a-f0-9]{64}$/);
+const Page=z.object({page:z.number().int().min(1).max(500),rasterDigest:Hex,width:z.number().int().min(1).max(4096),height:z.number().int().min(1).max(4096),complexTables:z.boolean()}).strict();
+const Attachment=z.object({tenantId:Ref,workspaceId:Ref,attachmentRef:Ref,revision:Ref,attachmentDigest:Hex,mimeType:z.enum(['application/pdf','image/png','image/jpeg','image/tiff']),pages:z.array(Page).min(1).max(500)}).strict();
+export const CreateNeuralOcrSchema=z.object({workspaceId:Ref,attachmentRef:Ref}).strict();
+export const UpdateNeuralOcrSchema=z.object({page:z.number().int().min(1).max(500),resultDigest:Hex,decision:z.enum(['verified','quarantined']),correctionRef:Ref.nullable(),correctionDigest:Hex.nullable()}).strict().refine(x=>(x.correctionRef===null)===(x.correctionDigest===null));
+export type VerifiedOcrAttachment=z.infer<typeof Attachment>;
+export type CreateNeuralOcrInput=z.infer<typeof CreateNeuralOcrSchema>;
+type P={tenantId:string;actorId:string};
+type Job=Record<string,unknown>&{id:string;workspace_id:string;attachment_json:VerifiedOcrAttachment;attachment_digest:string;};
+type PageResult=Record<string,unknown>&{page:number;result_json:Record<string,unknown>;result_digest:string;review_status:string;};
+async function ocrWait<T>(work:Promise<T>,signal:AbortSignal){
+	if(signal.aborted){void work.catch(()=>{});throw fail('OCR_CANCELLED','OCR page deadline exceeded.',503);}
+	let cancel:()=>void=()=>{};const aborted=new Promise<never>((_,reject)=>{cancel=()=>reject(fail('OCR_CANCELLED','OCR page deadline exceeded.',503));signal.addEventListener('abort',cancel,{once:true});});
+	try{return await Promise.race([work,aborted]);}finally{signal.removeEventListener('abort',cancel);}
 }
-
-export const WordBBoxSchema = z.object({
-	text: z.string().min(1).max(256),
-	x: z.number().min(0).max(1),
-	y: z.number().min(0).max(1),
-	w: z.number().gt(0).max(1),
-	h: z.number().gt(0).max(1),
-	confidence: z.number().min(0).max(1),
-});
-
-export const CreateNeuralOcrSchema = z.object({
-	filename: z.string().min(1).max(255),
-	mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/tiff']),
-	pageCount: z.number().int().min(1).max(500).default(1),
-	hasComplexTables: z.boolean().default(false),
-	rawContentBase64: z.string().min(4).max(65536),
-	wordBoxes: z.array(WordBBoxSchema).min(1).max(200),
-	tableRows: z
-		.array(z.array(z.string().max(256)).min(1).max(20))
-		.max(100)
-		.default([]),
-	simulatedMsPerPage: z.number().min(0).max(5000).default(95),
-});
-
-export const UpdateNeuralOcrSchema = z.object({
-	version: z.number().int().min(1),
-	reviewStatus: z.enum(['pending', 'verified', 'quarantined']).optional(),
-	correctedMarkdownTable: z.string().max(16384).optional(),
-});
-
-export type WordBBox = z.infer<typeof WordBBoxSchema>;
-export type CreateNeuralOcrInput = z.infer<typeof CreateNeuralOcrSchema>;
-export type UpdateNeuralOcrInput = z.infer<typeof UpdateNeuralOcrSchema>;
-
-export interface NeuralOcrPayload {
-	filename: string;
-	mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/tiff';
-	pageCount: number;
-	hasComplexTables: boolean;
-	attachmentSha256: string;
-	wordBoxes: WordBBox[];
-	avgConfidence: number;
-	selectedEngine: NeuralOcrEngine;
-	executedEngine: NeuralOcrEngine;
-	markdownTable: string;
-	extractedText: string;
-	msPerPage: number;
-	slaTargetMet: boolean;
-	degradedFallbackUsed: boolean;
-	reviewStatus: 'pending' | 'verified' | 'quarantined';
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+export interface NeuralOcrAuthority{
+	authorize(p:P,w:string,attachmentRef:string,action:'create'|'read'|'process'|'review'):Promise<boolean>;
+	authorizeWorker(p:P):Promise<boolean>;
+	prepare(p:P,input:CreateNeuralOcrInput):Promise<VerifiedOcrAttachment|null>;
+	/** Only sanitized, normalized raster from the isolated R43 attachment worker. */
+	raster(p:P,attachment:VerifiedOcrAttachment,page:number,signal:AbortSignal):Promise<Buffer>;
+	/** Native R34 exact-scope and stable idempotent provider operation. Null means
+	 * authoritatively unavailable before starting; unknown/outcome lost must reject. */
+	enhanceIdempotent(p:P,attachment:VerifiedOcrAttachment,page:number,binding:string,engine:Exclude<NeuralOcrEngine,'tesseract-cpu'>,raster:Buffer,signal:AbortSignal):Promise<NeuralOcrPage|null>;
+	validateCorrection(p:P,attachment:VerifiedOcrAttachment,page:number,ref:string,digest:string):Promise<boolean>;
 }
-
-export type RunNeuralOcrFn = (params: {
-	filename: string;
-	engine: string;
-	pageCount: number;
-}) => Promise<{ msPerPage: number }>;
-
-export function selectConfidenceRoutedEngine(
-	avgConfidence: number,
-	hasComplexTables: boolean,
-): 'tesseract-cpu' | 'paddle-ocr' | 'surya-layout' | 'minicpm-v' {
-	if (avgConfidence < 0.65) {
-		return 'minicpm-v';
-	}
-	if (hasComplexTables) {
-		return 'surya-layout';
-	}
-	if (avgConfidence < 0.82) {
-		return 'paddle-ocr';
-	}
-	return 'tesseract-cpu';
+export class NeuralOcrError extends Error{constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='NeuralOcrError';}}
+const fail=(code:string,message:string,status=409)=>new NeuralOcrError(status,code,message);
+const jobs=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_ocr_extraction_jobs_f30'),pages=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f30_pages'),reviews=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f30_reviews');
+const topic='nrj8n.f30.extract-page';
+async function read(db:SqlQueryExecutor,p:P,id:string){
+	const r=(await db.query<Job>(`SELECT * FROM ${jobs(db)} WHERE tenant_id=$1 AND id=$2`,[p.tenantId,id])).rows[0];if(!r)throw fail('OCR_NOT_FOUND','OCR job unavailable.',404);return r;
 }
-
-function escapeMarkdownCell(cell: string): string {
-	return cell.replaceAll('|', '\\|').trim();
-}
-
-function formatMarkdownTable(tableRows: ReadonlyArray<readonly string[]>): string {
-	if (tableRows.length === 0) {
-		return '';
+export class NeuralOcrService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:NeuralOcrAuthority,private readonly cpu=new TesseractCpuAdapter()){}
+	private async allow(p:P,w:string,ref:string,a:'create'|'read'|'process'|'review'){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);if(!Object.is(await this.authority.authorize(p,w,ref,a),true))throw fail('OCR_ACCESS_DENIED','Attachment access denied.',403);
 	}
-	const columnCount = tableRows.reduce((max, row) => Math.max(max, row.length), 0);
-	const normalizeRow = (row: readonly string[]): string => {
-		const cells: string[] = [];
-		for (let i = 0; i < columnCount; i++) {
-			cells.push(escapeMarkdownCell(row[i] ?? ''));
-		}
-		return `| ${cells.join(' | ')} |`;
-	};
-
-	const header = tableRows[0];
-	if (!header) {
-		return '';
-	}
-	const separator = `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`;
-	const bodyRows = tableRows.slice(1).map((row) => normalizeRow(row));
-	return [normalizeRow(header), separator, ...bodyRows].join('\n');
-}
-
-export class NeuralOcrService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch6FeatureRepository<NeuralOcrPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly runNeuralOcrFn?: (params: {
-			filename: string;
-			engine: string;
-			pageCount: number;
-		}) => Promise<{ msPerPage: number }>,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateNeuralOcrInput,
-	): Promise<{
-		record: FeatureStateRow<NeuralOcrPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateNeuralOcrSchema.parse(rawInput);
-
-		for (let i = 0; i < input.wordBoxes.length; i++) {
-			const box = input.wordBoxes[i];
-			if (!box) {
-				continue;
-			}
-			if (box.x + box.w > 1.0001 || box.y + box.h > 1.0001) {
-				throw new NeuralOcrError(
-					400,
-					'INVALID_BBOX_BOUNDS',
-					`Word bounding box at index ${i} ('${box.text}') exceeds normalized [0, 1] page bounds (x+w=${box.x + box.w}, y+h=${box.y + box.h}).`,
-				);
-			}
-		}
-
-		const attachmentSha256 = sha256Canonical({
-			filename: input.filename,
-			mimeType: input.mimeType,
-			rawContentBase64: input.rawContentBase64,
+	async create(p:P,key:string,raw:unknown){
+		const i=CreateNeuralOcrSchema.parse(raw);await this.allow(p,i.workspaceId,i.attachmentRef,'create');const attachment=Attachment.parse(await this.authority.prepare(p,i));
+		if(attachment.tenantId!==p.tenantId||attachment.workspaceId!==i.workspaceId||attachment.attachmentRef!==i.attachmentRef||attachment.pages.some((x,n)=>x.page!==n+1||x.width*x.height>12000000))throw fail('OCR_ATTACHMENT_SCOPE','Native attachment manifest mismatch.',403);
+		const digest=ocrScopeDigest(attachment);
+		return await this.coordinator.execute({...p,operation:'f30.create',idempotencyKey:key,request:{...i,manifestDigest:digest}},async db=>{
+			const id=randomUUID();await db.query(`INSERT INTO ${jobs(db)}(tenant_id,id,workspace_id,attachment_json,attachment_digest) VALUES($1,$2,$3,$4::jsonb,$5)`,[p.tenantId,id,i.workspaceId,canonicalNrj8nJson(attachment),digest]);
+			const box=new PostgresNrj8nOutbox(db);for(const page of attachment.pages)await box.enqueue({tenantId:p.tenantId,eventKey:id+':'+page.page,topic,payload:{id,page:page.page}});
+			return {id,pageCount:attachment.pages.length,status:'queued'};
 		});
-
-		const confidenceSum = input.wordBoxes.reduce((sum, box) => sum + box.confidence, 0);
-		const avgConfidence = Number((confidenceSum / input.wordBoxes.length).toFixed(4));
-		const selectedEngine = selectConfidenceRoutedEngine(avgConfidence, input.hasComplexTables);
-		const markdownTable = formatMarkdownTable(input.tableRows);
-		const extractedText = input.wordBoxes.map((box) => box.text).join(' ');
-
-		const { result: ocrOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			msPerPage: number;
-			executedEngine: NeuralOcrEngine;
-		}>(
-			async () => {
-				if (this.runNeuralOcrFn) {
-					const executed = await this.runNeuralOcrFn({
-						filename: input.filename,
-						engine: selectedEngine,
-						pageCount: input.pageCount,
-					});
-					return { msPerPage: executed.msPerPage, executedEngine: selectedEngine };
-				}
-				return { msPerPage: input.simulatedMsPerPage, executedEngine: selectedEngine };
-			},
-			() => ({
-				msPerPage: Math.max(1, Math.round((Date.now() - startedAt) / input.pageCount)),
-				executedEngine: 'tesseract-cpu',
-			}),
-		);
-
-		const slaTargetMet = ocrOutcome.msPerPage < 180;
-		const cloudEvent = buildCloudEventEnvelope({
-			type: NEURAL_OCR_EVENT_TYPE,
-			source: '/nrj8n/docs/neural-ocr',
-			subject: `${input.filename}:${attachmentSha256.slice(0, 16)}`,
-			tenantId: principal.tenantId,
-			data: {
-				filename: input.filename,
-				mimeType: input.mimeType,
-				pageCount: input.pageCount,
-				hasComplexTables: input.hasComplexTables,
-				avgConfidence,
-				selectedEngine,
-				executedEngine: ocrOutcome.executedEngine,
-				msPerPage: ocrOutcome.msPerPage,
-				slaTargetMet,
-				degradedFallbackUsed,
-				reviewStatus: 'pending',
-			},
-		});
-
-		const payload: NeuralOcrPayload = {
-			filename: input.filename,
-			mimeType: input.mimeType,
-			pageCount: input.pageCount,
-			hasComplexTables: input.hasComplexTables,
-			attachmentSha256,
-			wordBoxes: input.wordBoxes,
-			avgConfidence,
-			selectedEngine,
-			executedEngine: ocrOutcome.executedEngine,
-			markdownTable,
-			extractedText,
-			msPerPage: ocrOutcome.msPerPage,
-			slaTargetMet,
-			degradedFallbackUsed,
-			reviewStatus: 'pending',
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F30',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
+	}
+	async process(p:P){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);if(!Object.is(await this.authority.authorizeWorker(p),true))throw fail('OCR_WORKER_DENIED','OCR worker access denied.',403);
+		const box=new PostgresNrj8nOutbox(this.db),[claim]=await box.claim(p.tenantId,1,60,topic);if(!claim)return null;
+		const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
+		try{
+			const {id,page}=z.object({id:Id,page:z.number().int().min(1).max(500)}).strict().parse(claim.payload),job=await read(this.db,p,id),attachment=job.attachment_json;
+			await this.allow(p,job.workspace_id,attachment.attachmentRef,'process');
+			if(ocrScopeDigest(attachment)!==job.attachment_digest)throw fail('OCR_ATTACHMENT_SCOPE','Attachment manifest integrity mismatch.');
+			const expected=attachment.pages[page-1];if(!expected||expected.page!==page)throw fail('OCR_PAGE_SCOPE','Unknown attachment page.');
+			const existing=await this.db.query(`SELECT page FROM ${pages(this.db)} WHERE tenant_id=$1 AND job_id=$2 AND page=$3`,[p.tenantId,id,page]);if(existing.rows.length){await box.complete(p.tenantId,claim.id,claim.leaseId);return {id,page,duplicate:true};}
+			const started=performance.now(),raster=await ocrWait(this.authority.raster(p,attachment,page,controller.signal),controller.signal),png=inspectNormalizedPng(raster);
+			if(png.digest!==expected.rasterDigest||png.width!==expected.width||png.height!==expected.height)throw fail('OCR_RASTER_SCOPE','Verified page raster mismatch.',403);
+			const cpu:CpuOcrPage=await this.cpu.recognize(raster,page,png.digest,controller.signal),engine=selectConfidenceRoutedEngine(meanOcrConfidence(cpu.words),expected.complexTables),binding=ocrScopeDigest(['f30-page',id,job.attachment_digest,page,png.digest,engine]);
+			const enhanced=engine==='tesseract-cpu'?null:await ocrWait(this.authority.enhanceIdempotent(p,attachment,page,binding,engine,Buffer.from(raster),controller.signal),controller.signal);
+			if(controller.signal.aborted)throw fail('OCR_CANCELLED','OCR page deadline exceeded.',503);
+			const result={...routeVerifiedOcrPage(cpu,expected.complexTables,binding,enhanced),rasterDigest:png.digest,page,msPerPage:Math.max(0.001,performance.now()-started)},digest=ocrScopeDigest(result),json=canonicalNrj8nJson(result);
+			if(Buffer.byteLength(json)>1048576)throw fail('OCR_RESULT_TOO_LARGE','Page evidence exceeds bounded storage.',413);
+			await this.allow(p,job.workspace_id,attachment.attachmentRef,'process');
+			return await this.coordinator.execute({...p,operation:'f30.page',idempotencyKey:ocrScopeDigest([claim.id,claim.leaseId]),request:{id,page,digest}},async db=>{
+				if(!await new PostgresNrj8nOutbox(db).complete(p.tenantId,claim.id,claim.leaseId))throw fail('OCR_LEASE_LOST','OCR lease expired.');
+				await db.query(`INSERT INTO ${pages(db)}(tenant_id,job_id,page,result_json,result_digest,review_status) VALUES($1,$2,$3,$4::jsonb,$5,$6)`,[p.tenantId,id,page,json,digest,result.reviewStatus]);
+				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f30-page:'+id+':'+page,topic:NEURAL_OCR_EVENT_TYPE,payload:{id,page,digest,engine:result.executedEngine,reviewStatus:result.reviewStatus}});
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F30',entityId:id,action:'page_processed',latencyMs:Math.max(0,Math.round(result.msPerPage))});
+				return {id,page,digest,engine:result.executedEngine,reviewStatus:result.reviewStatus};
 			});
-		}
-
-		return { record: row, deduplicated, latencyMs };
+		}catch(e){await box.retry(p.tenantId,claim.id,claim.leaseId,5);throw e;}finally{clearTimeout(timer);controller.abort();}
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<NeuralOcrPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
+	async getById(p:P,id:string){
+		Id.parse(id);const job=await read(this.db,p,id);await this.allow(p,job.workspace_id,job.attachment_json.attachmentRef,'read');
+		const result=(await this.db.query<{count:string}>(`SELECT count(*)::text AS count FROM ${pages(this.db)} WHERE tenant_id=$1 AND job_id=$2`,[p.tenantId,id])).rows[0];
+		const completed=Number(result?.count??0);return {id,pageCount:job.attachment_json.pages.length,completed,status:completed===job.attachment_json.pages.length?'processed':'queued'};
 	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<NeuralOcrPayload> | null> {
-		return await this.repo.findById(tenantId, id);
+	async readPage(p:P,id:string,page:number){
+		Id.parse(id);z.number().int().min(1).max(500).parse(page);const job=await read(this.db,p,id);await this.allow(p,job.workspace_id,job.attachment_json.attachmentRef,'read');
+		const r=(await this.db.query<PageResult>(`SELECT * FROM ${pages(this.db)} WHERE tenant_id=$1 AND job_id=$2 AND page=$3`,[p.tenantId,id,page])).rows[0];if(!r||ocrScopeDigest(r.result_json)!==r.result_digest)throw fail('OCR_RESULT_UNAVAILABLE','Page evidence unavailable.',404);const latest=(await this.db.query<{id:string;decision:string;correction_ref:string|null;correction_digest:string|null}>(`SELECT id,decision,correction_ref,correction_digest FROM ${reviews(this.db)} WHERE tenant_id=$1 AND job_id=$2 AND page=$3 ORDER BY created_at DESC,id DESC LIMIT 1`,[p.tenantId,id,page])).rows[0];return {page,result:r.result_json,digest:r.result_digest,reviewStatus:latest?.decision??r.review_status,latestReview:latest??null};
 	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateNeuralOcrInput,
-	): Promise<{ record: FeatureStateRow<NeuralOcrPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateNeuralOcrSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		const reviewStatus = input.reviewStatus ?? existing.payload.reviewStatus;
-		const markdownTable = input.correctedMarkdownTable ?? existing.payload.markdownTable;
-
-		const nextPayload: NeuralOcrPayload = {
-			...existing.payload,
-			reviewStatus,
-			markdownTable,
-			cloudEvent: buildCloudEventEnvelope({
-				type: NEURAL_OCR_EVENT_TYPE,
-				source: '/nrj8n/docs/neural-ocr',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					reviewStatus,
-					markdownTableUpdated: input.correctedMarkdownTable !== undefined,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
+	async update(p:P,id:string,key:string,raw:unknown){
+		Id.parse(id);const i=UpdateNeuralOcrSchema.parse(raw),job=await read(this.db,p,id);await this.allow(p,job.workspace_id,job.attachment_json.attachmentRef,'review');
+		const result=await this.readPage(p,id,i.page);if(result.digest!==i.resultDigest)throw fail('OCR_REVIEW_CONFLICT','Page evidence changed.');
+		if(i.correctionRef!==null&&i.correctionDigest!==null&&!Object.is(await this.authority.validateCorrection(p,job.attachment_json,i.page,i.correctionRef,i.correctionDigest),true))throw fail('OCR_CORRECTION_SCOPE','Correction reference not authorized.',403);
+		return await this.coordinator.execute({...p,operation:'f30.review',idempotencyKey:key,request:{id,...i}},async db=>{
+			const reviewId=randomUUID();await db.query(`INSERT INTO ${reviews(db)}(tenant_id,job_id,page,id,actor_id,result_digest,decision,correction_ref,correction_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[p.tenantId,id,i.page,reviewId,p.actorId,i.resultDigest,i.decision,i.correctionRef,i.correctionDigest]);return {id:reviewId,page:i.page,decision:i.decision};
 		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F30',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
-	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F30',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
 	}
 }
