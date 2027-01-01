@@ -99,20 +99,13 @@ describe('F28 bounded graph fallback and real adapter contract', () => {
 		const principal = { tenantId: 'tenant', actorId: 'actor' };
 		const authorize = async () => true;
 		await expect(
-			FeatureModule.queryAuthorizedR42Graph(
-				principal,
-				scope,
-				2,
-				'key',
-				authorize,
-				async () => ({
-					tenantId: 'other',
-					graphNamespace: 'graph',
-					seedEntityId: 'a',
-					entities,
-					edges,
-				}),
-			),
+			FeatureModule.queryAuthorizedR42Graph(principal, scope, 2, 'key', authorize, async () => ({
+				tenantId: 'other',
+				graphNamespace: 'graph',
+				seedEntityId: 'a',
+				entities,
+				edges,
+			})),
 		).rejects.toMatchObject({ code: 'GRAPH_SCOPE_MISMATCH' });
 		const value = await FeatureModule.queryAuthorizedR42Graph(
 			principal,
