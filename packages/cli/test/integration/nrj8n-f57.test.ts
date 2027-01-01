@@ -27,7 +27,7 @@ describe('F57 actual failure capture and receipt-based replay', () => {
 	it('deduplicates captures across actors, rejects stale dry-run, retries unacknowledged events and maintains actual counts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID();
