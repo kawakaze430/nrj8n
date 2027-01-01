@@ -1,335 +1,117 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch7FeatureRepository } from '../db/batch7-postgres-repository';
-
-export const PLUGIN_RUNTIME_EVENT_TYPE =
-	'com.kestrel.r03.sandboxed_plugin_marketplace_hook_runtime.v1';
-
-const ALLOWED_SANDBOX_CAPABILITIES: ReadonlySet<string> = new Set([
-	'workflow:read',
-	'workflow:emit-event',
-	'kv:tenant-scoped',
-	'http:allowlisted',
-	'ui:panel-slot',
+import {randomUUID,type KeyObject} from 'node:crypto';
+import {z} from 'zod';
+import {type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson} from '../../prod-batch-1/db/nrj8n-mutation';
+import {PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
+import {PLUGIN_CAPABILITIES,assertAllowedCapabilities,verifyPluginManifest,pluginScopeDigest,boundedHookJson,runPluginWasm,type SignedPluginManifest} from './r03-f32-wasm-protocol';
+export {assertAllowedCapabilities} from './r03-f32-wasm-protocol';
+export const PLUGIN_RUNTIME_EVENT_TYPE='com.kestrel.r03.sandboxed_plugin_marketplace_hook_runtime.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Id=z.string().uuid(),Hex=z.string().regex(/^[a-f0-9]{64}$/),Capability=z.enum(PLUGIN_CAPABILITIES);
+export const CreatePluginExtensionSchema=z.object({workspaceId:Ref,pluginRef:Ref}).strict();
+export const UpdatePluginExtensionSchema=z.object({version:z.number().int().positive(),enabled:z.boolean()}).strict();
+const Invoke=z.object({hookRef:Ref}).strict(),Grant=z.object({tenantId:Ref,workspaceId:Ref,pluginRef:Ref,manifestDigest:Hex,grantRevision:Ref,capabilities:z.array(Capability).min(1).max(5),eventTypes:z.array(Ref).max(32),kvPrefixes:z.array(Ref.refine(v=>v.endsWith('/')&&!v.includes('..'))).max(32),endpoints:z.array(z.object({ref:Ref,methods:z.array(z.enum(['GET','POST'])).min(1).max(2)}).strict()).max(32),uiSlots:z.array(Ref).max(32)}).strict();
+const Effect=z.discriminatedUnion('kind',[
+	z.object({kind:z.literal('emit-event'),eventType:Ref,payload:z.unknown()}).strict(),
+	z.object({kind:z.literal('kv-put'),key:Ref.refine(v=>!v.includes('..')),value:z.unknown()}).strict(),
+	z.object({kind:z.literal('http-request'),endpointRef:Ref,method:z.enum(['GET','POST']),bodyRef:Ref.nullable()}).strict(),
+	z.object({kind:z.literal('ui-panel'),slotRef:Ref,text:z.string().max(2000).refine(v=>![...v].some(c=>c==='<'||c==='>'||c.charCodeAt(0)<32||c.charCodeAt(0)===127))}).strict(),
 ]);
-
-export class PluginRuntimeError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'PluginRuntimeError';
-	}
+const Output=z.object({effects:z.array(Effect).max(16)}).strict();
+export type VerifiedPluginGrant=z.infer<typeof Grant>;
+export type CreatePluginExtensionInput=z.infer<typeof CreatePluginExtensionSchema>;
+export type UpdatePluginExtensionInput=z.infer<typeof UpdatePluginExtensionSchema>;
+type P={tenantId:string;actorId:string};
+type Row=Record<string,unknown>&{id:string;workspace_id:string;plugin_ref:string;manifest_json:SignedPluginManifest;manifest_digest:string;signature:string;grant_json:VerifiedPluginGrant;grant_digest:string;enabled:boolean;version:number;validation_ms:number};
+type Action='install'|'read'|'policy'|'invoke';
+export interface PluginRuntimeAuthority{
+	authorize(p:P,w:string,pluginRef:string,action:Action):Promise<boolean>;
+	readBundle(p:P,w:string,pluginRef:string):Promise<{manifest:unknown;signature:string;bytes:Buffer}>;
+	publisherKey(p:P,keyId:string):Promise<KeyObject|null>;
+	resolveGrant(p:P,w:string,pluginRef:string,manifestDigest:string):Promise<VerifiedPluginGrant|null>;
+	/** Native R22 grants and scoped projection, not arbitrary workflow secret content. */
+	readHookContext(p:P,w:string,pluginRef:string,hookRef:string,grantDigest:string,manifestDigest:string):Promise<{tenantId:string;actorId:string;workspaceId:string;hookRef:string;grantDigest:string;manifestDigest:string;value:unknown}>;
 }
-
-export const CreatePluginExtensionSchema = z.object({
-	pluginId: z
-		.string()
-		.min(3)
-		.max(128)
-		.regex(/^[a-z0-9._-]+$/i),
-	pluginVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
-	hookPoint: z.enum(['before-execute', 'after-execute', 'on-webhook', 'ui-toolbar']),
-	capabilities: z.array(z.string().min(2).max(64)).min(1).max(16),
-	wasmBundleSha256: z.string().regex(/^[a-f0-9]{64}$/, 'Expected 64-char SHA-256 wasm digest'),
-	publisherSignatureHmac: z.string().min(32).max(128).optional(),
-	memoryLimitMb: z.number().int().min(8).max(256).default(64),
-	simulatedColdStartMs: z.number().min(0).max(1000).default(9),
-});
-
-export const UpdatePluginExtensionSchema = z.object({
-	version: z.number().int().min(1),
-	enabled: z.boolean().optional(),
-	capabilities: z.array(z.string().min(2).max(64)).min(1).max(16).optional(),
-});
-
-export type CreatePluginExtensionInput = z.infer<typeof CreatePluginExtensionSchema>;
-export type UpdatePluginExtensionInput = z.infer<typeof UpdatePluginExtensionSchema>;
-
-export interface PluginExtensionPayload {
-	pluginId: string;
-	pluginVersion: string;
-	hookPoint: 'before-execute' | 'after-execute' | 'on-webhook' | 'ui-toolbar';
-	capabilities: readonly string[];
-	wasmBundleSha256: string;
-	manifestDigestSha256: string;
-	verifiedSignature: boolean;
-	enabled: boolean;
-	memoryLimitMb: number;
-	coldStartMs: number;
-	slaTargetMet: boolean;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+export class PluginRuntimeError extends Error{constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='PluginRuntimeError';}}
+const fail=(code:string,message:string,status=409)=>new PluginRuntimeError(status,code,message);
+const installs=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_installed_extensions_f32'),invocations=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f32_invocations'),kv=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f32_kv');
+async function read(db:SqlQueryExecutor,p:P,id:string,lock=false){
+	const r=(await db.query<Row>(`SELECT * FROM ${installs(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0];if(!r)throw fail('PLUGIN_NOT_FOUND','Plugin installation unavailable.',404);return r;
 }
-
-export type ColdStartSandboxFn = (params: {
-	pluginId: string;
-	wasmBundleSha256: string;
-}) => Promise<{ coldStartMs: number }>;
-
-export function assertAllowedCapabilities(capabilities: readonly string[]): void {
-	for (const cap of capabilities) {
-		if (!ALLOWED_SANDBOX_CAPABILITIES.has(cap)) {
-			throw new PluginRuntimeError(
-				403,
-				'FORBIDDEN_PLUGIN_CAPABILITY',
-				`Capability '${cap}' is denied by sandbox manifest policy.`,
-			);
+function checkEffects(raw:unknown,g:VerifiedPluginGrant,pluginId:string){
+	const out=Output.parse(raw);
+	for(const effect of out.effects){
+		switch(effect.kind){
+			case 'emit-event':if(!g.capabilities.includes('workflow:emit-event')||!g.eventTypes.includes(effect.eventType)||!effect.eventType.startsWith('plugin.'+pluginId+'.'))throw fail('PLUGIN_CAPABILITY_DENIED','Plugin event denied.',403);boundedHookJson(effect.payload);break;
+			case 'kv-put':if(!g.capabilities.includes('kv:tenant-scoped')||!g.kvPrefixes.some(p=>effect.key.startsWith(p)&&effect.key.length>p.length))throw fail('PLUGIN_CAPABILITY_DENIED','Plugin KV key denied.',403);boundedHookJson(effect.value);break;
+			case 'http-request':if(!g.capabilities.includes('http:allowlisted')||!g.endpoints.some(e=>e.ref===effect.endpointRef&&e.methods.includes(effect.method))||effect.method==='GET'&&effect.bodyRef!==null)throw fail('PLUGIN_CAPABILITY_DENIED','Plugin HTTP reference denied.',403);break;
+			case 'ui-panel':if(!g.capabilities.includes('ui:panel-slot')||!g.uiSlots.includes(effect.slotRef))throw fail('PLUGIN_CAPABILITY_DENIED','Plugin UI slot denied.',403);break;
 		}
 	}
+	boundedHookJson(out);return out.effects;
 }
-
-export function computePluginSignature(
-	pluginId: string,
-	pluginVersion: string,
-	wasmBundleSha256: string,
-	signingSecret: string,
-): string {
-	return createHmac('sha256', signingSecret)
-		.update(`${pluginId}@${pluginVersion}:${wasmBundleSha256}`, 'utf8')
-		.digest('hex');
-}
-
-export function verifyPluginSignature(
-	pluginId: string,
-	pluginVersion: string,
-	wasmBundleSha256: string,
-	providedSignature: string,
-	signingSecret: string,
-): boolean {
-	const expected = computePluginSignature(pluginId, pluginVersion, wasmBundleSha256, signingSecret);
-	const a = Buffer.from(expected, 'utf8');
-	const b = Buffer.from(providedSignature, 'utf8');
-	if (a.length !== b.length) {
-		return false;
+export class PluginRuntimeService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:PluginRuntimeAuthority){}
+	private async allow(p:P,w:string,ref:string,action:Action){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);if(!Object.is(await this.authority.authorize(p,w,ref,action),true))throw fail('PLUGIN_ACCESS_DENIED','Plugin access denied.',403);
 	}
-	return timingSafeEqual(a, b);
-}
-
-export class PluginRuntimeService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch7FeatureRepository<PluginExtensionPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly signingSecret: string,
-		private readonly coldStartSandboxFn?: ColdStartSandboxFn,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreatePluginExtensionInput,
-	): Promise<{
-		record: FeatureStateRow<PluginExtensionPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreatePluginExtensionSchema.parse(rawInput);
-		assertAllowedCapabilities(input.capabilities);
-
-		let verifiedSignature = true;
-		if (input.publisherSignatureHmac !== undefined) {
-			verifiedSignature = verifyPluginSignature(
-				input.pluginId,
-				input.pluginVersion,
-				input.wasmBundleSha256,
-				input.publisherSignatureHmac,
-				this.signingSecret,
-			);
-			if (!verifiedSignature) {
-				throw new PluginRuntimeError(
-					403,
-					'INVALID_PLUGIN_SIGNATURE',
-					'Plugin publisher HMAC-SHA256 signature verification failed.',
-				);
+	private async artifact(p:P,w:string,ref:string){
+		const b=await this.authority.readBundle(p,w,ref),keyId=Ref.parse((b.manifest as {publisherKeyId?:unknown})?.publisherKeyId),key=await this.authority.publisherKey(p,keyId);
+		if(!key)throw fail('PLUGIN_PUBLISHER_DENIED','Trusted publisher key unavailable.',403);
+		const manifest=verifyPluginManifest(b.manifest,b.signature,key);return {manifest,signature:b.signature,bytes:b.bytes,digest:pluginScopeDigest(manifest)};
+	}
+	private async grant(p:P,w:string,ref:string,digest:string,manifest:SignedPluginManifest){
+		const g=Grant.parse(await this.authority.resolveGrant(p,w,ref,digest));assertAllowedCapabilities(g.capabilities);
+		if(g.tenantId!==p.tenantId||g.workspaceId!==w||g.pluginRef!==ref||g.manifestDigest!==digest||[...g.capabilities].sort().join(',')!==manifest.capabilities.join(','))throw fail('PLUGIN_GRANT_SCOPE','Native grant does not match signed capabilities.',403);
+		return g;
+	}
+	private async live(p:P,r:Row,action:Action){
+		await this.allow(p,r.workspace_id,r.plugin_ref,action);
+		const b=await this.artifact(p,r.workspace_id,r.plugin_ref),g=await this.grant(p,r.workspace_id,r.plugin_ref,b.digest,b.manifest);
+		if(b.digest!==r.manifest_digest||b.signature!==r.signature||pluginScopeDigest(g)!==r.grant_digest)throw fail('PLUGIN_GRANT_CHANGED','Plugin artifact or native grant changed; reinstall required.',403);return {b,g};
+	}
+	async create(p:P,key:string,raw:unknown){
+		const i=CreatePluginExtensionSchema.parse(raw);await this.allow(p,i.workspaceId,i.pluginRef,'install');
+		const b=await this.artifact(p,i.workspaceId,i.pluginRef),g=await this.grant(p,i.workspaceId,i.pluginRef,b.digest,b.manifest),gd=pluginScopeDigest(g);
+		const checked=await runPluginWasm(b.bytes,b.manifest,{},true);
+		return await this.coordinator.execute({...p,operation:'f32.create',idempotencyKey:key,request:{...i,manifestDigest:b.digest,grantDigest:gd}},async db=>{
+			const id=randomUUID();await db.query(`INSERT INTO ${installs(db)}(tenant_id,id,workspace_id,plugin_ref,manifest_json,manifest_digest,signature,grant_json,grant_digest,enabled,version,validation_ms) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8::jsonb,$9,true,1,$10)`,[p.tenantId,id,i.workspaceId,i.pluginRef,canonicalNrj8nJson(b.manifest),b.digest,b.signature,canonicalNrj8nJson(g),gd,checked.coldStartMs]);
+			return {id,enabled:true,version:1,manifestDigest:b.digest,validationMs:checked.coldStartMs};
+		});
+	}
+	async update(p:P,id:string,key:string,raw:unknown){
+		Id.parse(id);const i=UpdatePluginExtensionSchema.parse(raw),r=await read(this.db,p,id);await this.allow(p,r.workspace_id,r.plugin_ref,'policy');if(i.enabled)await this.live(p,r,'policy');
+		return await this.coordinator.execute({...p,operation:'f32.update',idempotencyKey:key,request:{id,...i}},async db=>{
+			const changed=await db.query(`UPDATE ${installs(db)} SET enabled=$3,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$4 RETURNING id`,[p.tenantId,id,i.enabled,i.version]);if(changed.rowCount!==1)throw fail('PLUGIN_VERSION_CONFLICT','Plugin policy changed.');return {id,enabled:i.enabled,version:i.version+1};
+		});
+	}
+	async invoke(p:P,id:string,key:string,raw:unknown){
+		Id.parse(id);z.string().min(1).max(128).parse(key);const {hookRef}=Invoke.parse(raw),r=await read(this.db,p,id);if(!Object.is(r.enabled,true))throw fail('PLUGIN_DISABLED','Plugin disabled.',403);
+		const {b,g}=await this.live(p,r,'invoke'),context=await this.authority.readHookContext(p,r.workspace_id,r.plugin_ref,hookRef,r.grant_digest,r.manifest_digest);
+		if(context.tenantId!==p.tenantId||context.actorId!==p.actorId||context.workspaceId!==r.workspace_id||context.hookRef!==hookRef||context.grantDigest!==r.grant_digest||context.manifestDigest!==r.manifest_digest)throw fail('PLUGIN_INPUT_SCOPE','Native hook input scope mismatch.',403);
+		const input=JSON.parse(boundedHookJson(context.value)),inputDigest=pluginScopeDigest(input),request={id,hookRef,inputDigest,manifestDigest:r.manifest_digest,grantDigest:r.grant_digest,version:r.version},requestDigest=pluginScopeDigest(request);
+		const old=(await this.db.query<{id:string;request_digest:string;output_digest:string;effect_count:number;cold_start_ms:number}>(`SELECT id,request_digest,output_digest,effect_count,cold_start_ms FROM ${invocations(this.db)} WHERE tenant_id=$1 AND installation_id=$2 AND actor_id=$3 AND idempotency_key=$4`,[p.tenantId,id,p.actorId,key])).rows[0];
+		if(old){if(old.request_digest!==requestDigest)throw fail('PLUGIN_IDEMPOTENCY_CONFLICT','Hook request identity changed.');return {id:old.id,deduplicated:true,outputDigest:old.output_digest,effectCount:old.effect_count,coldStartMs:old.cold_start_ms};}
+		const sandbox=await runPluginWasm(b.bytes,b.manifest,input),effects=checkEffects(sandbox.output,g,b.manifest.pluginId),out=boundedHookJson(effects),outputDigest=pluginScopeDigest(effects);await this.live(p,r,'invoke');
+		const mutation=await this.coordinator.execute({...p,operation:'f32.invoke',idempotencyKey:key,request},async db=>{
+			const current=await read(db,p,id,true);if(!Object.is(current.enabled,true)||current.version!==r.version||current.grant_digest!==r.grant_digest)throw fail('PLUGIN_POLICY_CHANGED','Plugin permission changed.');
+			const invocationId=randomUUID();
+			await db.query(`INSERT INTO ${invocations(db)}(tenant_id,installation_id,id,actor_id,idempotency_key,request_digest,output_digest,effect_count,cold_start_ms,effects_json) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,[p.tenantId,id,invocationId,p.actorId,key,requestDigest,outputDigest,effects.length,sandbox.coldStartMs,out]);
+			const box=new PostgresNrj8nOutbox(db);
+			for(const [index,e] of effects.entries()){
+				const eventKey=invocationId+':'+index;
+				if(e.kind==='kv-put'){await db.query(`INSERT INTO ${kv(db)}(tenant_id,installation_id,key,value_json,version) VALUES($1,$2,$3,$4::jsonb,1) ON CONFLICT(tenant_id,installation_id,key) DO UPDATE SET value_json=EXCLUDED.value_json,version=${kv(db)}.version+1`,[p.tenantId,id,e.key,boundedHookJson(e.value)]);}
+				else if(e.kind==='emit-event')await box.enqueue({tenantId:p.tenantId,eventKey,topic:e.eventType,payload:{installationId:id,invocationId,actorId:p.actorId,grantDigest:r.grant_digest,value:JSON.parse(boundedHookJson(e.payload))}});
+				else if(e.kind==='http-request')await box.enqueue({tenantId:p.tenantId,eventKey,topic:'nrj8n.f32.http-intent',payload:{installationId:id,invocationId,actorId:p.actorId,grantDigest:r.grant_digest,endpointRef:e.endpointRef,method:e.method,bodyRef:e.bodyRef}});
+				else await box.enqueue({tenantId:p.tenantId,eventKey,topic:'nrj8n.f32.ui-intent',payload:{installationId:id,invocationId,actorId:p.actorId,grantDigest:r.grant_digest,slotRef:e.slotRef,text:e.text}});
 			}
-		}
-
-		const { result: sandboxOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			coldStartMs: number;
-			enabled: boolean;
-		}>(
-			async () => {
-				if (this.coldStartSandboxFn) {
-					const res = await this.coldStartSandboxFn({
-						pluginId: input.pluginId,
-						wasmBundleSha256: input.wasmBundleSha256,
-					});
-					return { coldStartMs: res.coldStartMs, enabled: true };
-				}
-				return { coldStartMs: input.simulatedColdStartMs, enabled: true };
-			},
-			() => ({
-				coldStartMs: 0,
-				enabled: false,
-			}),
-		);
-
-		const manifestDigestSha256 = sha256Canonical({
-			pluginId: input.pluginId,
-			pluginVersion: input.pluginVersion,
-			hookPoint: input.hookPoint,
-			capabilities: [...input.capabilities].sort(),
-			wasmBundleSha256: input.wasmBundleSha256,
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:invocationId,topic:PLUGIN_RUNTIME_EVENT_TYPE,payload:{installationId:id,invocationId,outputDigest,effectCount:effects.length,coldStartMs:sandbox.coldStartMs}});
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F32',entityId:id,action:'invoke',latencyMs:Math.round(sandbox.coldStartMs)});
+			return {id:invocationId,outputDigest,effectCount:effects.length,coldStartMs:sandbox.coldStartMs};
 		});
-
-		const slaTargetMet = sandboxOutcome.coldStartMs < 20;
-		const cloudEvent = buildCloudEventEnvelope({
-			type: PLUGIN_RUNTIME_EVENT_TYPE,
-			source: '/nrj8n/plugins/runtime',
-			subject: `${input.pluginId}@${input.pluginVersion}`,
-			tenantId: principal.tenantId,
-			data: {
-				pluginId: input.pluginId,
-				hookPoint: input.hookPoint,
-				coldStartMs: sandboxOutcome.coldStartMs,
-				slaTargetMet,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: PluginExtensionPayload = {
-			pluginId: input.pluginId,
-			pluginVersion: input.pluginVersion,
-			hookPoint: input.hookPoint,
-			capabilities: input.capabilities,
-			wasmBundleSha256: input.wasmBundleSha256,
-			manifestDigestSha256,
-			verifiedSignature,
-			enabled: sandboxOutcome.enabled,
-			memoryLimitMb: input.memoryLimitMb,
-			coldStartMs: sandboxOutcome.coldStartMs,
-			slaTargetMet,
-			degradedFallbackUsed,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F32',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-
-		return { record: row, deduplicated, latencyMs };
+		return {...mutation.result,deduplicated:mutation.deduplicated};
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<PluginExtensionPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
+	async readKv(p:P,id:string,key:string){
+		Id.parse(id);Ref.parse(key);if(key.includes('..'))throw fail('PLUGIN_CAPABILITY_DENIED','Plugin KV key denied.',403);const r=await read(this.db,p,id),{g}=await this.live(p,r,'read');if(!Object.is(r.enabled,true)||!g.capabilities.includes('kv:tenant-scoped')||!g.kvPrefixes.some(v=>key.startsWith(v)&&key.length>v.length))throw fail('PLUGIN_CAPABILITY_DENIED','Plugin KV key denied.',403);
+		const row=(await this.db.query<{value_json:unknown;version:number}>(`SELECT value_json,version FROM ${kv(this.db)} WHERE tenant_id=$1 AND installation_id=$2 AND key=$3`,[p.tenantId,id,key])).rows[0];return row??null;
 	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<PluginExtensionPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdatePluginExtensionInput,
-	): Promise<{ record: FeatureStateRow<PluginExtensionPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdatePluginExtensionSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		const nextCaps = input.capabilities ?? existing.payload.capabilities;
-		assertAllowedCapabilities(nextCaps);
-
-		const nextPayload: PluginExtensionPayload = {
-			...existing.payload,
-			enabled: input.enabled ?? existing.payload.enabled,
-			capabilities: nextCaps,
-			cloudEvent: buildCloudEventEnvelope({
-				type: PLUGIN_RUNTIME_EVENT_TYPE,
-				source: '/nrj8n/plugins/runtime',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					enabled: input.enabled ?? existing.payload.enabled,
-					capabilityCount: nextCaps.length,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
-		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F32',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
-	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F32',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
-	}
+	async getById(p:P,id:string){Id.parse(id);const r=await read(this.db,p,id);await this.allow(p,r.workspace_id,r.plugin_ref,'read');return {id,enabled:r.enabled,version:r.version,manifestDigest:r.manifest_digest,capabilities:r.manifest_json.capabilities,validationMs:r.validation_ms};}
 }

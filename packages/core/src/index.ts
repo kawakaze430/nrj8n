@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { PluginRuntimeService, PluginRuntimeError, CreatePluginExtensionSchema, UpdatePluginExtensionSchema, type PluginRuntimeAuthority, type VerifiedPluginGrant } from './prod-batch-7/features/r03-f32-plugin-runtime';
+export { assertAllowedCapabilities, pluginDigest, pluginScopeDigest, inspectPluginWasm, signPluginManifest, verifyPluginManifest, boundedHookJson, runPluginWasm, type SignedPluginManifest, type PluginCapability } from './prod-batch-7/features/r03-f32-wasm-protocol';
