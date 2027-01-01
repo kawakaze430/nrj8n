@@ -18,7 +18,7 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 	it('isolates tenants, reserves one operation, recovers provider receipts and never fabricates scaling', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -26,20 +26,18 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 			owner = { tenantId, actorId: 'owner' },
 			worker = { tenantId, actorId: 'worker' };
 		const authorize: QueueScaleAuthorizer = async (p, queue, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					queue === 'work' &&
-					(p.actorId === 'owner'
-						? action !== 'dispatch'
-						: p.actorId === 'worker' && action === 'dispatch'),
-			);
+			p.tenantId === tenantId &&
+				queue === 'work' &&
+				(p.actorId === 'owner'
+					? action !== 'dispatch'
+					: p.actorId === 'worker' && action === 'dispatch');
 		let available = true,
 			readyWorkers = 2,
 			queueDepth = 250,
 			cap = 20;
 		const observe: QueueTelemetryProvider = async () => {
-			if (!available) return Promise.reject(new Error('telemetry offline'));
-			return Promise.resolve({
+			if (!available) throw new Error('telemetry offline');
+			return {
 				maxAuthorizedWorkers: cap,
 				telemetry: {
 					observedAtMs: Date.now(),
@@ -49,7 +47,7 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 					busyWorkers: Math.min(2, readyWorkers),
 					observedQueryMemoryMb: 300,
 				},
-			});
+			};
 		};
 		const db = createNrj8nQueryExecutor(
 			{
@@ -112,7 +110,7 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 		const receipts = new Map<string, Awaited<ReturnType<QueueScaleAdapter['apply']>>>();
 		let calls = 0;
 		const adapter: QueueScaleAdapter = {
-			lookup: async (request) => Promise.resolve(receipts.get(request.operationId) ?? null),
+			lookup: async (request) => receipts.get(request.operationId) ?? null,
 			apply: async (request) => {
 				calls += 1;
 				expect(request.tenantId).toBe(tenantId);
@@ -129,7 +127,7 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 				};
 				receipts.set(request.operationId, receipt);
 				// Simulate ambiguous provider response after actual fixture state changed.
-				return Promise.reject(new Error('lost response'));
+				throw new Error('lost response');
 			},
 		};
 		await expect(service.dispatch(owner, intentId, adapter)).rejects.toMatchObject({
