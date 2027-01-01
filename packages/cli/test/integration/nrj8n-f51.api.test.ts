@@ -152,7 +152,7 @@ describe('F51 native handoff API', () => {
 	it('simulates a seven-day approval wait with two distinct reviewers in PostgreSQL', async () => {
 		const dataSource = Container.get(DataSource);
 		if (dataSource.options.type !== 'postgres') {
-			expect(dataSource.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(dataSource.options.type);
 			return;
 		}
 		const project = await createTeamProject();
