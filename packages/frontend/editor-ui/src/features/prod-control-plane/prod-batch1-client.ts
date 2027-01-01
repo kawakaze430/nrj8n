@@ -197,7 +197,7 @@ export class ProdBatch1Client {
 	constructor(options: ProdBatch1ClientOptions = {}) {
 		this.baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '');
 		this.auth = options.auth ?? {};
-		this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+		this.fetchFn = options.fetchFn ?? (async (input, init) => await globalThis.fetch(input, init));
 	}
 
 	setAuth(auth: ProdBatch1AuthConfig): void {
@@ -278,7 +278,7 @@ export class ProdBatch1Client {
 	async listRecords(
 		featureSlug: Batch1FeatureSlug,
 	): Promise<NormalizedApiResponse<ControlPlaneRecord[]>> {
-		return this.executeRequest<ControlPlaneRecord[]>(
+		return await this.executeRequest<ControlPlaneRecord[]>(
 			this.getEndpoint(featureSlug),
 			{
 				method: 'GET',
@@ -309,7 +309,7 @@ export class ProdBatch1Client {
 		idempotencyKey: string,
 		body: CreateRecordInput,
 	): Promise<NormalizedApiResponse<ControlPlaneRecord>> {
-		return this.executeRequest<ControlPlaneRecord>(
+		return await this.executeRequest<ControlPlaneRecord>(
 			this.getEndpoint(featureSlug),
 			{
 				method: 'POST',
@@ -333,10 +333,10 @@ export class ProdBatch1Client {
 		id: string,
 		body: UpdateRecordInput,
 	): Promise<NormalizedApiResponse<ControlPlaneRecord>> {
-		return this.executeRequest<ControlPlaneRecord>(
+		return await this.executeRequest<ControlPlaneRecord>(
 			`${this.getEndpoint(featureSlug)}/${encodeURIComponent(id)}`,
 			{
-				method: 'PUT',
+				method: 'PATCH',
 				headers: this.buildHeaders({
 					'Content-Type': 'application/json',
 				}),
@@ -355,7 +355,7 @@ export class ProdBatch1Client {
 		featureSlug: Batch1FeatureSlug,
 		id: string,
 	): Promise<NormalizedApiResponse<DeleteRecordResult>> {
-		return this.executeRequest<DeleteRecordResult>(
+		return await this.executeRequest<DeleteRecordResult>(
 			`${this.getEndpoint(featureSlug)}/${encodeURIComponent(id)}`,
 			{
 				method: 'DELETE',
