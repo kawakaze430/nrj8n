@@ -1,8 +1,9 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nTraceEvidence1796655486764 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const snapshots=escape.tableName('nrj8n_otel_cost_attribution_f64'),heads=escape.tableName('nrj8n_trace_heads_f64');
+export class CreateNrj8nTraceEvidence1796655486764 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const snapshots = escape.tableName('nrj8n_otel_cost_attribution_f64'),
+			heads = escape.tableName('nrj8n_trace_heads_f64');
 		await runQuery(`CREATE TABLE ${snapshots}(
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),tenant_id TEXT NOT NULL,trace_id CHAR(32) NOT NULL CHECK(trace_id~'^[a-f0-9]{32}$' AND trace_id<>'00000000000000000000000000000000'),
 			execution_id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
@@ -26,8 +27,10 @@ export class CreateNrj8nTraceEvidence1796655486764 implements ReversibleMigratio
 			FOREIGN KEY(tenant_id,trace_id,execution_id,last_revision,last_id) REFERENCES ${snapshots}(tenant_id,trace_id,execution_id,revision,id),
 			CHECK((last_revision=0)=(last_id IS NULL))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f64_tenant_recent')} ON ${snapshots}(tenant_id,created_at DESC)`);
-		const guard=escape.functionName('nrj8n_f64_trace_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f64_tenant_recent')} ON ${snapshots}(tenant_id,created_at DESC)`,
+		);
+		const guard = escape.functionName('nrj8n_f64_trace_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Trace evidence is immutable'; END IF;
 			IF NEW.version<>OLD.version+1 OR
@@ -38,13 +41,19 @@ export class CreateNrj8nTraceEvidence1796655486764 implements ReversibleMigratio
 				OLD.status='archived' THEN RAISE EXCEPTION 'Invalid trace evidence status transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f64_trace_immutable')} BEFORE UPDATE OR DELETE ON ${snapshots} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f64_trace_immutable')} BEFORE UPDATE OR DELETE ON ${snapshots} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const snapshots=escape.tableName('nrj8n_otel_cost_attribution_f64'),heads=escape.tableName('nrj8n_trace_heads_f64');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${snapshots}) OR EXISTS(SELECT 1 FROM ${heads}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Trace rollback blocked: preserve evidence.');
-		await runQuery(`DROP TABLE ${heads}`);await runQuery(`DROP TABLE ${snapshots}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const snapshots = escape.tableName('nrj8n_otel_cost_attribution_f64'),
+			heads = escape.tableName('nrj8n_trace_heads_f64');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${snapshots}) OR EXISTS(SELECT 1 FROM ${heads}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false) throw new Error('Trace rollback blocked: preserve evidence.');
+		await runQuery(`DROP TABLE ${heads}`);
+		await runQuery(`DROP TABLE ${snapshots}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f64_trace_guard')}()`);
 	}
 }
