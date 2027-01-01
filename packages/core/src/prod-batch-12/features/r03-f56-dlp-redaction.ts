@@ -59,7 +59,7 @@ export interface DlpRedactionPayload {
 	sanitizedPayloadText: string;
 	redactedEntityCount: number;
 	entityTypes: readonly string[];
-	vaultTokens: ReadonlyArray<EncryptedVaultTokenEntry>;
+	vaultTokens: readonly EncryptedVaultTokenEntry[];
 	overheadMs: number;
 	overheadSlaMet: boolean;
 	auditStatus: 'logged' | 'reviewed' | 'archived';
