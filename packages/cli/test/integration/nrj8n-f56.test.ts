@@ -55,7 +55,7 @@ describe('F56 encrypted DLP output and explicit token access', () => {
 		const key = { id: 'key-v1', key: randomBytes(32) };
 		const keys: DlpKeyProvider = {
 			activeKey: async () => key,
-			resolveKey: async (t, k) => t === tenantId && k === key.id ? key : null,
+			resolveKey: async (t, k) => (t === tenantId && k === key.id ? key : null),
 		};
 		const detector: LocalSemanticDetector = async (request) => {
 			if (detectorMode === 'outage') return Promise.reject(new Error('local detector offline'));
