@@ -36,3 +36,14 @@ describe('R03-F39 (standalone-desktop) isolated branch verification', () => {
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
 	});
 });
+
+describe('F39 desktop registration and actual sync protocol',()=>{
+	it('does not trust claimed keychain, TLS pins, launch latency, RAM or cursor',()=>{
+		const input={deviceId:'device',osTarget:'windows-11',protocolVersion:1};
+		expect(FeatureModule.CreateDesktopSyncSchema.safeParse(input).success).toBe(true);
+		for(const extra of [{keychainBacked:true},{lastSeq:50},{coldLaunchMs:850},{idleRamMb:132},{tlsPinSha256:'a'.repeat(64)}]){
+			expect(FeatureModule.CreateDesktopSyncSchema.safeParse({...input,...extra}).success).toBe(false);
+		}
+		expect(FeatureModule.UpdateDesktopSyncSchema.safeParse({protocolVersion:1,deltas:[],lastSeq:1}).success).toBe(false);
+	});
+});

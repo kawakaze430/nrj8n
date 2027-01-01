@@ -39,3 +39,26 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	StandaloneDesktopError,
+	StandaloneDesktopService,
+	CreateDesktopSyncSchema,
+	UpdateDesktopSyncSchema,
+	registerDesktopDeviceTransaction,
+	applyDesktopDeltasTransaction,
+	readDesktopDocumentSnapshot,
+	type DesktopSyncPayload,
+	type DesktopSyncAuthorizer,
+} from './prod-batch-8/features/r03-f39-standalone-desktop';
+export {
+	DESKTOP_SYNC_PROTOCOL,
+	desktopDeltaDigest,
+	parseDesktopDelta,
+	parseDesktopBatch,
+	parseDesktopReceipt,
+	type DesktopDelta,
+	type DesktopDeltaBody,
+	type DesktopReceipt,
+} from './prod-batch-8/features/r03-f39-desktop-protocol';
+export { PostgresBatch8FeatureRepository } from './prod-batch-8/db/batch8-postgres-repository';
