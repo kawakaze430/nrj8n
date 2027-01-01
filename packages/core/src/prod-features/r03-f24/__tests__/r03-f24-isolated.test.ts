@@ -63,10 +63,10 @@ function setup(renderPdfFn?: ConstructorParameters<typeof FeatureModule.PdfExpor
 	const ledger = mock<PostgresUsageLedgerRepository>();
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) => JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
 		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const current = rows.get(id);
 		if (current) return Promise.resolve({ record: current, deduplicated: true });
@@ -78,7 +78,7 @@ function setup(renderPdfFn?: ConstructorParameters<typeof FeatureModule.PdfExpor
 		rows.set(id, record);
 		return Promise.resolve({ record, deduplicated: false });
 	});
-	repo.updateWithOptimisticLock.mockImplementation((params) => {
+	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const current = rows.get(params.id);
 		if (!current || current.tenantId !== params.tenantId || current.version !== params.expectedVersion) {
 			return Promise.reject(new Error('VERSION_CONFLICT'));
@@ -87,7 +87,7 @@ function setup(renderPdfFn?: ConstructorParameters<typeof FeatureModule.PdfExpor
 		rows.set(params.id, updated);
 		return Promise.resolve(updated);
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
 		return Promise.resolve(row?.tenantId === tenantId ? row : null);
 	});
