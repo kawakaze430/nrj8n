@@ -52,7 +52,7 @@ export class CreateNrj8nAirgapPlans1796655486768 implements ReversibleMigration 
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${plans}) OR EXISTS(SELECT 1 FROM ${receipts}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Airgap rollback blocked: retain observed cluster evidence.');
 		await runQuery(`DROP TABLE ${receipts}`);
 		await runQuery(`DROP TABLE ${plans}`);

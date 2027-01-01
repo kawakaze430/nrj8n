@@ -71,11 +71,11 @@ describe('F68 airgap plan state and verified cluster observations', () => {
 			profileChanged = false;
 		const authorize: AirgapAuthorizer = async (p, cluster, namespace, action) =>
 			p.tenantId === tenantId &&
-				cluster === config.clusterName &&
-				namespace === config.namespace &&
-				(p.actorId === 'owner'
-					? action !== 'record_observation'
-					: p.actorId === 'observer' && action === 'record_observation');
+			cluster === config.clusterName &&
+			namespace === config.namespace &&
+			(p.actorId === 'owner'
+				? action !== 'record_observation'
+				: p.actorId === 'observer' && action === 'record_observation');
 		const resolveProfile: AirgapProfileProvider = async (p) =>
 			available && p.tenantId === tenantId
 				? {
