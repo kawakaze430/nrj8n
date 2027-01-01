@@ -154,3 +154,5 @@ declare module 'http' {
 		req?: ClientRequest;
 	}
 }
+
+export { canonicalOfflineJson, canonicalOfflineMutation, validateOfflineMutation, validateOfflineReceipt, validateOfflineScope, type OfflineDraftMutation, type OfflineMutationReceipt, type OfflineDeviceScope, type OfflineJson } from './nrj8n-offline';

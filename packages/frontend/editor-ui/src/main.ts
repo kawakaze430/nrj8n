@@ -35,6 +35,7 @@ import { registerComponentSlots } from '@/app/componentSlots.manifest';
 import { registerShellCapabilities } from '@/app/capabilities.manifest';
 import { registerUpgradeRedirectGuard } from '@/app/upgradeRedirectGuard.manifest';
 import { installRenderTracker } from '@/app/dev/render-tracker';
+import { registerOfflinePwa } from '@/app/pwa/register-offline-pwa';
 
 import type { VueScanOptions } from 'z-vue-scan';
 
@@ -88,6 +89,12 @@ if (import.meta.env.VUE_SCAN) {
 }
 
 app.mount('#app');
+
+if (import.meta.env.PROD) {
+	void registerOfflinePwa(window.BASE_PATH ?? '/').catch(() => {
+		// The authenticated editor still works when static offline installation is unavailable.
+	});
+}
 
 if (import.meta.env.DEV) {
 	void import('@/app/dev/dev-panel').then((m) => m.mountDevPanel());
