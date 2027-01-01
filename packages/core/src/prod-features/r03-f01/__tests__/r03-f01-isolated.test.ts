@@ -60,8 +60,8 @@ function setup(dispatch?: (order: readonly string[], context: unknown) => Promis
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
-		rows.get(key(tenantId, idempotencyKey)) ?? null,
+	repo.findByIdempotencyKey.mockImplementation(
+		async (tenantId, idempotencyKey) => rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
 	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
