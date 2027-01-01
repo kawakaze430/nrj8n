@@ -1,8 +1,9 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const groups=escape.tableName('nrj8n_upstream_quota_groups_f58'),requests=escape.tableName('nrj8n_distributed_rate_governor_f58');
+export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const groups = escape.tableName('nrj8n_upstream_quota_groups_f58'),
+			requests = escape.tableName('nrj8n_distributed_rate_governor_f58');
 		await runQuery(`CREATE TABLE ${groups}(
 			group_key CHAR(64) PRIMARY KEY CHECK(group_key~'^[a-f0-9]{64}$'),policy_revision INTEGER NOT NULL CHECK(policy_revision>0),
 			policy_json JSONB NOT NULL,last_observed_ms BIGINT NOT NULL CHECK(last_observed_ms>=0),cooldown_until_ms BIGINT NOT NULL CHECK(cooldown_until_ms>=0),
@@ -22,10 +23,16 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 				OR(status='completed' AND admitted_at_ms IS NOT NULL AND start_by_ms IS NOT NULL AND permit_id IS NOT NULL AND permit_actor_id IS NOT NULL AND consumed_at_ms IS NOT NULL AND receipt_json IS NOT NULL AND receipt_digest IS NOT NULL)),
 			CHECK(consumed_at_ms IS NULL OR consumed_at_ms BETWEEN admitted_at_ms AND start_by_ms)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f58_queue')} ON ${requests}(group_key,priority_rank,queue_order) WHERE status='queued'`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f58_window')} ON ${requests}(group_key,admitted_at_ms) WHERE admitted_at_ms IS NOT NULL`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f58_inflight')} ON ${requests}(group_key) WHERE status='started'`);
-		const guard=escape.functionName('nrj8n_f58_request_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f58_queue')} ON ${requests}(group_key,priority_rank,queue_order) WHERE status='queued'`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f58_window')} ON ${requests}(group_key,admitted_at_ms) WHERE admitted_at_ms IS NOT NULL`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f58_inflight')} ON ${requests}(group_key) WHERE status='started'`,
+		);
+		const guard = escape.functionName('nrj8n_f58_request_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Quota request history cannot be deleted'; END IF;
@@ -39,13 +46,20 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_request_immutable')} BEFORE UPDATE OR DELETE ON ${requests} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_request_immutable')} BEFORE UPDATE OR DELETE ON ${requests} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const groups=escape.tableName('nrj8n_upstream_quota_groups_f58'),requests=escape.tableName('nrj8n_distributed_rate_governor_f58');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${groups}) OR EXISTS(SELECT 1 FROM ${requests}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Quota governor rollback blocked: preserve upstream request history.');
-		await runQuery(`DROP TABLE ${requests}`);await runQuery(`DROP TABLE ${groups}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const groups = escape.tableName('nrj8n_upstream_quota_groups_f58'),
+			requests = escape.tableName('nrj8n_distributed_rate_governor_f58');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${groups}) OR EXISTS(SELECT 1 FROM ${requests}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Quota governor rollback blocked: preserve upstream request history.');
+		await runQuery(`DROP TABLE ${requests}`);
+		await runQuery(`DROP TABLE ${groups}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f58_request_guard')}()`);
 	}
 }
