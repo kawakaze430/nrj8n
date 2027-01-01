@@ -96,16 +96,19 @@ describe('F68 airgap plan state and verified cluster observations', () => {
 					? (receipts.get(receiptId) ?? null)
 					: null,
 			);
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const coordinator = new Nrj8nMutationCoordinator({
 				databaseType: source.options.type,

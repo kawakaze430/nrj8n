@@ -102,7 +102,11 @@ export function manifestDigest(manifests: readonly Manifest[]) {
 	return createHash('sha256').update(canonical(manifests)).digest('hex');
 }
 
-function validateAirgapScope(tenantId: string, config: AirgapDeploymentConfig, profile: AirgapApprovedProfile) {
+function validateAirgapScope(
+	tenantId: string,
+	config: AirgapDeploymentConfig,
+	profile: AirgapApprovedProfile,
+) {
 	if (
 		!tenantId ||
 		!profile.clusterUid ||
@@ -117,7 +121,8 @@ function validateAirgapScope(tenantId: string, config: AirgapDeploymentConfig, p
 		!label(config.namespace) ||
 		config.namespace === 'default' ||
 		['kube-system', 'kube-public', 'kube-node-lease'].includes(config.namespace)
-	) throw new Error('Unapproved or invalid air-gapped deployment profile.');
+	)
+		throw new Error('Unapproved or invalid air-gapped deployment profile.');
 }
 
 /** Build deterministic Kubernetes manifests; approval is a trusted server
@@ -473,7 +478,8 @@ function validateAirgapReceiptIdentity(
 		actual.dedicatedNamespaceAttestationDigest !== profile.dedicatedNamespaceAttestationDigest ||
 		!Object.is(actual.networkPolicyEnforced, true) ||
 		!Object.is(actual.secretReady, true)
-	) throw new Error('Airgap deployment receipt is incomplete, stale or mismatched.');
+	)
+		throw new Error('Airgap deployment receipt is incomplete, stale or mismatched.');
 }
 export function verifyAirgapReceipt(
 	expected: {
