@@ -53,7 +53,7 @@ export class CreateNrj8nModelBenchmarkEvidence1796655486779 implements Reversibl
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${strategies}) OR EXISTS(SELECT 1 FROM ${evidence}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Model benchmark rollback blocked: preserve measured evidence.');
 		await runQuery(`DROP TABLE ${evidence}`);
 		await runQuery(`DROP TABLE ${strategies}`);
