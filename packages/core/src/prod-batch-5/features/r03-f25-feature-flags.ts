@@ -268,10 +268,7 @@ export class FeatureFlagService {
 		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<FeatureFlagPayload> | null> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<FeatureFlagPayload> | null> {
 		return await this.repo.findById(tenantId, id);
 	}
 
@@ -336,10 +333,7 @@ export class FeatureFlagService {
 		return updated;
 	}
 
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<boolean> {
+	async delete(principal: { tenantId: string; actorId: string }, id: string): Promise<boolean> {
 		const startMs = Date.now();
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
