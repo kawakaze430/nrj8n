@@ -3,7 +3,6 @@ import { constantTimeEqualUtf8 } from '../../security/nrj8n-auth-guard';
 import {
 	canonicalNrj8nJson,
 	type Nrj8nMutationCoordinator,
-	type Nrj8nJson,
 	PostgresNrj8nOutbox,
 } from '../db/nrj8n-mutation';
 import {

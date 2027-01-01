@@ -64,13 +64,13 @@ function setup() {
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
-		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
+		rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const old = rows.get(id);
-		if (old) return Promise.resolve({ record: old, deduplicated: true });
+		if (old) return { record: old, deduplicated: true };
 		const record: Row = {
 			...params,
 			id,
@@ -79,11 +79,11 @@ function setup() {
 			updatedAt: '2027-01-01T00:00:00.000Z',
 		};
 		rows.set(id, record);
-		return Promise.resolve({ record, deduplicated: false });
+		return { record, deduplicated: false };
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
-		return Promise.resolve(row?.tenantId === tenantId ? row : null);
+		return row?.tenantId === tenantId ? row : null;
 	});
 	const transport = vi.fn().mockResolvedValue(undefined);
 	const service = new FeatureModule.CloudEventsBusService({
