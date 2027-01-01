@@ -36,3 +36,26 @@ describe('R03-F25 (feature-flags) isolated branch verification', () => {
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
 	});
 });
+
+describe('F25 deterministic rollout assignment',()=>{
+	const variants=[{key:'control',weightPercent:70},{key:'candidate',weightPercent:30},{key:'zero',weightPercent:0}];
+	it('preserves cohort and variant while increasing rollout',()=>{
+		let count=0;
+		for(let i=0;i<1000;i++){
+			const args=['tenant','flag','subject-'+i,'salt'] as const;
+			const small=FeatureModule.evaluateStickyBucket(...args,20,false,variants),large=FeatureModule.evaluateStickyBucket(...args,80,false,variants);
+			expect(small.bucketBps).toBe(large.bucketBps);
+			if(small.inRollout){count++;expect(large.inRollout).toBe(true);expect(small.assignedVariant).toBe(large.assignedVariant);}
+			expect(large.assignedVariant).not.toBe('zero');
+			expect(FeatureModule.evaluateStickyBucket(...args,100,true,variants).assignedVariant).toBeNull();
+		}
+		expect(count).toBeGreaterThan(100);expect(count).toBeLessThan(300);
+	});
+	it('rejects invalid weights and uses trusted audience requirements',()=>{
+		expect(()=>FeatureModule.validateFlagVariants([{key:'a',weightPercent:90}])).toThrow();
+		expect(()=>FeatureModule.validateFlagVariants([{key:'a',weightPercent:50},{key:'a',weightPercent:50}])).toThrow();
+		expect(FeatureModule.matchesAudiences(['beta','staff'],['staff','beta'])).toBe(true);
+		expect(FeatureModule.matchesAudiences(['beta','staff'],['staff'])).toBe(false);
+		expect(FeatureModule.CreateFeatureFlagSchema.safeParse({flagKey:'x1',rolloutPercent:100,variants,sampleSubjectId:'other'}).success).toBe(false);
+	});
+});
