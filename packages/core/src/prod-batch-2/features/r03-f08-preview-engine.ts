@@ -61,7 +61,7 @@ export function executeReplayPreview(input:unknown,rawPlan:unknown){
 		}
 		bounded(data);
 	}
-	return {abi:REPLAY_PREVIEW_ABI,outputDigest:replayDigest(data),stepCount:operations.length,changedPaths:[...new Set(changed)].sort()};
+	return {abi:REPLAY_PREVIEW_ABI as typeof REPLAY_PREVIEW_ABI,outputDigest:replayDigest(data),stepCount:operations.length,changedPaths:[...new Set(changed)].sort()};
 }
 export interface EncryptedPreviewPlan{alg:'AES-256-GCM';iv:string;tag:string;ciphertext:string}
 function planKey(secret:string){
