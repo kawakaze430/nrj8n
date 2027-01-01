@@ -1,3 +1,7 @@
+-- Historical prototype only. Do not apply this standalone SQL manually.
+-- The canonical migration is postgresdb/1796655486629-CreateNrj8nFoundationTables.ts,
+-- discovered by the n8n generated migration registry. It supports host prefixes,
+-- serializable ledger-head CAS, chain validation and protected audit rows.
 -- nrj8n Shared Foundation Tables (API Keys, Memberships, Usage Ledger)
 
 CREATE TABLE IF NOT EXISTS nrj8n_tenant_memberships (

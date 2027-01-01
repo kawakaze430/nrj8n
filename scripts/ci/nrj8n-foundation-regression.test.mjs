@@ -1,11 +1,13 @@
+import { stripTypeScriptTypes } from 'node:module';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Nrj8nAuthGuard, signHs256Jwt, sha256Hex, verifyHs256Jwt } from '../../packages/core/src/security/nrj8n-auth-guard.ts';
 import { runVerification, validateTestReport, scanFilesForViolations } from './verify-pr-evidence.mjs';
+import { SlidingWindowCircuitBreaker, TenantRateLimiter } from '../../packages/core/src/prod-batch-1/shared/resilience-and-crypto.ts';
 
 const secret = 'regression-test-only-secret-at-least-32-characters';
 const now = 1_750_000_000;
@@ -110,4 +112,85 @@ test('a supplied diff is actually scanned instead of ignored', (t) => {
     process.chdir(dir);
     assert.ok(runVerification(['--test-report',file,'--diff',patch]).errors.some((e) => e.includes('fnv1a-placeholder-hash')));
   } finally { process.chdir(previous); }
+});
+
+test('half-open circuit permits exactly one probe and denied callers use fallback', async () => {
+  let time = 0;
+  const breaker = new SlidingWindowCircuitBreaker({ failureThreshold: 1, windowMs: 10, halfOpenCooldownMs: 20, clock: () => time });
+  await breaker.execute(async () => { throw new Error('outage'); }, () => 'fallback');
+  assert.equal(breaker.getState(), 'OPEN');
+  time = 20;
+  let finish;
+  const probe = breaker.execute(() => new Promise((resolve) => { finish = resolve; }), () => 'fallback');
+  const denied = await breaker.execute(async () => 'unexpected second primary', () => 'fallback');
+  assert.deepEqual(denied, { result: 'fallback', degradedFallbackUsed: true });
+  finish('recovered');
+  assert.deepEqual(await probe, { result: 'recovered', degradedFallbackUsed: false });
+  assert.equal(breaker.getState(), 'CLOSED');
+});
+
+test('failed half-open probe restarts full cooldown even after old failures expire', async () => {
+  let time = 0;
+  const breaker = new SlidingWindowCircuitBreaker({ failureThreshold: 2, windowMs: 10, halfOpenCooldownMs: 20, clock: () => time });
+  const fail = async () => { throw new Error('outage'); };
+  await breaker.execute(fail, () => 'fallback');
+  await breaker.execute(fail, () => 'fallback');
+  time = 20;
+  await breaker.execute(fail, () => 'fallback');
+  time = 21;
+  assert.equal(breaker.getState(), 'OPEN');
+  assert.equal((await breaker.execute(async () => 'unexpected probe', () => 'fallback')).result, 'fallback');
+  time = 40;
+  assert.equal(breaker.getState(), 'HALF_OPEN');
+});
+
+test('in-flight call from an earlier circuit generation cannot close an opened circuit', async () => {
+  let time = 0;
+  const breaker = new SlidingWindowCircuitBreaker({ failureThreshold: 1, windowMs: 10, halfOpenCooldownMs: 20, clock: () => time });
+  let finish;
+  const pending = breaker.execute(() => new Promise((resolve) => { finish = resolve; }), () => 'fallback');
+  await breaker.execute(async () => { throw new Error('outage'); }, () => 'fallback');
+  finish('late success');
+  assert.equal((await pending).result, 'late success');
+  assert.equal(breaker.getState(), 'OPEN');
+});
+
+test('rate limiter rejects negative, nonfinite, zero, impossible costs and blank tenant', () => {
+  const limiter = new TenantRateLimiter({ capacity: 2, refillPerSecond: 1, clock: () => 0 });
+  for (const cost of [-1, 0, NaN, Infinity, 3]) assert.throws(() => limiter.consume('tenant-a', cost), RangeError);
+  assert.throws(() => limiter.consume(' ', 1), RangeError);
+  assert.equal(limiter.consume('tenant-a', 2).allowed, true);
+  assert.equal(limiter.consume('tenant-a', 1).allowed, false);
+  assert.equal(limiter.consume('tenant-b', 2).allowed, true);
+});
+
+test('backward clock does not mint tenant tokens', () => {
+  let time = 1000;
+  const limiter = new TenantRateLimiter({ capacity: 2, refillPerSecond: 1, clock: () => time });
+  assert.equal(limiter.consume('tenant-a', 2).allowed, true);
+  time = 0;
+  assert.equal(limiter.consume('tenant-a').allowed, false);
+  time = 1000;
+  assert.equal(limiter.consume('tenant-a').allowed, false);
+  time = 2000;
+  assert.equal(limiter.consume('tenant-a').allowed, true);
+});
+
+test('invalid resilience configuration fails closed', () => {
+  assert.throws(() => new SlidingWindowCircuitBreaker({ failureThreshold: 0 }), RangeError);
+  assert.throws(() => new SlidingWindowCircuitBreaker({ windowMs: Infinity }), RangeError);
+  assert.throws(() => new SlidingWindowCircuitBreaker({ halfOpenCooldownMs: -1 }), RangeError);
+  assert.throws(() => new TenantRateLimiter({ capacity: 0 }), RangeError);
+  assert.throws(() => new TenantRateLimiter({ refillPerSecond: NaN }), RangeError);
+});
+
+test('all sixteen production control-plane routes parse and remain authenticated', () => {
+	const router = readFileSync(new URL('../../packages/frontend/editor-ui/src/app/router.ts', import.meta.url), 'utf8');
+	assert.doesNotThrow(() => stripTypeScriptTypes(router, { mode: 'transform' }));
+	for (let i = 1; i <= 16; i++) {
+		const name = 'ProdBatch' + i + 'ControlPlane';
+		assert.equal(router.split("name: '" + name + "'").length - 1, 1);
+		const route = router.slice(router.indexOf("name: '" + name + "'"));
+		assert.ok(route.slice(0, 350).includes("middleware: ['authenticated']"));
+	}
 });

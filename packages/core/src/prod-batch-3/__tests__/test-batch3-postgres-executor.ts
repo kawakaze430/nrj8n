@@ -1,3 +1,4 @@
+import { queryTestUsageLedger } from '../../prod-batch-1/__tests__/test-postgres-executor';
 import type { SqlQueryExecutor, SqlQueryResult } from '../../prod-batch-1/db/postgres-repository';
 
 /**
@@ -55,31 +56,8 @@ export class TestBatch3PostgresSqlExecutor implements SqlQueryExecutor {
 			return { rows: found as TRow[], rowCount: found.length };
 		}
 
-		if (compact.includes('INSERT INTO nrj8n_usage_audit_ledger')) {
-			const row = {
-				id: params[0],
-				tenant_id: params[1],
-				actor_id: params[2],
-				feature_id: params[3],
-				entity_id: params[4],
-				action: params[5],
-				latency_ms: params[6],
-				prev_checksum: params[7],
-				entry_checksum: params[8],
-				created_at: params[9],
-			};
-			this.ledger.push(row);
-			return { rows: [row as unknown as TRow], rowCount: 1 };
-		}
-		if (compact.includes('FROM nrj8n_usage_audit_ledger')) {
-			const tenantId = String(params[0]);
-			const matching = this.ledger
-				.filter((l) => l.tenant_id === tenantId)
-				.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-			const limit = params[1] ? Number(params[1]) : 1;
-			const sliced = matching.slice(0, limit);
-			return { rows: sliced as TRow[], rowCount: sliced.length };
-		}
+		const ledgerResult = queryTestUsageLedger<TRow>(this.ledger, compact, params);
+		if (ledgerResult) return ledgerResult;
 
 		const tableMatch = compact.match(BATCH3_TABLE_REGEX);
 		if (!tableMatch) {

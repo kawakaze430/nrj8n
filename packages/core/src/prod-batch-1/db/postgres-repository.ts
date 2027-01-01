@@ -17,10 +17,58 @@ export interface SqlQueryResult<TRow extends Record<string, unknown> = Record<st
 }
 
 export interface SqlQueryExecutor {
+	/** The n8n database table prefix, when configured. */
+	readonly tablePrefix?: string;
 	query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params?: readonly unknown[],
 	): Promise<SqlQueryResult<TRow>>;
+}
+
+/** Accept only repository-owned table identifiers, with the host migration prefix. */
+export function qualifyNrj8nTable(db: SqlQueryExecutor, name: string): string {
+	if (!/^nrj8n_[a-z0-9_]+$/.test(name)) {
+		throw new Error('Disallowed NRJ8N table identifier.');
+	}
+	const prefix = db.tablePrefix ?? '';
+	if (prefix.includes('\0') || Buffer.byteLength(prefix + name, 'utf8') > 63) {
+		throw new Error('Invalid PostgreSQL table prefix.');
+	}
+	return prefix ? '"' + (prefix + name).replace(/"/g, '""') + '"' : name;
+}
+
+export interface StructuredTypeOrmQueryRunner {
+	query(sql: string, parameters?: unknown[], useStructuredResult?: boolean): Promise<unknown>;
+}
+
+/** Use a TypeORM QueryRunner so all queries stay on its active connection/transaction. */
+export function createNrj8nQueryExecutor(
+	runner: StructuredTypeOrmQueryRunner,
+	tablePrefix = '',
+): SqlQueryExecutor {
+	return {
+		tablePrefix,
+		async query<TRow extends Record<string, unknown>>(
+			sql: string,
+			params: readonly unknown[] = [],
+		): Promise<SqlQueryResult<TRow>> {
+			const result = await runner.query(sql, [...params], true);
+			if (
+				!result ||
+				typeof result !== 'object' ||
+				!('records' in result) ||
+				!Array.isArray(result.records)
+			) {
+				throw new Error('TypeORM structured SQL result is required.');
+			}
+			const affected = 'affected' in result ? result.affected : undefined;
+			const rowCount = typeof affected === 'number' ? affected : result.records.length;
+			if (!Number.isSafeInteger(rowCount) || rowCount < 0) {
+				throw new Error('Invalid TypeORM affected row count.');
+			}
+			return { rows: result.records as TRow[], rowCount };
+		},
+	};
 }
 
 export type Batch1TableName =
@@ -93,7 +141,7 @@ function mapFeatureRow<TPayload>(row: RawFeatureStateDbRow): FeatureStateRow<TPa
 }
 
 export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> {
-	private readonly tableName: Batch1TableName;
+	private readonly tableName: string;
 	private readonly db: SqlQueryExecutor;
 
 	constructor(db: SqlQueryExecutor, tableName: Batch1TableName) {
@@ -101,7 +149,7 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 			throw new Error(`Disallowed table name: ${String(tableName)}`);
 		}
 		this.db = db;
-		this.tableName = tableName;
+		this.tableName = qualifyNrj8nTable(db, tableName);
 	}
 
 	public async createIdempotent(params: {
@@ -277,64 +325,83 @@ export class PostgresUsageLedgerRepository {
 		action: string;
 		latencyMs: number;
 	}): Promise<UsageAuditLedgerEntry> {
-		const latest = await this.db.query<{ entry_checksum: string }>(
-			'SELECT entry_checksum FROM nrj8n_usage_audit_ledger WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 1',
-			[params.tenantId],
-		);
-		const prevChecksum = latest.rows[0]?.entry_checksum ?? GENESIS_CHECKSUM;
-		const id = randomUUID();
-		const createdAt = new Date().toISOString();
-		const entryChecksum = sha256Canonical({
-			id,
-			tenantId: params.tenantId,
-			actorId: params.actorId,
-			featureId: params.featureId,
-			entityId: params.entityId,
-			action: params.action,
-			latencyMs: params.latencyMs,
-			prevChecksum,
-			createdAt,
-		});
+		const ledger = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_ledger');
+		const heads = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_heads');
+		if (
+			!Number.isFinite(params.latencyMs) ||
+			params.latencyMs < 0 ||
+			Math.round(params.latencyMs) > 2_147_483_647
+		) {
+			throw new RangeError('Invalid usage latency.');
+		}
+		// Hash and store the exact same integer value.
+		const latencyMs = Math.round(params.latencyMs);
 
-		await this.db.query(
-			`INSERT INTO nrj8n_usage_audit_ledger
-				(id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			[
+		// Compare-and-swap the per-tenant head and insert the corresponding
+		// immutable event in one SQL statement. If another writer advances the
+		// head, no ledger row is inserted; retry with the now-current head.
+		for (let attempt = 0; attempt < 64; attempt += 1) {
+			const latest = await this.db.query<{ entry_checksum: string }>(
+				`SELECT entry_checksum FROM ${heads} WHERE tenant_id = $1`,
+				[params.tenantId],
+			);
+			const prevChecksum = latest.rows[0]?.entry_checksum ?? GENESIS_CHECKSUM;
+			const id = randomUUID();
+			const createdAt = new Date().toISOString();
+			const fields = {
 				id,
-				params.tenantId,
-				params.actorId,
-				params.featureId,
-				params.entityId,
-				params.action,
-				Math.max(0, Math.round(params.latencyMs)),
+				tenantId: params.tenantId,
+				actorId: params.actorId,
+				featureId: params.featureId,
+				entityId: params.entityId,
+				action: params.action,
+				latencyMs,
 				prevChecksum,
-				entryChecksum,
 				createdAt,
-			],
-		);
-
-		return {
-			id,
-			tenantId: params.tenantId,
-			actorId: params.actorId,
-			featureId: params.featureId,
-			entityId: params.entityId,
-			action: params.action,
-			latencyMs: Math.max(0, Math.round(params.latencyMs)),
-			prevChecksum,
-			entryChecksum,
-			createdAt,
-		};
+			};
+			const entryChecksum = sha256Canonical(fields);
+			const inserted = await this.db.query<{ id: string }>(
+				`WITH advanced AS (
+					INSERT INTO ${heads} AS head (tenant_id, entry_checksum, updated_at)
+					VALUES ($2, $9, $10)
+					ON CONFLICT (tenant_id) DO UPDATE
+					SET entry_checksum = EXCLUDED.entry_checksum, updated_at = EXCLUDED.updated_at
+					WHERE head.entry_checksum = $8
+					RETURNING tenant_id
+				 )
+				 INSERT INTO ${ledger}
+					(id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at)
+				 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM advanced
+				 RETURNING id`,
+				[
+					id,
+					params.tenantId,
+					params.actorId,
+					params.featureId,
+					params.entityId,
+					params.action,
+					latencyMs,
+					prevChecksum,
+					entryChecksum,
+					createdAt,
+				],
+			);
+			if (inserted.rowCount === 1) return { ...fields, entryChecksum };
+			if (inserted.rowCount !== 0) {
+				throw new Error('Unexpected usage ledger insert result.');
+			}
+		}
+		throw new Error('Usage ledger contention exceeded bounded retries.');
 	}
 
 	public async listByTenant(
 		tenantId: string,
 		limit = 50,
 	): Promise<readonly UsageAuditLedgerEntry[]> {
+		const ledger = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_ledger');
 		const res = await this.db.query<RawLedgerDbRow>(
 			`SELECT id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at
-			 FROM nrj8n_usage_audit_ledger WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2`,
+			 FROM ${ledger} WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
 			[tenantId, Math.min(Math.max(1, limit), 200)],
 		);
 		return res.rows.map((r) => ({
@@ -347,7 +414,7 @@ export class PostgresUsageLedgerRepository {
 			latencyMs: Number(r.latency_ms),
 			prevChecksum: r.prev_checksum,
 			entryChecksum: r.entry_checksum,
-			createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+			createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : new Date(r.created_at).toISOString(),
 		}));
 	}
 }
@@ -356,6 +423,7 @@ export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
 	constructor(private readonly db: SqlQueryExecutor) {}
 
 	public async findActiveByLookupHash(lookupHash: string): Promise<ApiKeyRecord | null> {
+		const table = qualifyNrj8nTable(this.db, 'nrj8n_api_key_hashes');
 		const res = await this.db.query<{
 			id: string;
 			lookup_hash: string;
@@ -366,7 +434,7 @@ export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
 			expires_at: string | Date | null;
 		}>(
 			`SELECT id, lookup_hash, actor_id, tenant_id, scopes, revoked_at, expires_at
-			 FROM nrj8n_api_key_hashes
+			 FROM ${table}
 			 WHERE lookup_hash = $1
 			 LIMIT 1`,
 			[lookupHash],
@@ -394,6 +462,7 @@ export class PostgresTenantMembershipRepository implements TenantMembershipRepos
 		actorId: string,
 		tenantId: string,
 	): Promise<TenantMembershipRecord | null> {
+		const table = qualifyNrj8nTable(this.db, 'nrj8n_tenant_memberships');
 		const res = await this.db.query<{
 			actor_id: string;
 			tenant_id: string;
@@ -402,7 +471,7 @@ export class PostgresTenantMembershipRepository implements TenantMembershipRepos
 			active: boolean;
 		}>(
 			`SELECT actor_id, tenant_id, roles, permissions, active
-			 FROM nrj8n_tenant_memberships
+			 FROM ${table}
 			 WHERE actor_id = $1 AND tenant_id = $2
 			 LIMIT 1`,
 			[actorId, tenantId],

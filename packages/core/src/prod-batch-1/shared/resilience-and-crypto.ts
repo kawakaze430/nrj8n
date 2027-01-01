@@ -143,6 +143,8 @@ export function formatSseFrame(eventName: string, data: unknown, id?: string): s
 export class SlidingWindowCircuitBreaker {
 	private readonly failureTimestamps: number[] = [];
 	private openedAt: number | null = null;
+	private halfOpenProbeInFlight = false;
+	private stateEpoch = 0;
 	private readonly failureThreshold: number;
 	private readonly windowMs: number;
 	private readonly halfOpenCooldownMs: number;
@@ -157,6 +159,16 @@ export class SlidingWindowCircuitBreaker {
 		this.failureThreshold = options?.failureThreshold ?? 5;
 		this.windowMs = options?.windowMs ?? 30_000;
 		this.halfOpenCooldownMs = options?.halfOpenCooldownMs ?? 15_000;
+		if (
+			!Number.isSafeInteger(this.failureThreshold) ||
+			this.failureThreshold <= 0 ||
+			!Number.isFinite(this.windowMs) ||
+			this.windowMs <= 0 ||
+			!Number.isFinite(this.halfOpenCooldownMs) ||
+			this.halfOpenCooldownMs < 0
+		) {
+			throw new RangeError('Invalid circuit breaker threshold or time window.');
+		}
 		this.clock = options?.clock ?? (() => Date.now());
 	}
 
@@ -173,25 +185,41 @@ export class SlidingWindowCircuitBreaker {
 		fallbackFn: (reason: Error) => T | Promise<T>,
 	): Promise<{ result: T; degradedFallbackUsed: boolean }> {
 		const state = this.getState();
-		if (state === 'OPEN') {
+		if (state === 'OPEN' || (state === 'HALF_OPEN' && this.halfOpenProbeInFlight)) {
 			const fallbackResult = await fallbackFn(new Error('CIRCUIT_BREAKER_OPEN'));
 			return { result: fallbackResult, degradedFallbackUsed: true };
 		}
 
+		const epoch = this.stateEpoch;
+		const isProbe = state === 'HALF_OPEN';
+		if (isProbe) this.halfOpenProbeInFlight = true;
+
 		try {
 			const result = await primaryFn();
-			this.recordSuccess();
+			// A request started before an open/recovery must not reset newer state.
+			if (epoch === this.stateEpoch) this.recordSuccess();
 			return { result, degradedFallbackUsed: false };
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
-			this.recordFailure();
+			if (epoch === this.stateEpoch) {
+				if (isProbe) {
+					// A failed probe always restarts cooldown, independent of the old window.
+					this.openedAt = this.clock();
+					this.stateEpoch += 1;
+				} else {
+					this.recordFailure();
+				}
+			}
 			const fallbackResult = await fallbackFn(error);
 			return { result: fallbackResult, degradedFallbackUsed: true };
+		} finally {
+			if (isProbe) this.halfOpenProbeInFlight = false;
 		}
 	}
 
 	private recordSuccess(): void {
 		this.failureTimestamps.length = 0;
+		if (this.openedAt !== null) this.stateEpoch += 1;
 		this.openedAt = null;
 	}
 
@@ -204,6 +232,7 @@ export class SlidingWindowCircuitBreaker {
 		}
 		if (this.failureTimestamps.length >= this.failureThreshold) {
 			this.openedAt = now;
+			this.stateEpoch += 1;
 		}
 	}
 }
@@ -220,13 +249,35 @@ export class TenantRateLimiter {
 	constructor(options?: { capacity?: number; refillPerSecond?: number; clock?: () => number }) {
 		this.capacity = options?.capacity ?? 60;
 		this.refillPerSecond = options?.refillPerSecond ?? 10;
+		if (
+			!Number.isFinite(this.capacity) ||
+			this.capacity <= 0 ||
+			!Number.isFinite(this.refillPerSecond) ||
+			this.refillPerSecond <= 0
+		) {
+			throw new RangeError('Invalid tenant rate limiter capacity or refill rate.');
+		}
 		this.clock = options?.clock ?? (() => Date.now());
 	}
 
 	public consume(tenantId: string, cost = 1): { allowed: boolean; retryAfterSeconds: number } {
-		const now = this.clock();
-		const existing = this.buckets.get(tenantId) ?? { tokens: this.capacity, lastRefillMs: now };
-		const elapsedSec = Math.max(0, (now - existing.lastRefillMs) / 1000);
+		if (
+			!tenantId.trim() ||
+			!Number.isFinite(cost) ||
+			cost <= 0 ||
+			cost > this.capacity
+		) {
+			throw new RangeError('Invalid tenant identifier or rate limiter cost.');
+		}
+		const observedNow = this.clock();
+		if (!Number.isFinite(observedNow)) throw new RangeError('Invalid rate limiter clock.');
+		const existing = this.buckets.get(tenantId) ?? {
+			tokens: this.capacity,
+			lastRefillMs: observedNow,
+		};
+		// A backwards wall clock must not move the last-refill position backwards.
+		const now = Math.max(observedNow, existing.lastRefillMs);
+		const elapsedSec = (now - existing.lastRefillMs) / 1000;
 		const refilled = Math.min(this.capacity, existing.tokens + elapsedSec * this.refillPerSecond);
 
 		if (refilled < cost) {

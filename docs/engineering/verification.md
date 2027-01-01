@@ -24,3 +24,20 @@ node scripts/ci/verify-pr-evidence.mjs --test-report <vitest.json> --diff <git.d
 ```
 
 The first two commands exercise real authentication and evidence validation code without third-party dependencies. The evidence command requires individual test assertions and an explicit changed-file list or Git diff; a zero-check or missing-file result is not a pass. The native regression suite is supplemental: it does not replace lint, strict TypeScript checks, migration/real PostgreSQL tests, Redis multi-replica tests, application and browser E2E, or the full repository CI. Record the actual tested commit and merge-reference SHA and do not treat old or absent checks as verified.
+
+## Foundation production integration check
+
+The registered PostgreSQL migration `1796655486629-CreateNrj8nFoundationTables.ts` is discovered by the host's generated `postgresdb` migration index. The earlier raw SQL is historical, not a deployment script. The new migration refuses disconnected/forked legacy chains and refuses rollback whenever foundation data exists. Back up and explicitly migrate existing data before rollback; do not silently rewrite audit history.
+
+Run the dependency-free regressions and ledger/query-adapter tests:
+
+```sh
+node --test scripts/ci/nrj8n-foundation-regression.test.mjs
+node --experimental-transform-types --test scripts/ci/nrj8n-ledger-unit.test.mjs
+```
+
+The ledger unit test uses a clearly identified test-only executor. Actual PostgreSQL test coverage is provided by the separate service-container job in `.github/workflows/nrj8n-foundation-regressions.yml`: generated migration class against real PostgreSQL, prefixed tables, 50 concurrent appends, exact persisted checksum fields, injected failure rollback, duplicate predecessor/parent rejection, and immutability. Treat that job as pending until GitHub executes it. The database CAS statement advances the head and writes the ledger atomically; it does not itself atomically bind a feature state change and an external action. Those require the host transaction/outbox composition and full end-to-end tests.
+
+The circuit breaker now limits a half-open generation to one probe and ignores stale in-flight state updates. The local token bucket rejects invalid costs and backwards-clock refill. These are local primitives, not a distributed admission service. Do not claim multi-replica rate limits without a shared state backend.
+
+The fork-specific full PR workflow retains the existing standalone build/test/lint, adds actual Docker and frontend declaration checks, and fails its aggregate when any required group fails, is cancelled or skips. Upstream-only jobs previously could not execute in this standalone repository. The full suite remains required; no preview or native regression alone is sufficient.
