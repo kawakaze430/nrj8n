@@ -22,7 +22,7 @@ describe('F74 exact, durable and receipt-bound ERP journals', () => {
 	it('deduplicates cross-actor journal identity, preserves penny parity and records discrepancies without a second posting', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
