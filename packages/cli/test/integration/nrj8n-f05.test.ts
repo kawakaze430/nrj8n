@@ -27,7 +27,7 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 	it('validates signed parent and policy; stages before production, binds actual deployment receipt and rolls back to ancestor', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
@@ -43,22 +43,20 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 			keyId = publicKeyId(keys.publicKey),
 			encryptionKey = 'ab'.repeat(32);
 		const resolveKey: GitOpsKeyResolver = async (id) =>
-			Promise.resolve(id === keyId ? keys.publicKey : null);
+			id === keyId ? keys.publicKey : null;
 		const authorize: GitOpsAuthorizer = async (actor, workflow) =>
-			Promise.resolve(
-				actor.tenantId === tenantId &&
-					workflow === 'workflow' &&
-					['owner', 'worker'].includes(actor.actorId),
-			);
+			actor.tenantId === tenantId &&
+				workflow === 'workflow' &&
+				['owner', 'worker'].includes(actor.actorId);
 		// Trusted fixture of verified policy artifact identities. Actual native policy
 		// provider and checks must be bound before commercial deployment.
 		const policy: GitOpsPolicyEvaluator = async () =>
-			Promise.resolve([
+			[
 				{ name: 'schema', passed: true, artifactDigest: 'a'.repeat(64) },
 				{ name: 'lint', passed: true, artifactDigest: 'b'.repeat(64) },
 				{ name: 'security', passed: true, artifactDigest: 'c'.repeat(64) },
-			]);
-		const blocked: GitOpsPolicyEvaluator = async () => Promise.resolve([]);
+			];
+		const blocked: GitOpsPolicyEvaluator = async () => [];
 		const input = {
 			workflowId: 'workflow',
 			branch: 'main',
@@ -200,18 +198,18 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 			calls += 1;
 			expect(request.definition.name).toBe('private-snapshot');
 			expect(request.signatureHex).toHaveLength(128);
-			return Promise.resolve({
+			return {
 				applied: true,
 				operationId: request.operationId,
 				promotionId: request.promotionId,
 				environment: request.environment,
 				revisionDigest: request.revisionDigest,
 				receiptId: `receipt-${calls}`,
-			});
+			};
 		};
 		// A fabricated/mismatched receipt cannot activate environment.
 		const invalid: GitOpsDeployAdapter = async (request) =>
-			Promise.resolve({
+			({
 				applied: true,
 				operationId: request.operationId,
 				promotionId: request.promotionId,
