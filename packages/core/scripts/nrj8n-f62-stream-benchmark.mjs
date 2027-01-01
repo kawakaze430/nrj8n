@@ -32,29 +32,39 @@ if (process.argv[2] === '--worker') {
 	assert.equal(result.rows, 20000000);
 	assert.equal(count, result.rows);
 	assert.equal(result.sourceDigest, hash);
-	console.log(JSON.stringify({
-		bytes: result.bytes,
-		rows: result.rows,
-		batches,
-		peakSampledRssMiB: result.peakProcessRssBytes / 1048576,
-		maxProcessRssMiB: process.resourceUsage().maxRSS / 1024,
-		elapsedSeconds: (performance.now() - started) / 1000,
-	}));
+	console.log(
+		JSON.stringify({
+			bytes: result.bytes,
+			rows: result.rows,
+			batches,
+			peakSampledRssMiB: result.peakProcessRssBytes / 1048576,
+			maxProcessRssMiB: process.resourceUsage().maxRSS / 1024,
+			elapsedSeconds: (performance.now() - started) / 1000,
+		}),
+	);
 } else {
 	// Transpile in the parent so the worker RSS excludes the TypeScript parser.
 	const { stripTypeScriptTypes } = await import('node:module');
 	const dir = mkdtempSync(join(tmpdir(), 'nrj8n-f62-'));
 	try {
 		const module = join(dir, 'stream-engine.mjs');
-		const source = readFileSync(new URL('../src/prod-batch-13/features/r03-f62-stream-engine.ts', import.meta.url), 'utf8');
+		const source = readFileSync(
+			new URL('../src/prod-batch-13/features/r03-f62-stream-engine.ts', import.meta.url),
+			'utf8',
+		);
 		writeFileSync(module, stripTypeScriptTypes(source, { mode: 'transform' }));
-		const run = spawnSync(process.execPath, [
-			'--max-old-space-size=16',
-			'--max-semi-space-size=1',
-			'--optimize-for-size',
-			fileURLToPath(import.meta.url),
-			'--worker', module,
-		], { stdio: 'inherit' });
+		const run = spawnSync(
+			process.execPath,
+			[
+				'--max-old-space-size=16',
+				'--max-semi-space-size=1',
+				'--optimize-for-size',
+				fileURLToPath(import.meta.url),
+				'--worker',
+				module,
+			],
+			{ stdio: 'inherit' },
+		);
 		process.exitCode = run.status ?? 1;
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

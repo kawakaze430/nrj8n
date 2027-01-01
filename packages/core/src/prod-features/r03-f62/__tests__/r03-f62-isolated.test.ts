@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as FeatureModule from '../../../prod-batch-13/features/r03-f62-streaming-iterator';
 
-import {iterateCsv,iterateJsonl} from '../../../prod-batch-13/features/r03-f62-stream-engine';
+import { iterateCsv, iterateJsonl } from '../../../prod-batch-13/features/r03-f62-stream-engine';
 
 const repositoryRoot = resolve(__dirname, '../../../../../..');
 
@@ -39,20 +39,42 @@ describe('R03-F62 (streaming-iterator) isolated branch verification', () => {
 	});
 });
 
-describe('F62 bounded actual CSV and JSONL streaming',()=>{
-	async function* source(value:string){const bytes=Buffer.from(value);for(let i=0;i<bytes.length;i++)yield bytes.subarray(i,i+1);}
-	it('handles UTF-8 and escaped quotes across one-byte chunks',async()=>{
-		const rows=[];
-		for await(const row of iterateCsv(source('a,b\r\n"Zoë","multi\nline"\r\n"x","a ""b"""')))rows.push(row);
-		expect(rows).toEqual([['a','b'],['Zoë','multi\nline'],['x','a "b"']]);
-		const json=[];
-		for await(const row of iterateJsonl(source('{"name":"Zoë"}\r\n{"n":2}\n')))json.push(row);
-		expect(json).toEqual([{name:'Zoë'},{n:2}]);
+describe('F62 bounded actual CSV and JSONL streaming', () => {
+	async function* source(value: string) {
+		const bytes = Buffer.from(value);
+		for (let i = 0; i < bytes.length; i++) yield bytes.subarray(i, i + 1);
+	}
+	it('handles UTF-8 and escaped quotes across one-byte chunks', async () => {
+		const rows = [];
+		for await (const row of iterateCsv(source('a,b\r\n"Zoë","multi\nline"\r\n"x","a ""b"""')))
+			rows.push(row);
+		expect(rows).toEqual([
+			['a', 'b'],
+			['Zoë', 'multi\nline'],
+			['x', 'a "b"'],
+		]);
+		const json = [];
+		for await (const row of iterateJsonl(source('{"name":"Zoë"}\r\n{"n":2}\n'))) json.push(row);
+		expect(json).toEqual([{ name: 'Zoë' }, { n: 2 }]);
 	});
-	it('rejects malformed quotes, oversized rows and cancellation',async()=>{
-		await expect((async()=>{for await(const row of iterateCsv(source('"unclosed')))expect(row).toBeDefined();})()).rejects.toThrow();
-		await expect((async()=>{for await(const row of iterateCsv(source('x'.repeat(65537))))expect(row).toBeDefined();})()).rejects.toThrow();
-		const abort=new AbortController();abort.abort();
-		await expect((async()=>{for await(const row of iterateJsonl(source('{"a":1}'),abort.signal))expect(row).toBeDefined();})()).rejects.toThrow();
+	it('rejects malformed quotes, oversized rows and cancellation', async () => {
+		await expect(
+			(async () => {
+				for await (const row of iterateCsv(source('"unclosed'))) expect(row).toBeDefined();
+			})(),
+		).rejects.toThrow();
+		await expect(
+			(async () => {
+				for await (const row of iterateCsv(source('x'.repeat(65537)))) expect(row).toBeDefined();
+			})(),
+		).rejects.toThrow();
+		const abort = new AbortController();
+		abort.abort();
+		await expect(
+			(async () => {
+				for await (const row of iterateJsonl(source('{"a":1}'), abort.signal))
+					expect(row).toBeDefined();
+			})(),
+		).rejects.toThrow();
 	});
 });
