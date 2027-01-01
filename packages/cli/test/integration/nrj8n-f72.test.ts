@@ -56,11 +56,11 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 		};
 		const allPools = [batch, interactive, dedicated];
 		const authorize: FairShareAuthorizer = async (p) =>
-			Promise.resolve(p.tenantId === a.tenantId || p.tenantId === b.tenantId);
+			p.tenantId === a.tenantId || p.tenantId === b.tenantId;
 		const jobProvider: FairJobProvider = async (p, jobId, executionId, requestedLane) => {
 			const pool =
 				requestedLane === 'batch' ? batch : jobId.startsWith('dedicated') ? dedicated : interactive;
-			return Promise.resolve({
+			return {
 				tenantId: p.tenantId,
 				jobId,
 				executionId,
@@ -74,38 +74,34 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 					maxQueued: 40,
 					maxInFlight: pool.maxInFlight,
 				},
-			});
+			};
 		};
 		const workerProvider: FairWorkerProvider = async (p, poolId) => {
 			const pool = allPools.find((x) => x.poolId === poolId);
-			return Promise.resolve(
-				p.actorId === platform.actorId && p.tenantId === platform.tenantId && pool
-					? {
-							workerId: 'worker-' + poolId,
-							poolId,
-							lane: pool.lane,
-							dedicatedTenantId: pool.dedicatedTenantId,
-							policyRevision: pool.revision,
-						}
-					: null,
-			);
+			return p.actorId === platform.actorId && p.tenantId === platform.tenantId && pool
+				? {
+						workerId: 'worker-' + poolId,
+						poolId,
+						lane: pool.lane,
+						dedicatedTenantId: pool.dedicatedTenantId,
+						policyRevision: pool.revision,
+					}
+				: null;
 		};
 		let gateAvailable = true;
 		const gate: FairStartGate = async (_p, job) =>
-			Promise.resolve(
-				gateAvailable
-					? {
-							tenantId: job.tenantId,
-							jobId: job.jobId,
-							executionId: job.executionId,
-							poolId: job.poolId,
-							leaseId: job.leaseId,
-							approved: true,
-							permitDigest: 'a'.repeat(64),
-							expiresAtMs: Date.now() + 10000,
-						}
-					: null,
-			);
+			gateAvailable
+				? {
+						tenantId: job.tenantId,
+						jobId: job.jobId,
+						executionId: job.executionId,
+						poolId: job.poolId,
+						leaseId: job.leaseId,
+						approved: true,
+						permitDigest: 'a'.repeat(64),
+						expiresAtMs: Date.now() + 10000,
+					}
+				: null;
 		const receipts = new Map<string, NonNullable<Awaited<ReturnType<FairReceiptProvider>>>>();
 		let changedReceipt = false;
 		const receipt: FairReceiptProvider = async (_p, job, receiptId) => {
@@ -153,8 +149,8 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				receipt,
 			);
 			const bulk = await Promise.all(
-				Array.from({ length: 40 }, (_, i) =>
-					service.create(a, 'a-' + i, {
+				Array.from({ length: 40 }, async (_, i) =>
+					await service.create(a, 'a-' + i, {
 						jobId: 'batch-a-' + i,
 						executionId: 'exec-a-' + i,
 						requestedLane: 'batch',
@@ -162,8 +158,8 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				),
 			);
 			await Promise.all(
-				Array.from({ length: 12 }, (_, i) =>
-					service.create(b, 'b-' + i, {
+				Array.from({ length: 12 }, async (_, i) =>
+					await service.create(b, 'b-' + i, {
 						jobId: 'batch-b-' + i,
 						executionId: 'exec-b-' + i,
 						requestedLane: 'batch',
@@ -211,8 +207,8 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				code: 'FAIR_WORKER_DENIED',
 			});
 			const claimed = await Promise.all(
-				Array.from({ length: 20 }, (_, i) =>
-					service.claim(platform, batch.poolId, 'batch-claim-' + i),
+				Array.from({ length: 20 }, async (_, i) =>
+					await service.claim(platform, batch.poolId, 'batch-claim-' + i),
 				),
 			);
 			const leased = claimed.map((r) => r.result.job).filter((job) => job !== null);
@@ -272,7 +268,15 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				)?.deduplicated,
 			).toBe(true);
 			changedReceipt = true;
-			await expect(service.complete(platform, interactive.poolId, interactiveLease.leaseId, 'receipt', 'complete')).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+			await expect(
+				service.complete(
+					platform,
+					interactive.poolId,
+					interactiveLease.leaseId,
+					'receipt',
+					'complete',
+				),
+			).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 			changedReceipt = false;
 			expect(await service.observedQueueStats(b, interactiveJob.result.id)).toMatchObject({
 				queued: 0,
