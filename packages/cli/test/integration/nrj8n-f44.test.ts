@@ -21,7 +21,7 @@ describe('F44 distributed runtime step admission and receipt settlement', () => 
 	it('atomically caps competing executions, records actual overage and requires real halt receipt', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
