@@ -26,8 +26,8 @@ export type RegionCode = z.infer<typeof RegionCodeSchema>;
 
 export class GeoReplicationError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -56,7 +56,7 @@ export type UpdateGeoReplicationInput = z.infer<typeof UpdateGeoReplicationSchem
 
 export interface GeoReplicationPayload {
 	homeRegion: RegionCode;
-	activeRegions: readonly RegionCode[];
+	activeRegions: ReadonlyArray<RegionCode>;
 	geoDnsHostname: string;
 	replicationEpoch: number;
 	conflictPolicy: 'crdt-lww' | 'home-region-wins';
@@ -69,13 +69,13 @@ export interface GeoReplicationPayload {
 
 export type ProbeGeoRoutingFn = (params: {
 	homeRegion: RegionCode;
-	activeRegions: readonly RegionCode[];
+	activeRegions: ReadonlyArray<RegionCode>;
 }) => Promise<{ edgeTtfbMs: number }>;
 
 export function validateRegionTopology(
 	homeRegion: RegionCode,
-	activeRegions: readonly RegionCode[],
-): readonly RegionCode[] {
+	activeRegions: ReadonlyArray<RegionCode>,
+): ReadonlyArray<RegionCode> {
 	const unique = Array.from(new Set(activeRegions));
 	if (unique.length !== activeRegions.length) {
 		throw new GeoReplicationError(
@@ -122,7 +122,7 @@ export class GeoReplicationService {
 
 		const { result: probeOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
 			edgeTtfbMs: number;
-			activeRegions: readonly RegionCode[];
+			activeRegions: ReadonlyArray<RegionCode>;
 		}>(
 			async () => {
 				if (this.probeGeoRoutingFn) {
@@ -202,15 +202,15 @@ export class GeoReplicationService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<GeoReplicationPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<GeoReplicationPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<GeoReplicationPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
