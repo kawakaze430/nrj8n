@@ -70,11 +70,11 @@ describe('F39 real PostgreSQL encrypted desktop operation store', () => {
 			tablePrefix: prefix,
 		});
 		const authorize: DesktopSyncAuthorizer = async (actor, device, _action, doc) =>
-			Promise.resolve(
+			(
 				actor.tenantId === tenantId &&
 					actor.actorId === principal.actorId &&
 					['desktop-a', 'desktop-b'].includes(device) &&
-					(doc === undefined || doc === 'workflow'),
+					(doc === undefined || doc === 'workflow')
 			);
 		const aInput = {
 			deviceId: 'desktop-a',
@@ -134,7 +134,7 @@ describe('F39 real PostgreSQL encrypted desktop operation store', () => {
 		const da = encryptedDelta('desktop-a', 1, 0),
 			dbb = encryptedDelta('desktop-b', 1, 0);
 		const submit = async (id: string, key: string, delta: typeof da) =>
-			applyDesktopDeltasTransaction(
+			await applyDesktopDeltasTransaction(
 				db,
 				coordinator,
 				principal,
@@ -223,9 +223,7 @@ describe('F39 real PostgreSQL encrypted desktop operation store', () => {
 		expect(await new PostgresUsageLedgerRepository(db).listByTenant(tenantId)).toHaveLength(5);
 		const outbox = await new PostgresNrj8nOutbox(db).claim(tenantId);
 		expect(outbox).toHaveLength(3);
-		expect(outbox.every((claim) => claim.topic === 'nrj8n.desktop.sync-store.updated')).toBe(
-			true,
-		);
+		expect(outbox.every((claim) => claim.topic === 'nrj8n.desktop.sync-store.updated')).toBe(true);
 		await expect(repo.deleteById(tenantId, winner.id)).rejects.toThrow(
 			'Desktop device history cannot be deleted',
 		);
