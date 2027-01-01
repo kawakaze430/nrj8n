@@ -56,7 +56,7 @@ export type UpdateGeoReplicationInput = z.infer<typeof UpdateGeoReplicationSchem
 
 export interface GeoReplicationPayload {
 	homeRegion: RegionCode;
-	activeRegions: ReadonlyArray<RegionCode>;
+	activeRegions: readonly RegionCode[];
 	geoDnsHostname: string;
 	replicationEpoch: number;
 	conflictPolicy: 'crdt-lww' | 'home-region-wins';
@@ -69,13 +69,13 @@ export interface GeoReplicationPayload {
 
 export type ProbeGeoRoutingFn = (params: {
 	homeRegion: RegionCode;
-	activeRegions: ReadonlyArray<RegionCode>;
+	activeRegions: readonly RegionCode[];
 }) => Promise<{ edgeTtfbMs: number }>;
 
 export function validateRegionTopology(
 	homeRegion: RegionCode,
-	activeRegions: ReadonlyArray<RegionCode>,
-): ReadonlyArray<RegionCode> {
+	activeRegions: readonly RegionCode[],
+): readonly RegionCode[] {
 	const unique = Array.from(new Set(activeRegions));
 	if (unique.length !== activeRegions.length) {
 		throw new GeoReplicationError(
@@ -122,7 +122,7 @@ export class GeoReplicationService {
 
 		const { result: probeOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
 			edgeTtfbMs: number;
-			activeRegions: ReadonlyArray<RegionCode>;
+			activeRegions: readonly RegionCode[];
 		}>(
 			async () => {
 				if (this.probeGeoRoutingFn) {
