@@ -51,7 +51,8 @@ export class CreateNrj8nTraceEvidence1796655486764 implements ReversibleMigratio
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${snapshots}) OR EXISTS(SELECT 1 FROM ${heads}) AS has_data`,
 		);
-		if (!Object.is(rows[0]?.has_data, false)) throw new Error('Trace rollback blocked: preserve evidence.');
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Trace rollback blocked: preserve evidence.');
 		await runQuery(`DROP TABLE ${heads}`);
 		await runQuery(`DROP TABLE ${snapshots}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f64_trace_guard')}()`);

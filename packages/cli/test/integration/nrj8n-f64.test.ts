@@ -185,8 +185,9 @@ describe('F64 durable measured trace graph and export evidence', () => {
 		});
 		costValid = true;
 		const created = await Promise.all(
-			Array.from({ length: 12 }, async (_, i) =>
-				await service.create(i % 2 ? owner : other, 'batch-' + i, request),
+			Array.from(
+				{ length: 12 },
+				async (_, i) => await service.create(i % 2 ? owner : other, 'batch-' + i, request),
 			),
 		);
 		expect(created.filter((r) => !r.result.eventDeduplicated)).toHaveLength(1);
