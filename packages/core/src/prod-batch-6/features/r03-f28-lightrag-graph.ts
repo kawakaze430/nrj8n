@@ -16,8 +16,8 @@ export const LIGHTRAG_GRAPH_EVENT_TYPE =
 
 export class LightRagGraphError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -96,8 +96,8 @@ export type RemoteGraphQueryFn = (params: {
 }) => Promise<{ queryLatencyMs: number }>;
 
 export function traverseBoundedMultiHop(
-	entities: readonly { id: string; label: string; entityType: string }[],
-	edges: readonly { source: string; target: string; relation: string; weight: number }[],
+	entities: ReadonlyArray<{ id: string; label: string; entityType: string }>,
+	edges: ReadonlyArray<{ source: string; target: string; relation: string; weight: number }>,
 	seedEntityId: string,
 	maxHops: number,
 ): {
@@ -339,15 +339,15 @@ export class LightRagGraphService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<LightRagGraphPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<LightRagGraphPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<LightRagGraphPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
