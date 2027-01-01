@@ -20,7 +20,7 @@ describe('F75 verified encrypted edge ingress and actual regional receipt gate',
 	it('never returns 202 before verified durable regional acceptance; recovers ambiguous acknowledgements and protects worker scope', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
