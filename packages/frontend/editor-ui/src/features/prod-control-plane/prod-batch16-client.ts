@@ -68,8 +68,8 @@ export interface Batch16Record {
 
 export class Batch16ApiError extends Error {
 	constructor(
-		public readonly status: number,
-		public readonly code: string,
+		readonly status: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -129,7 +129,7 @@ export class ProdBatch16ControlPlaneClient {
 		body: Record<string, unknown>,
 		idempotencyKey?: string,
 	): Promise<{ record: Batch16Record; deduplicated: boolean }> {
-		return this.request(
+		return await this.request(
 			BATCH16_ENDPOINTS[feature],
 			{ method: 'POST', body: JSON.stringify(body) },
 			idempotencyKey,
@@ -141,14 +141,14 @@ export class ProdBatch16ControlPlaneClient {
 		id: string,
 		body: Record<string, unknown>,
 	): Promise<{ record: Batch16Record }> {
-		return this.request(`${BATCH16_ENDPOINTS[feature]}/${encodeURIComponent(id)}`, {
+		return await this.request(`${BATCH16_ENDPOINTS[feature]}/${encodeURIComponent(id)}`, {
 			method: 'PATCH',
 			body: JSON.stringify(body),
 		});
 	}
 
 	async remove(feature: Batch16FeatureKey, id: string): Promise<{ deleted: boolean }> {
-		return this.request(`${BATCH16_ENDPOINTS[feature]}/${encodeURIComponent(id)}`, {
+		return await this.request(`${BATCH16_ENDPOINTS[feature]}/${encodeURIComponent(id)}`, {
 			method: 'DELETE',
 		});
 	}

@@ -45,6 +45,7 @@ type EndpointGroup =
 	| 'invitations'
 	| 'debug'
 	| 'project'
+	| 'nrj8n-foundation'
 	| 'role'
 	| 'roleMappingRule'
 	| 'provisioning'

@@ -46,7 +46,7 @@ export class TestBatch11PostgresExecutor extends TestPostgresSqlExecutor {
 	): Promise<SqlQueryResult<TRow>> {
 		const table = detectBatch11Table(sql);
 		if (!table) {
-			return super.query<TRow>(sql, params);
+			return await super.query<TRow>(sql, params);
 		}
 
 		const rows = this.batch11Tables.get(table) ?? [];
