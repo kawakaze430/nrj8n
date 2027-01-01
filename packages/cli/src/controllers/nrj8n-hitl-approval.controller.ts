@@ -428,12 +428,12 @@ export class Nrj8nHitlApprovalController {
 		const abort = new AbortController();
 		const close = () => abort.abort();
 		res.once('close', close);
-		const controller = this;
+		const authorizedApproval = this.authorizedApproval.bind(this);
 		async function* frames() {
 			let version = typeof last === 'string' ? Number(last) : 0;
 			try {
 				for (let attempt = 0; attempt < 15 && !abort.signal.aborted; attempt += 1) {
-					const row = await controller.authorizedApproval(
+					const row = await authorizedApproval(
 						actorId,
 						projectId,
 						workflowId,
