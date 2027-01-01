@@ -31,8 +31,8 @@ const DISPATCH_SLA_MS = 200;
 
 export class PortfolioBusError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -161,7 +161,7 @@ export class PortfolioBusService {
 		}>(
 			async () => {
 				if (this.publishJetStreamFn) {
-					return this.publishJetStreamFn({
+					return await this.publishJetStreamFn({
 						eventType: input.eventType,
 						sourceRepo: input.sourceRepo,
 					});
@@ -255,15 +255,15 @@ export class PortfolioBusService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<PortfolioEventPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<PortfolioEventPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<PortfolioEventPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
