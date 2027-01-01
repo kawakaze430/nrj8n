@@ -52,8 +52,8 @@ export interface DurableDagPayload {
 }
 
 export class DagValidationError extends Error {
-	public readonly statusCode = 400 as const;
-	public readonly code = 'DAG_VALIDATION_FAILED' as const;
+	readonly statusCode = 400 as const;
+	readonly code = 'DAG_VALIDATION_FAILED' as const;
 
 	constructor(message: string) {
 		super(message);
@@ -64,7 +64,7 @@ export class DagValidationError extends Error {
 /**
  * Kahn's algorithm topological sort + cycle & missing-dependency detector.
  */
-export function validateAndSortDag(nodes: readonly z.infer<typeof DagNodeSchema>[]): string[] {
+export function validateAndSortDag(nodes: ReadonlyArray<z.infer<typeof DagNodeSchema>>): string[] {
 	const ids = new Set<string>();
 	const inDegree = new Map<string, number>();
 	const adjacency = new Map<string, string[]>();
@@ -138,7 +138,7 @@ export class DurableDagWorkflowService {
 		this.poolDispatchFn = params.poolDispatchFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: z.infer<typeof CreateDurableDagSchema>,
@@ -210,27 +210,27 @@ export class DurableDagWorkflowService {
 		return { record, deduplicated, degradedFallbackUsed };
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<DurableDagPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<DurableDagPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<DurableDagPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public decryptCheckpoint(record: FeatureStateRow<DurableDagPayload>): Record<string, unknown> {
+	decryptCheckpoint(record: FeatureStateRow<DurableDagPayload>): Record<string, unknown> {
 		const raw = aes256GcmDecrypt(record.payload.encryptedCheckpoint, this.encryptionKeyHex);
 		return JSON.parse(raw) as Record<string, unknown>;
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: z.infer<typeof UpdateDurableDagSchema>,
@@ -287,7 +287,7 @@ export class DurableDagWorkflowService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
