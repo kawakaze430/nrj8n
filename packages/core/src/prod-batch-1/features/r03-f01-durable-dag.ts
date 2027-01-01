@@ -138,7 +138,7 @@ export function validateAndSortDag(nodes: ReadonlyArray<z.infer<typeof DagNodeSc
 type DagStatus = z.infer<typeof UpdateDurableDagSchema>['status'];
 type DispatchContext = { tenantId: string; executionId: string; idempotencyKey: string };
 
-const VALID_TRANSITIONS: Readonly<Record<DagStatus, ReadonlyArray<DagStatus>>> = {
+const VALID_TRANSITIONS: Readonly<Record<DagStatus, readonly DagStatus[]>> = {
 	queued: ['queued', 'running', 'checkpointed', 'failed', 'cancelled'],
 	running: ['running', 'checkpointed', 'completed', 'failed', 'cancelled'],
 	checkpointed: ['checkpointed', 'queued', 'running', 'completed', 'failed', 'cancelled'],
