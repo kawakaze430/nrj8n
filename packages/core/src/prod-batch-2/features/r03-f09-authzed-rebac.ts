@@ -415,10 +415,7 @@ export class AuthzedRebacService {
 		return updated;
 	}
 
-	async remove(
-		principal: RebacPrincipal,
-		id: string,
-	): Promise<{ deleted: true; id: string }> {
+	async remove(principal: RebacPrincipal, id: string): Promise<{ deleted: true; id: string }> {
 		const tenantId = assertNonEmptyString(principal.tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
 		const actorId = assertNonEmptyString(principal.actorId, 'Actor ID', 'INVALID_ACTOR_ID');
 		const normalizedId = assertNonEmptyString(id, 'Policy ID', 'INVALID_POLICY_ID');
