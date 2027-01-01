@@ -17,10 +17,58 @@ export interface SqlQueryResult<TRow extends Record<string, unknown> = Record<st
 }
 
 export interface SqlQueryExecutor {
+	/** The n8n database table prefix, when configured. */
+	readonly tablePrefix?: string;
 	query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params?: readonly unknown[],
 	): Promise<SqlQueryResult<TRow>>;
+}
+
+/** Accept only repository-owned table identifiers, with the host migration prefix. */
+export function qualifyNrj8nTable(db: SqlQueryExecutor, name: string): string {
+	if (!/^nrj8n_[a-z0-9_]+$/.test(name)) {
+		throw new Error('Disallowed NRJ8N table identifier.');
+	}
+	const prefix = db.tablePrefix ?? '';
+	if (prefix.includes('\0') || Buffer.byteLength(prefix + name, 'utf8') > 63) {
+		throw new Error('Invalid PostgreSQL table prefix.');
+	}
+	return prefix ? '"' + (prefix + name).replace(/"/g, '""') + '"' : name;
+}
+
+export interface StructuredTypeOrmQueryRunner {
+	query(sql: string, parameters?: unknown[], useStructuredResult?: boolean): Promise<unknown>;
+}
+
+/** Use a TypeORM QueryRunner so all queries stay on its active connection/transaction. */
+export function createNrj8nQueryExecutor(
+	runner: StructuredTypeOrmQueryRunner,
+	tablePrefix = '',
+): SqlQueryExecutor {
+	return {
+		tablePrefix,
+		async query<TRow extends Record<string, unknown>>(
+			sql: string,
+			params: readonly unknown[] = [],
+		): Promise<SqlQueryResult<TRow>> {
+			const result = await runner.query(sql, [...params], true);
+			if (
+				!result ||
+				typeof result !== 'object' ||
+				!('records' in result) ||
+				!Array.isArray(result.records)
+			) {
+				throw new Error('TypeORM structured SQL result is required.');
+			}
+			const affected = 'affected' in result ? result.affected : undefined;
+			const rowCount = typeof affected === 'number' ? affected : result.records.length;
+			if (!Number.isSafeInteger(rowCount) || rowCount < 0) {
+				throw new Error('Invalid TypeORM affected row count.');
+			}
+			return { rows: result.records as TRow[], rowCount };
+		},
+	};
 }
 
 export type Batch1TableName =
@@ -51,8 +99,8 @@ export interface FeatureStateRow<TPayload = Record<string, unknown>> {
 }
 
 export class OptimisticLockError extends Error {
-	public readonly statusCode = 409 as const;
-	public readonly code = 'VERSION_CONFLICT' as const;
+	readonly statusCode = 409 as const;
+	readonly code = 'VERSION_CONFLICT' as const;
 
 	constructor(entityId: string, expectedVersion: number) {
 		super(`Optimistic lock conflict for ${entityId} at expected version ${expectedVersion}.`);
@@ -93,7 +141,7 @@ function mapFeatureRow<TPayload>(row: RawFeatureStateDbRow): FeatureStateRow<TPa
 }
 
 export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> {
-	private readonly tableName: Batch1TableName;
+	private readonly tableName: string;
 	private readonly db: SqlQueryExecutor;
 
 	constructor(db: SqlQueryExecutor, tableName: Batch1TableName) {
@@ -101,10 +149,10 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 			throw new Error(`Disallowed table name: ${String(tableName)}`);
 		}
 		this.db = db;
-		this.tableName = tableName;
+		this.tableName = qualifyNrj8nTable(db, tableName);
 	}
 
-	public async createIdempotent(params: {
+	async createIdempotent(params: {
 		tenantId: string;
 		idempotencyKey: string;
 		status: string;
@@ -146,7 +194,7 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return { record: mapFeatureRow<TPayload>(result.rows[0]), deduplicated: false };
 	}
 
-	public async findByIdempotencyKey(
+	async findByIdempotencyKey(
 		tenantId: string,
 		idempotencyKey: string,
 	): Promise<FeatureStateRow<TPayload> | null> {
@@ -160,7 +208,7 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return result.rows[0] ? mapFeatureRow<TPayload>(result.rows[0]) : null;
 	}
 
-	public async findById(tenantId: string, id: string): Promise<FeatureStateRow<TPayload> | null> {
+	async findById(tenantId: string, id: string): Promise<FeatureStateRow<TPayload> | null> {
 		const sql = `
 			SELECT id, tenant_id, idempotency_key, status, payload_json, audit_checksum, version, created_at, updated_at
 			FROM ${this.tableName}
@@ -171,11 +219,11 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return result.rows[0] ? mapFeatureRow<TPayload>(result.rows[0]) : null;
 	}
 
-	public async listByTenant(
+	async listByTenant(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<TPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<TPayload>>> {
 		const safeLimit = Math.min(Math.max(1, limit), 200);
 		const safeOffset = Math.max(0, offset);
 		const sql = `
@@ -193,7 +241,7 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return result.rows.map((r) => mapFeatureRow<TPayload>(r));
 	}
 
-	public async updateWithOptimisticLock(params: {
+	async updateWithOptimisticLock(params: {
 		tenantId: string;
 		id: string;
 		expectedVersion: number;
@@ -228,7 +276,7 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return mapFeatureRow<TPayload>(result.rows[0]);
 	}
 
-	public async deleteById(tenantId: string, id: string): Promise<boolean> {
+	async deleteById(tenantId: string, id: string): Promise<boolean> {
 		const sql = `
 			DELETE FROM ${this.tableName}
 			WHERE tenant_id = $1 AND id = $2
@@ -267,9 +315,13 @@ export interface UsageAuditLedgerEntry {
 const GENESIS_CHECKSUM = '0'.repeat(64);
 
 export class PostgresUsageLedgerRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+	private readonly db: SqlQueryExecutor;
 
-	public async append(params: {
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
+
+	async append(params: {
 		tenantId: string;
 		actorId: string;
 		featureId: string;
@@ -277,64 +329,80 @@ export class PostgresUsageLedgerRepository {
 		action: string;
 		latencyMs: number;
 	}): Promise<UsageAuditLedgerEntry> {
-		const latest = await this.db.query<{ entry_checksum: string }>(
-			'SELECT entry_checksum FROM nrj8n_usage_audit_ledger WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 1',
-			[params.tenantId],
-		);
-		const prevChecksum = latest.rows[0]?.entry_checksum ?? GENESIS_CHECKSUM;
-		const id = randomUUID();
-		const createdAt = new Date().toISOString();
-		const entryChecksum = sha256Canonical({
-			id,
-			tenantId: params.tenantId,
-			actorId: params.actorId,
-			featureId: params.featureId,
-			entityId: params.entityId,
-			action: params.action,
-			latencyMs: params.latencyMs,
-			prevChecksum,
-			createdAt,
-		});
+		const ledger = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_ledger');
+		const heads = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_heads');
+		if (
+			!Number.isFinite(params.latencyMs) ||
+			params.latencyMs < 0 ||
+			Math.round(params.latencyMs) > 2_147_483_647
+		) {
+			throw new RangeError('Invalid usage latency.');
+		}
+		// Hash and store the exact same integer value.
+		const latencyMs = Math.round(params.latencyMs);
 
-		await this.db.query(
-			`INSERT INTO nrj8n_usage_audit_ledger
-				(id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-			[
+		// Compare-and-swap the per-tenant head and insert the corresponding
+		// immutable event in one SQL statement. If another writer advances the
+		// head, no ledger row is inserted; retry with the now-current head.
+		for (let attempt = 0; attempt < 64; attempt += 1) {
+			const latest = await this.db.query<{ entry_checksum: string }>(
+				`SELECT entry_checksum FROM ${heads} WHERE tenant_id = $1`,
+				[params.tenantId],
+			);
+			const prevChecksum = latest.rows[0]?.entry_checksum ?? GENESIS_CHECKSUM;
+			const id = randomUUID();
+			const createdAt = new Date().toISOString();
+			const fields = {
 				id,
-				params.tenantId,
-				params.actorId,
-				params.featureId,
-				params.entityId,
-				params.action,
-				Math.max(0, Math.round(params.latencyMs)),
+				tenantId: params.tenantId,
+				actorId: params.actorId,
+				featureId: params.featureId,
+				entityId: params.entityId,
+				action: params.action,
+				latencyMs,
 				prevChecksum,
-				entryChecksum,
 				createdAt,
-			],
-		);
-
-		return {
-			id,
-			tenantId: params.tenantId,
-			actorId: params.actorId,
-			featureId: params.featureId,
-			entityId: params.entityId,
-			action: params.action,
-			latencyMs: Math.max(0, Math.round(params.latencyMs)),
-			prevChecksum,
-			entryChecksum,
-			createdAt,
-		};
+			};
+			const entryChecksum = sha256Canonical(fields);
+			const inserted = await this.db.query<{ id: string }>(
+				`WITH advanced AS (
+					INSERT INTO ${heads} AS head (tenant_id, entry_checksum, updated_at)
+					VALUES ($2, $9, $10)
+					ON CONFLICT (tenant_id) DO UPDATE
+					SET entry_checksum = EXCLUDED.entry_checksum, updated_at = EXCLUDED.updated_at
+					WHERE head.entry_checksum = $8
+					RETURNING tenant_id
+				 )
+				 INSERT INTO ${ledger}
+					(id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at)
+				 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 FROM advanced
+				 RETURNING id`,
+				[
+					id,
+					params.tenantId,
+					params.actorId,
+					params.featureId,
+					params.entityId,
+					params.action,
+					latencyMs,
+					prevChecksum,
+					entryChecksum,
+					createdAt,
+				],
+			);
+			if (inserted.rowCount === 1) return { ...fields, entryChecksum };
+			if (inserted.rowCount !== 0) {
+				throw new Error('Unexpected usage ledger insert result.');
+			}
+		}
+		throw new Error('Usage ledger contention exceeded bounded retries.');
 	}
 
-	public async listByTenant(
-		tenantId: string,
-		limit = 50,
-	): Promise<readonly UsageAuditLedgerEntry[]> {
+	async listByTenant(tenantId: string, limit = 50): Promise<readonly UsageAuditLedgerEntry[]> {
+		const ledger = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_ledger');
 		const res = await this.db.query<RawLedgerDbRow>(
 			`SELECT id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at
-			 FROM nrj8n_usage_audit_ledger WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2`,
+			 FROM ${ledger} WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
 			[tenantId, Math.min(Math.max(1, limit), 200)],
 		);
 		return res.rows.map((r) => ({
@@ -347,15 +415,96 @@ export class PostgresUsageLedgerRepository {
 			latencyMs: Number(r.latency_ms),
 			prevChecksum: r.prev_checksum,
 			entryChecksum: r.entry_checksum,
-			createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+			createdAt:
+				r.created_at instanceof Date
+					? r.created_at.toISOString()
+					: new Date(r.created_at).toISOString(),
 		}));
 	}
 }
 
-export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+/** PostgreSQL-backed token bucket. One conflict-upsert locks the tenant/bucket row
+ * and persists the decision and balance atomically across replicas. */
+export class PostgresTenantRateLimiter {
+	private readonly capacity: number;
+	private readonly refillPerSecond: number;
+	private readonly db: SqlQueryExecutor;
 
-	public async findActiveByLookupHash(lookupHash: string): Promise<ApiKeyRecord | null> {
+	constructor(db: SqlQueryExecutor, options?: { capacity?: number; refillPerSecond?: number }) {
+		this.db = db;
+		this.capacity = options?.capacity ?? 60;
+		this.refillPerSecond = options?.refillPerSecond ?? 10;
+		if (
+			!Number.isFinite(this.capacity) ||
+			this.capacity <= 0 ||
+			!Number.isFinite(this.refillPerSecond) ||
+			this.refillPerSecond <= 0 ||
+			Math.ceil(this.capacity / this.refillPerSecond) > 2_147_483_647
+		) {
+			throw new RangeError('Invalid distributed rate-limit policy.');
+		}
+	}
+
+	async consume(
+		tenantId: string,
+		bucket: string,
+		cost = 1,
+	): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+		if (
+			!tenantId.trim() ||
+			!bucket.trim() ||
+			!Number.isFinite(cost) ||
+			cost <= 0 ||
+			cost > this.capacity
+		) {
+			throw new RangeError('Invalid distributed rate-limit key or cost.');
+		}
+		const table = qualifyNrj8nTable(this.db, 'nrj8n_rate_limit_buckets');
+		// All decisions use the database clock. EXCLUDED carries the sampled
+		// time through a concurrent ON CONFLICT wait; backwards time adds zero.
+		const available = `LEAST($3::double precision, bucket.tokens +
+			GREATEST(0, EXCLUDED.last_refill_ms - bucket.last_refill_ms)::double precision
+			/ 1000.0 * $4::double precision)`;
+		const allowed = `${available} >= $5::double precision`;
+		const result = await this.db.query<{ allowed: boolean; retry_after_seconds: number }>(
+			`WITH instant AS (
+				SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms
+			 )
+			 INSERT INTO ${table} AS bucket
+				(tenant_id, bucket_key, tokens, last_refill_ms, allowed, retry_after_seconds)
+			 SELECT $1, $2, $3::double precision - $5::double precision, now_ms, TRUE, 0 FROM instant
+			 ON CONFLICT (tenant_id, bucket_key) DO UPDATE SET
+				tokens = CASE WHEN ${allowed} THEN ${available} - $5::double precision
+					ELSE ${available} END,
+				last_refill_ms = GREATEST(bucket.last_refill_ms, EXCLUDED.last_refill_ms),
+				allowed = ${allowed},
+				retry_after_seconds = CASE WHEN ${allowed} THEN 0
+					ELSE GREATEST(1, CEIL(($5::double precision - ${available}) / $4::double precision))::integer END
+			 RETURNING allowed, retry_after_seconds`,
+			[tenantId, bucket, this.capacity, this.refillPerSecond, cost],
+		);
+		const row = result.rows[0];
+		if (
+			!row ||
+			typeof row.allowed !== 'boolean' ||
+			!Number.isSafeInteger(row.retry_after_seconds) ||
+			(row.allowed ? row.retry_after_seconds !== 0 : row.retry_after_seconds < 1)
+		) {
+			throw new Error('Missing or invalid distributed rate-limit decision.');
+		}
+		return { allowed: row.allowed, retryAfterSeconds: row.retry_after_seconds };
+	}
+}
+
+export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
+	private readonly db: SqlQueryExecutor;
+
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
+
+	async findActiveByLookupHash(lookupHash: string): Promise<ApiKeyRecord | null> {
+		const table = qualifyNrj8nTable(this.db, 'nrj8n_api_key_hashes');
 		const res = await this.db.query<{
 			id: string;
 			lookup_hash: string;
@@ -366,7 +515,7 @@ export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
 			expires_at: string | Date | null;
 		}>(
 			`SELECT id, lookup_hash, actor_id, tenant_id, scopes, revoked_at, expires_at
-			 FROM nrj8n_api_key_hashes
+			 FROM ${table}
 			 WHERE lookup_hash = $1
 			 LIMIT 1`,
 			[lookupHash],
@@ -388,12 +537,14 @@ export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
 }
 
 export class PostgresTenantMembershipRepository implements TenantMembershipRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+	private readonly db: SqlQueryExecutor;
 
-	public async findMembership(
-		actorId: string,
-		tenantId: string,
-	): Promise<TenantMembershipRecord | null> {
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
+
+	async findMembership(actorId: string, tenantId: string): Promise<TenantMembershipRecord | null> {
+		const table = qualifyNrj8nTable(this.db, 'nrj8n_tenant_memberships');
 		const res = await this.db.query<{
 			actor_id: string;
 			tenant_id: string;
@@ -402,7 +553,7 @@ export class PostgresTenantMembershipRepository implements TenantMembershipRepos
 			active: boolean;
 		}>(
 			`SELECT actor_id, tenant_id, roles, permissions, active
-			 FROM nrj8n_tenant_memberships
+			 FROM ${table}
 			 WHERE actor_id = $1 AND tenant_id = $2
 			 LIMIT 1`,
 			[actorId, tenantId],
