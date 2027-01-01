@@ -16,8 +16,8 @@ export const TOPOLOGY_ADVISOR_EVENT_TYPE =
 
 export class TopologyAdvisorError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -221,14 +221,14 @@ export class TopologyAdvisorService {
 	}
 
 	async list(tenantId: string, limit = 50): Promise<FeatureStateRow<TopologyAdvisorPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit);
+		return await this.repo.listByTenant(tenantId, limit);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<TopologyAdvisorPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
@@ -241,7 +241,7 @@ export class TopologyAdvisorService {
 		if (!current) {
 			throw new TopologyAdvisorError(404, 'PROPOSAL_NOT_FOUND', `Proposal ${id} not found`);
 		}
-		return this.repo.updateWithOptimisticLock({
+		return await this.repo.updateWithOptimisticLock({
 			tenantId: principal.tenantId,
 			id,
 			expectedVersion: input.version,
@@ -253,6 +253,6 @@ export class TopologyAdvisorService {
 	}
 
 	async remove(tenantId: string, id: string): Promise<boolean> {
-		return this.repo.deleteById(tenantId, id);
+		return await this.repo.deleteById(tenantId, id);
 	}
 }
