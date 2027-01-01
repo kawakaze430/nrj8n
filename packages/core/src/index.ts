@@ -39,3 +39,12 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	RateGovernorService,
+	type GovernorAuthorizer,
+	type QuotaBindingProvider,
+	type GovernorReceiptProvider,
+	type GlobalQuotaPolicy,
+	type GovernorReceipt,
+} from './prod-batch-12/features/r03-f58-rate-governor';
