@@ -20,7 +20,7 @@ describe('F58 shared PostgreSQL upstream quota and receipt cooldown', () => {
 	it('shares one global credential quota between tenants, honors 429 cooldown and bounds 50 concurrent acquisition attempts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
