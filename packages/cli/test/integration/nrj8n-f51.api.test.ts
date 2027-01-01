@@ -46,7 +46,8 @@ describe('F51 native handoff API', () => {
 		const project = await createTeamProject(undefined, member);
 		expect((await testServer.authlessAgent.get(route(project.id))).status).toBe(401);
 		expect((await testServer.authAgentFor(stranger).get(route(project.id))).status).toBe(403);
-		const spoofed = await testServer.authAgentFor(owner)
+		const spoofed = await testServer
+			.authAgentFor(owner)
 			.get(route(project.id))
 			.set('x-tenant-id', 'spoofed');
 		expect(spoofed.status).toBe(403);
@@ -70,12 +71,14 @@ describe('F51 native handoff API', () => {
 		}
 
 		const responses = await Promise.all(
-			Array.from({ length: 4 }, async () =>
-				await testServer
-					.authAgentFor(owner)
-					.post(route(project.id))
-					.set('Idempotency-Key', 'create')
-					.send(input),
+			Array.from(
+				{ length: 4 },
+				async () =>
+					await testServer
+						.authAgentFor(owner)
+						.post(route(project.id))
+						.set('Idempotency-Key', 'create')
+						.send(input),
 			),
 		);
 		expect(responses.filter((response) => response.status === 201)).toHaveLength(1);
@@ -84,7 +87,9 @@ describe('F51 native handoff API', () => {
 		const token = String(responses[0].body.data.callbackTokenSignature);
 		expect(token).toMatch(/^[a-f0-9]{64}$/);
 		expect(new Set(responses.map((response) => response.body.data.id)).size).toBe(1);
-		expect(new Set(responses.map((response) => response.body.data.callbackTokenSignature)).size).toBe(1);
+		expect(
+			new Set(responses.map((response) => response.body.data.callbackTokenSignature)).size,
+		).toBe(1);
 		const read = await agent.get(`${route(project.id)}/${id}`);
 		expect(read.status).toBe(200);
 		expect(read.body.data).not.toHaveProperty('callbackTokenSignature');
@@ -93,17 +98,24 @@ describe('F51 native handoff API', () => {
 		expect((await agent.get(`${route(other.id)}/${id}`)).status).toBe(404);
 		expect(JSON.stringify(read.body.data)).not.toContain('not-in-read-response');
 
-		const decision = { version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: token };
-		const invalid = await agent.post(`${route(project.id)}/${id}/decision`)
+		const decision = {
+			version: 1,
+			resumeAction: 'approve_and_resume',
+			callbackTokenSignature: token,
+		};
+		const invalid = await agent
+			.post(`${route(project.id)}/${id}/decision`)
 			.set('Idempotency-Key', 'bad-decision')
 			.send({ ...decision, callbackTokenSignature: '0'.repeat(64) });
 		expect(invalid.status).toBe(403);
-		const approved = await agent.post(`${route(project.id)}/${id}/decision`)
+		const approved = await agent
+			.post(`${route(project.id)}/${id}/decision`)
 			.set('Idempotency-Key', 'approve')
 			.send(decision);
 		expect(approved.status).toBe(200);
 		expect(approved.body.data.status).toBe('resume_requested');
-		const replay = await agent.post(`${route(project.id)}/${id}/decision`)
+		const replay = await agent
+			.post(`${route(project.id)}/${id}/decision`)
 			.set('Idempotency-Key', 'approve')
 			.send(decision);
 		expect(replay.body.data.deduplicated).toBe(true);
@@ -160,18 +172,25 @@ describe('F51 native handoff API', () => {
 			tablePrefix: prefix,
 		});
 		const created = await createAgentHandoffTransaction(
-			coordinator, creator, 'wait', { ...input, multiStageApproval: true }, keys,
+			coordinator,
+			creator,
+			'wait',
+			{ ...input, multiStageApproval: true },
+			keys,
 		);
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = dataSource.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = dataSource.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const repo = new PostgresBatch11FeatureRepository<AgentHandoffPayload>(
 				db,
@@ -186,20 +205,51 @@ describe('F51 native handoff API', () => {
 				keys.encryptionKey,
 				keys.clock,
 			);
-			expect(JSON.parse(service.decryptCheckpoint(row))).toEqual(JSON.parse(input.checkpointStateJson));
+			expect(JSON.parse(service.decryptCheckpoint(row))).toEqual(
+				JSON.parse(input.checkpointStateJson),
+			);
 			const token = service.issueCallbackToken(creator, row);
 			if (!token) throw new Error('Expected callback token');
 			now += 7 * 24 * 60 * 60 * 1000;
-			const stage = await decideAgentHandoffTransaction(coordinator, first, 'stage-1', row.id, {
-				version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-			}, keys);
+			const stage = await decideAgentHandoffTransaction(
+				coordinator,
+				first,
+				'stage-1',
+				row.id,
+				{
+					version: 1,
+					resumeAction: 'approve_and_resume',
+					callbackTokenSignature: token,
+				},
+				keys,
+			);
 			expect(stage.result.status).toBe('suspended');
-			await expect(decideAgentHandoffTransaction(coordinator, first, 'repeat', row.id, {
-				version: 2, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-			}, keys)).rejects.toMatchObject({ code: 'HANDOFF_DUPLICATE_APPROVER' });
-			const final = await decideAgentHandoffTransaction(coordinator, second, 'stage-2', row.id, {
-				version: 2, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-			}, keys);
+			await expect(
+				decideAgentHandoffTransaction(
+					coordinator,
+					first,
+					'repeat',
+					row.id,
+					{
+						version: 2,
+						resumeAction: 'approve_and_resume',
+						callbackTokenSignature: token,
+					},
+					keys,
+				),
+			).rejects.toMatchObject({ code: 'HANDOFF_DUPLICATE_APPROVER' });
+			const final = await decideAgentHandoffTransaction(
+				coordinator,
+				second,
+				'stage-2',
+				row.id,
+				{
+					version: 2,
+					resumeAction: 'approve_and_resume',
+					callbackTokenSignature: token,
+				},
+				keys,
+			);
 			expect(final.result.status).toBe('resume_requested');
 			expect(final.result.approvals).toBe(2);
 			const stored = await repo.findById(project.id, row.id);

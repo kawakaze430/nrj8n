@@ -68,12 +68,12 @@ function setup() {
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
 	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
-		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
+		rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
 	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const previous = rows.get(id);
-		if (previous) return Promise.resolve({ row: previous, deduplicated: true });
+		if (previous) return { row: previous, deduplicated: true };
 		const row: Row = {
 			id,
 			tenantId: params.tenantId,
@@ -86,25 +86,24 @@ function setup() {
 			updatedAt: new Date(now).toISOString(),
 		};
 		rows.set(id, row);
-		return Promise.resolve({ row, deduplicated: false });
+		return { row, deduplicated: false };
 	});
 	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
-		return Promise.resolve(row?.tenantId === tenantId ? row : null);
+		return row?.tenantId === tenantId ? row : null;
 	});
 	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const row = rows.get(params.id);
-		if (!row || row.tenantId !== params.tenantId) return Promise.resolve(null);
-		if (row.version !== params.expectedVersion) return Promise.reject(new Error('VERSION_CONFLICT'));
+		if (!row || row.tenantId !== params.tenantId) return null;
+		if (row.version !== params.expectedVersion)
+			throw new Error('VERSION_CONFLICT');
 		const updated = { ...row, payload: params.payload, version: row.version + 1 };
 		rows.set(params.id, updated);
-		return Promise.resolve(updated);
+		return updated;
 	});
 	repo.deleteVersioned.mockImplementation(async (tenantId, id, version) => {
 		const current = rows.get(id);
-		return Promise.resolve(
-			current?.tenantId === tenantId && current.version === version ? rows.delete(id) : false,
-		);
+		return current?.tenantId === tenantId && current.version === version ? rows.delete(id) : false;
 	});
 	return {
 		service: new FeatureModule.AgentHandoffService(
@@ -125,15 +124,25 @@ function setup() {
 describe('F51 signed and encrypted handoff state', () => {
 	it('rejects an invalid checkpoint, short wait without stages, and unsafe URL', async () => {
 		const { service } = setup();
-		await expect(service.create(creator, 'short', {
-			...input, expectedWaitMinutes: 5, multiStageApproval: false,
-		})).rejects.toMatchObject({ code: 'HANDOFF_WAIT_THRESHOLD_NOT_MET' });
-		await expect(service.create(creator, 'invalid', {
-			...input, checkpointStateJson: 'not JSON',
-		})).rejects.toMatchObject({ code: 'INVALID_CHECKPOINT' });
-		await expect(service.create(creator, 'url', {
-			...input, callbackUrl: 'https://127.0.0.1/callback',
-		})).rejects.toMatchObject({ code: 'INVALID_CALLBACK_URL' });
+		await expect(
+			service.create(creator, 'short', {
+				...input,
+				expectedWaitMinutes: 5,
+				multiStageApproval: false,
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_WAIT_THRESHOLD_NOT_MET' });
+		await expect(
+			service.create(creator, 'invalid', {
+				...input,
+				checkpointStateJson: 'not JSON',
+			}),
+		).rejects.toMatchObject({ code: 'INVALID_CHECKPOINT' });
+		await expect(
+			service.create(creator, 'url', {
+				...input,
+				callbackUrl: 'https://127.0.0.1/callback',
+			}),
+		).rejects.toMatchObject({ code: 'INVALID_CALLBACK_URL' });
 	});
 
 	it('secures checkpoint ciphertext and returns but never persists the signed callback token', async () => {
@@ -147,16 +156,21 @@ describe('F51 signed and encrypted handoff state', () => {
 		expect(JSON.stringify(row.payload)).not.toContain('not-plaintext');
 		expect(row.payload.cloudEvent.tenantid).toBe(creator.tenantId);
 		expect(row.payload.idleVmMinutesBurned).toBeNull();
-		expect(JSON.parse(service.decryptCheckpoint(row))).toEqual(JSON.parse(input.checkpointStateJson));
+		expect(JSON.parse(service.decryptCheckpoint(row))).toEqual(
+			JSON.parse(input.checkpointStateJson),
+		);
 		expect(() => service.decryptCheckpoint({ ...row, tenantId: 'tenant-b' })).toThrow();
 		expect(() => service.issueCallbackToken(reviewerA, row)).toThrow();
 		const replay = await service.create(creator, 'one', input);
 		expect(replay.deduplicated).toBe(true);
 		expect(replay.callbackTokenSignature).toBe(token);
 		expect(ledger.append).toHaveBeenCalledTimes(1);
-		await expect(service.create(creator, 'one', {
-			...input, checkpointStateJson: '{"changed":true}',
-		})).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		await expect(
+			service.create(creator, 'one', {
+				...input,
+				checkpointStateJson: '{"changed":true}',
+			}),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
 	});
 
 	it('requires distinct reviewers and records only a resume intent after seven days', async () => {
@@ -165,30 +179,46 @@ describe('F51 signed and encrypted handoff state', () => {
 		const token = start.callbackTokenSignature;
 		if (!token) throw new Error('Expected a signed token');
 		advance(7 * 24 * 60 * 60 * 1000);
-		await expect(service.update(reviewerA, start.record.id, {
-			version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: '0'.repeat(64),
-		})).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_INVALID' });
+		await expect(
+			service.update(reviewerA, start.record.id, {
+				version: 1,
+				resumeAction: 'approve_and_resume',
+				callbackTokenSignature: '0'.repeat(64),
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_INVALID' });
 		const first = await service.update(reviewerA, start.record.id, {
-			version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
+			version: 1,
+			resumeAction: 'approve_and_resume',
+			callbackTokenSignature: token,
 		});
 		expect(first.record?.payload.status).toBe('suspended');
 		expect(first.record?.payload.approvalActorIds).toEqual([reviewerA.actorId]);
-		await expect(service.update(reviewerA, start.record.id, {
-			version: 2, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-		})).rejects.toMatchObject({ code: 'HANDOFF_DUPLICATE_APPROVER' });
+		await expect(
+			service.update(reviewerA, start.record.id, {
+				version: 2,
+				resumeAction: 'approve_and_resume',
+				callbackTokenSignature: token,
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_DUPLICATE_APPROVER' });
 		await expect(service.remove(creator, start.record.id)).rejects.toMatchObject({
 			code: 'HANDOFF_ACTIVE',
 		});
 		const second = await service.update(reviewerB, start.record.id, {
-			version: 2, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
+			version: 2,
+			resumeAction: 'approve_and_resume',
+			callbackTokenSignature: token,
 		});
 		expect(second.record?.payload.status).toBe('resume_requested');
 		expect(second.record?.payload.resumedAt).toBeNull();
 		expect(second.record?.payload.idleVmMinutesBurned).toBeNull();
 		expect(second.record?.payload.cloudEvent.tenantid).toBe(creator.tenantId);
-		await expect(service.update(reviewerB, start.record.id, {
-			version: 3, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-		})).rejects.toMatchObject({ code: 'HANDOFF_ALREADY_FINALIZED' });
+		await expect(
+			service.update(reviewerB, start.record.id, {
+				version: 3,
+				resumeAction: 'approve_and_resume',
+				callbackTokenSignature: token,
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_ALREADY_FINALIZED' });
 		expect(repo.deleteVersioned).not.toHaveBeenCalled();
 	});
 
@@ -199,13 +229,21 @@ describe('F51 signed and encrypted handoff state', () => {
 		const token = first.callbackTokenSignature;
 		if (!token) throw new Error('Expected a signed token');
 		expect(second.callbackTokenSignature).not.toBe(token);
-		await expect(service.update(reviewerA, second.record.id, {
-			version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-		})).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_INVALID' });
+		await expect(
+			service.update(reviewerA, second.record.id, {
+				version: 1,
+				resumeAction: 'approve_and_resume',
+				callbackTokenSignature: token,
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_INVALID' });
 		advance((10080 + 60) * 60_000);
-		await expect(service.update(reviewerA, first.record.id, {
-			version: 1, resumeAction: 'approve_and_resume', callbackTokenSignature: token,
-		})).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_EXPIRED' });
+		await expect(
+			service.update(reviewerA, first.record.id, {
+				version: 1,
+				resumeAction: 'approve_and_resume',
+				callbackTokenSignature: token,
+			}),
+		).rejects.toMatchObject({ code: 'HANDOFF_CALLBACK_TOKEN_EXPIRED' });
 		expect(service.issueCallbackToken(creator, first.record)).toBeNull();
 	});
 });

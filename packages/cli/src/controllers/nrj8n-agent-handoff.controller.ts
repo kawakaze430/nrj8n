@@ -30,9 +30,9 @@ import {
 } from 'n8n-core';
 import { createHmac } from 'node:crypto';
 
-type HandoffRow = NonNullable<Awaited<
-	ReturnType<PostgresBatch11FeatureRepository<AgentHandoffPayload>['findById']>
->>;
+type HandoffRow = NonNullable<
+	Awaited<ReturnType<PostgresBatch11FeatureRepository<AgentHandoffPayload>['findById']>>
+>;
 
 function publicHandoff(row: HandoffRow) {
 	return {

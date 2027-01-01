@@ -111,7 +111,8 @@ function validateScope(principal: Principal, key?: string): void {
 function canonicalCheckpoint(value: string): string {
 	try {
 		const parsed: unknown = JSON.parse(value);
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+			throw new Error('not object');
 		const canonical = canonicalNrj8nJson(parsed);
 		if (Buffer.byteLength(canonical, 'utf8') > 32768) throw new Error('checkpoint limit');
 		return canonical;
@@ -268,7 +269,11 @@ export class AgentHandoffService {
 			!/^[a-f0-9]{32}$/i.test(blob.authTagHex) ||
 			!/^(?:[a-f0-9]{2})+$/i.test(blob.ciphertextHex)
 		) {
-			throw new AgentHandoffError(400, 'INVALID_CHECKPOINT_CIPHERTEXT', 'Malformed checkpoint blob.');
+			throw new AgentHandoffError(
+				400,
+				'INVALID_CHECKPOINT_CIPHERTEXT',
+				'Malformed checkpoint blob.',
+			);
 		}
 		const decipher = createDecipheriv(
 			'aes-256-gcm',
@@ -282,8 +287,12 @@ export class AgentHandoffService {
 			decipher.final(),
 		]).toString('utf8');
 		if (
-			digestCheckpoint(row.tenantId, row.payload.agentSessionId, row.payload.microVmId, plaintext) !==
-			row.payload.checkpointDigestSha256
+			digestCheckpoint(
+				row.tenantId,
+				row.payload.agentSessionId,
+				row.payload.microVmId,
+				plaintext,
+			) !== row.payload.checkpointDigestSha256
 		) {
 			throw new AgentHandoffError(
 				400,
@@ -549,10 +558,7 @@ export class AgentHandoffService {
 
 type HandoffKeys = { signingSecret: string; encryptionKey: Buffer; clock?: () => number };
 
-function handoffService(
-	db: SqlQueryExecutor,
-	keys: HandoffKeys,
-) {
+function handoffService(db: SqlQueryExecutor, keys: HandoffKeys) {
 	return new AgentHandoffService(
 		new PostgresBatch11FeatureRepository<AgentHandoffPayload>(
 			db,
@@ -641,9 +647,10 @@ export async function decideAgentHandoffTransaction(
 				await new PostgresNrj8nOutbox(db).enqueue({
 					tenantId: principal.tenantId,
 					eventKey: `handoff-decision:${row.id}`,
-					topic: row.payload.status === 'resume_requested'
-						? 'nrj8n.agent-handoff.resume'
-						: 'nrj8n.agent-handoff.cancel',
+					topic:
+						row.payload.status === 'resume_requested'
+							? 'nrj8n.agent-handoff.resume'
+							: 'nrj8n.agent-handoff.cancel',
 					payload: { handoffId: row.id, sourceSystem: row.payload.sourceSystem },
 				});
 			}
