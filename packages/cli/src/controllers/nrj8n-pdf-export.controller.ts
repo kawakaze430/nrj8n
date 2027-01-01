@@ -109,7 +109,7 @@ export class Nrj8nPdfExportController {
 		}
 		const input = CreatePdfExportJobSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid PDF export request.');
-		await this.withAdmission(projectId, 'f24:write', res, () => Promise.resolve());
+		await this.withAdmission(projectId, 'f24:write', res, async () => undefined);
 		const coordinator = new Nrj8nMutationCoordinator({
 			databaseType: this.dataSource.options.type,
 			createRunner: () => this.dataSource.createQueryRunner(),
