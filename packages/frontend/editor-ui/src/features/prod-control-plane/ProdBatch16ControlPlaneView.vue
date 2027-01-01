@@ -110,7 +110,10 @@ onMounted(() => {
 				:key="feat.key"
 				type="button"
 				:aria-pressed="activeFeature === feat.key"
-				@click="activeFeature = feat.key; loadRecords()"
+				@click="
+					activeFeature = feat.key;
+					loadRecords();
+				"
 			>
 				{{ feat.id }}: {{ feat.title }}
 			</button>
@@ -135,7 +138,9 @@ onMounted(() => {
 		</form>
 
 		<div v-if="loading" class="loading-state">Loading records...</div>
-		<div v-else-if="records.length === 0" class="empty-state">No records found for this feature.</div>
+		<div v-else-if="records.length === 0" class="empty-state">
+			No records found for this feature.
+		</div>
 		<ul v-else class="record-list">
 			<li v-for="rec in records" :key="rec.id">
 				<span>{{ rec.id }} (v{{ rec.version }})</span>
