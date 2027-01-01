@@ -109,18 +109,28 @@ describe('NRJ8N transactional mutation and outbox contract', () => {
 		const project = await createTeamProject(undefined, owner);
 		const coordinator = new Nrj8nMutationCoordinator(options);
 		const scope = {
-			tenantId: project.id, actorId: owner.id, operation: 'integration.create',
-			idempotencyKey: 'request-one', request: { quantity: 1 },
+			tenantId: project.id,
+			actorId: owner.id,
+			operation: 'integration.create',
+			idempotencyKey: 'request-one',
+			request: { quantity: 1 },
 		};
 		let executions = 0;
 		const databaseWork = async (db: SqlQueryExecutor) => {
 			executions += 1;
 			const outboxId = await new PostgresNrj8nOutbox(db).enqueue({
-				tenantId: project.id, eventKey: 'one-event', topic: 'integration.created', payload: { quantity: 1 },
+				tenantId: project.id,
+				eventKey: 'one-event',
+				topic: 'integration.created',
+				payload: { quantity: 1 },
 			});
 			await new PostgresUsageLedgerRepository(db).append({
-				tenantId: project.id, actorId: owner.id, featureId: 'integration',
-				entityId: outboxId, action: 'create', latencyMs: 1,
+				tenantId: project.id,
+				actorId: owner.id,
+				featureId: 'integration',
+				entityId: outboxId,
+				action: 'create',
+				latencyMs: 1,
 			});
 			return { outboxId };
 		};
@@ -130,21 +140,32 @@ describe('NRJ8N transactional mutation and outbox contract', () => {
 		expect(executions).toBe(1);
 		expect(results.filter((result) => !result.deduplicated)).toHaveLength(1);
 		expect(new Set(results.map((result) => result.result.outboxId)).size).toBe(1);
-		await expect(coordinator.execute({ ...scope, request: { quantity: 2 } }, databaseWork)).rejects.toMatchObject({
+		await expect(
+			coordinator.execute({ ...scope, request: { quantity: 2 } }, databaseWork),
+		).rejects.toMatchObject({
 			code: 'IDEMPOTENCY_PAYLOAD_CONFLICT',
 		});
 
 		const failureScope = { ...scope, idempotencyKey: 'rolled-back' };
-		await expect(coordinator.execute(failureScope, async (db) => {
-			const outboxId = await new PostgresNrj8nOutbox(db).enqueue({
-				tenantId: project.id, eventKey: 'retry-event', topic: 'integration.retry', payload: { ok: true },
-			});
-			await new PostgresUsageLedgerRepository(db).append({
-				tenantId: project.id, actorId: owner.id, featureId: 'integration',
-				entityId: outboxId, action: 'create', latencyMs: 1,
-			});
-			throw new Error('injected mutation failure');
-		})).rejects.toThrow('injected mutation failure');
+		await expect(
+			coordinator.execute(failureScope, async (db) => {
+				const outboxId = await new PostgresNrj8nOutbox(db).enqueue({
+					tenantId: project.id,
+					eventKey: 'retry-event',
+					topic: 'integration.retry',
+					payload: { ok: true },
+				});
+				await new PostgresUsageLedgerRepository(db).append({
+					tenantId: project.id,
+					actorId: owner.id,
+					featureId: 'integration',
+					entityId: outboxId,
+					action: 'create',
+					latencyMs: 1,
+				});
+				throw new Error('injected mutation failure');
+			}),
+		).rejects.toThrow('injected mutation failure');
 
 		const runner = dataSource.createQueryRunner();
 		try {
@@ -167,7 +188,10 @@ describe('NRJ8N transactional mutation and outbox contract', () => {
 
 		const retried = await coordinator.execute(failureScope, async (db) => ({
 			outboxId: await new PostgresNrj8nOutbox(db).enqueue({
-				tenantId: project.id, eventKey: 'retry-event', topic: 'integration.retry', payload: { ok: true },
+				tenantId: project.id,
+				eventKey: 'retry-event',
+				topic: 'integration.retry',
+				payload: { ok: true },
 			}),
 		}));
 		expect(retried.deduplicated).toBe(false);

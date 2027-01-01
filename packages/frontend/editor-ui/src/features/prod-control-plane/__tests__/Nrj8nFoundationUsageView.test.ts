@@ -30,8 +30,12 @@ const renderView = () =>
 		global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
 	});
 const entry = (project: string, feature: string) => ({
-	id: project + '-entry', tenantId: project, featureId: feature, action: 'create',
-	latencyMs: 5, createdAt: '2027-01-01T00:00:00.000Z',
+	id: project + '-entry',
+	tenantId: project,
+	featureId: feature,
+	action: 'create',
+	latencyMs: 5,
+	createdAt: '2027-01-01T00:00:00.000Z',
 });
 
 describe('NRJ8N foundation usage view', () => {

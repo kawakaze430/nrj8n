@@ -44,7 +44,9 @@ export class CreateNrj8nMutationOutbox1796655486631 implements ReversibleMigrati
 			);
 			const hasData: unknown = rows[0]?.has_data;
 			if (typeof hasData !== 'boolean' || hasData) {
-				throw new Error('NRJ8N transaction rollback blocked: preserve replay and delivery records first.');
+				throw new Error(
+					'NRJ8N transaction rollback blocked: preserve replay and delivery records first.',
+				);
 			}
 		}
 		for (const table of tables) await runQuery(`DROP TABLE ${escape.tableName(table)}`);

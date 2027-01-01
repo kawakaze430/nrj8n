@@ -97,9 +97,7 @@ onBeforeUnmount(() => {
 					{{ project.name }}
 				</option>
 			</select>
-			<button type="button" :disabled="isLoading || !projectId" @click="refresh">
-				Refresh
-			</button>
+			<button type="button" :disabled="isLoading || !projectId" @click="refresh">Refresh</button>
 		</div>
 
 		<p v-if="error" role="alert">{{ error }}</p>
@@ -107,10 +105,14 @@ onBeforeUnmount(() => {
 			Retry projects
 		</button>
 		<p v-else-if="isLoading" role="status">Loading usage entries…</p>
-		<p v-else-if="!projectsLoading && !projectId">No project with update permission is available.</p>
+		<p v-else-if="!projectsLoading && !projectId">
+			No project with update permission is available.
+		</p>
 		<p v-else-if="projectId && entries.length === 0">No usage entries yet.</p>
 		<table v-else-if="entries.length" :class="$style.table">
-			<caption>Recent project usage</caption>
+			<caption>
+				Recent project usage
+			</caption>
 			<thead>
 				<tr>
 					<th scope="col">Time</th>

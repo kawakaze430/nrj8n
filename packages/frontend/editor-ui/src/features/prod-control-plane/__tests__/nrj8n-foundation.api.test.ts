@@ -17,13 +17,19 @@ describe('NRJ8N native session usage API client', () => {
 	it('encodes project id and uses the host REST context', async () => {
 		vi.mocked(makeRestApiRequest).mockResolvedValue({ entries: [row] });
 		expect(await fetchNrj8nProjectUsage(context, 'project/a')).toEqual([row]);
-		expect(makeRestApiRequest).toHaveBeenCalledWith(context, 'GET', '/nrj8n/projects/project%2Fa/usage');
+		expect(makeRestApiRequest).toHaveBeenCalledWith(
+			context,
+			'GET',
+			'/nrj8n/projects/project%2Fa/usage',
+		);
 	});
 
 	it('rejects the entire response if even one entry belongs to another tenant', async () => {
 		vi.mocked(makeRestApiRequest).mockResolvedValue({
 			entries: [row, { ...row, tenantId: 'other-project' }],
 		});
-		await expect(fetchNrj8nProjectUsage(context, 'project/a')).rejects.toThrow('Invalid project usage response.');
+		await expect(fetchNrj8nProjectUsage(context, 'project/a')).rejects.toThrow(
+			'Invalid project usage response.',
+		);
 	});
 });

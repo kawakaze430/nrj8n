@@ -28,8 +28,9 @@ const { sha256Canonical } = await import(
 const { TestPostgresSqlExecutor } = await import(
 	'../../packages/core/src/prod-batch-1/__tests__/test-postgres-executor.ts'
 );
-const { canonicalNrj8nJson, Nrj8nMutationCoordinator } =
-	await import('../../packages/core/src/prod-batch-1/db/nrj8n-mutation.ts');
+const { canonicalNrj8nJson, Nrj8nMutationCoordinator } = await import(
+	'../../packages/core/src/prod-batch-1/db/nrj8n-mutation.ts'
+);
 hook.deregister();
 
 test('CAS retry logic preserves one chain per tenant in the test double', async () => {
@@ -146,11 +147,21 @@ test('distributed limiter rejects invalid requests before SQL and validates deci
 });
 
 test('canonical idempotency JSON is order independent and rejects invalid values', () => {
-	assert.equal(canonicalNrj8nJson({ b: 2, a: [1, true] }), canonicalNrj8nJson({ a: [1, true], b: 2 }));
+	assert.equal(
+		canonicalNrj8nJson({ b: 2, a: [1, true] }),
+		canonicalNrj8nJson({ a: [1, true], b: 2 }),
+	);
 	for (const value of [NaN, Infinity, undefined, new Map(), [, 1], { invalid: undefined }]) {
 		assert.throws(() => canonicalNrj8nJson(value), TypeError);
 	}
-	assert.throws(() => new Nrj8nMutationCoordinator({
-		databaseType: 'sqlite', createRunner() { throw new Error('runner must not be created'); },
-	}), /require PostgreSQL/);
+	assert.throws(
+		() =>
+			new Nrj8nMutationCoordinator({
+				databaseType: 'sqlite',
+				createRunner() {
+					throw new Error('runner must not be created');
+				},
+			}),
+		/require PostgreSQL/,
+	);
 });

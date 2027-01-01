@@ -7,7 +7,13 @@ import {
 	type StructuredTypeOrmQueryRunner,
 } from './postgres-repository';
 
-export type Nrj8nJson = null | boolean | number | string | Nrj8nJson[] | { [key: string]: Nrj8nJson };
+export type Nrj8nJson =
+	| null
+	| boolean
+	| number
+	| string
+	| Nrj8nJson[]
+	| { [key: string]: Nrj8nJson };
 
 export class Nrj8nIdempotencyConflict extends Error {
 	readonly statusCode = 409;
@@ -28,7 +34,8 @@ export function canonicalNrj8nJson(value: unknown): string {
 	if (Array.isArray(value)) {
 		const items: string[] = [];
 		for (let i = 0; i < value.length; i += 1) {
-			if (!Object.hasOwn(value, i)) throw new TypeError('Sparse arrays are not valid JSON payloads.');
+			if (!Object.hasOwn(value, i))
+				throw new TypeError('Sparse arrays are not valid JSON payloads.');
 			items.push(canonicalNrj8nJson(value[i]));
 		}
 		return `[${items.join(',')}]`;
@@ -204,7 +211,10 @@ export class PostgresNrj8nOutbox {
 	}
 
 	async enqueue(event: {
-		tenantId: string; eventKey: string; topic: string; payload: Nrj8nJson;
+		tenantId: string;
+		eventKey: string;
+		topic: string;
+		payload: Nrj8nJson;
 	}): Promise<string> {
 		validateKey(event.tenantId, 'tenant');
 		validateKey(event.eventKey, 'event key');
@@ -232,9 +242,15 @@ export class PostgresNrj8nOutbox {
 
 	async claim(tenantId: string, limit = 10, leaseSeconds = 30): Promise<Nrj8nOutboxEvent[]> {
 		validateKey(tenantId, 'tenant');
-		if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-			!Number.isSafeInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 300
-		) throw new RangeError('Invalid outbox lease bounds.');
+		if (
+			!Number.isSafeInteger(limit) ||
+			limit < 1 ||
+			limit > 100 ||
+			!Number.isSafeInteger(leaseSeconds) ||
+			leaseSeconds < 1 ||
+			leaseSeconds > 300
+		)
+			throw new RangeError('Invalid outbox lease bounds.');
 		const leaseId = randomUUID();
 		const table = qualifyNrj8nTable(this.db, 'nrj8n_mutation_outbox');
 		const res = await this.db.query<OutboxRow>(
@@ -275,7 +291,12 @@ export class PostgresNrj8nOutbox {
 		return res.rowCount === 1;
 	}
 
-	async retry(tenantId: string, id: string, leaseId: string, delaySeconds: number): Promise<boolean> {
+	async retry(
+		tenantId: string,
+		id: string,
+		leaseId: string,
+		delaySeconds: number,
+	): Promise<boolean> {
 		if (!Number.isSafeInteger(delaySeconds) || delaySeconds < 1 || delaySeconds > 3600) {
 			throw new RangeError('Invalid outbox retry delay.');
 		}
