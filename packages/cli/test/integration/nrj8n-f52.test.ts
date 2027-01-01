@@ -42,14 +42,14 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing',()=>{
 		// Trusted source/ACL/DLP/index adapter fixtures. Production must connect
 		// actual source cursors, R22, DLP and verified searchable/deleted providers.
 		const authority:CdcAuthority={
-			authorizeStream:(actor,sourceType,stream)=>Promise.resolve(actor.tenantId===tenantId&&sourceType==='postgres_wal'&&stream==='stream'),
-			resolveAcls:(_actor,_source,_stream,records)=>Promise.resolve(records.map(record=>({
+			authorizeStream:async(actor,sourceType,stream)=>Promise.resolve(actor.tenantId===tenantId&&sourceType==='postgres_wal'&&stream==='stream'),
+			resolveAcls:async(_actor,_source,_stream,records)=>Promise.resolve(records.map(record=>({
 				eventId:record.eventId,documentId:record.documentId,aclVersion:aclChanged?'policy-new':'policy-old',tags:['project:one','team:reader'],
 			}))),
 		};
-		const loader:CdcSourceLoader=(_actor,requested)=>Promise.resolve({...requested,flushReason:'idle',
+		const loader:CdcSourceLoader=async(_actor,requested)=>Promise.resolve({...requested,flushReason:'idle',
 			records:requested.fromCursor==='0/1'?[upsert]:[upsert,deletion]});
-		const fullButSmall:CdcSourceLoader=(_actor,requested)=>Promise.resolve({...requested,flushReason:'full',records:[upsert]});
+		const fullButSmall:CdcSourceLoader=async(_actor,requested)=>Promise.resolve({...requested,flushReason:'full',records:[upsert]});
 		await expect(captureCdcBatchTransaction(coordinator,principal,'fake-full',range,fullButSmall,authority))
 			.rejects.toMatchObject({code:'CDC_BATCH_SIZE'});
 		const captured=await Promise.all(Array.from({length:3},async()=>await captureCdcBatchTransaction(coordinator,principal,'one',range,loader,authority)));
@@ -61,24 +61,28 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing',()=>{
 		expect(duplicate.result.batchId).toBe(first);
 		await expect(captureCdcBatchTransaction(coordinator,principal,'premature-next',next,loader,authority))
 			.rejects.toMatchObject({code:'CDC_BACKPRESSURE_ACTIVE'});
-		const runner=source.createQueryRunner();
-		try{
-			await runner.connect();
-			const db=createNrj8nQueryExecutor(runner,prefix);
+		const db=createNrj8nQueryExecutor({
+			async query(sql,params,useStructuredResult){
+				const runner=source.createQueryRunner();
+				try{return await runner.query(sql,params,useStructuredResult);}
+				finally{await runner.release();}
+			},
+		},prefix);
+		{
 			const repo=new PostgresBatch11FeatureRepository<CdcIngestorPayload>(db,'nrj8n_cdc_stream_batches_f52');
 			expect((await readCdcStreamCursor(db,principal,'postgres_wal','stream',authority))).toMatchObject({committedCursor:'0/1',pendingBatchId:first,lastOrder:1});
 			expect(JSON.stringify(await repo.findById(tenantId,first))).not.toContain('alice@example.test');
 			expect(await repo.findById(randomUUID(),first)).toBeNull();
-			const loaderContent:CdcContentLoader=(request)=>{
+			const loaderContent:CdcContentLoader=async(request)=>{
 				expect(request.contentRef).toBe('ref-a');expect(request.contentDigest).toBe(cdcTextDigest(text));return Promise.resolve(text);
 			};
-			const dlp:CdcDlpAdapter=(request)=>{
+			const dlp:CdcDlpAdapter=async(request)=>{
 				expect(request.text).toBe(text);const cleaned='email: [REDACTED] token [REDACTED]';
 				return Promise.resolve({safe:dlpAllowed,policyVersion:'trusted-dlp-v1',inputDigest:cdcTextDigest(text),outputDigest:cdcTextDigest(cleaned),text:cleaned,redactedCount:2});
 			};
 			const called:Array<{target:string;operation:string;order:number}>=[];
 			const operationIds=new Map<string,string>();
-			const index:CdcIndexAdapter=(request)=>{
+			const index:CdcIndexAdapter=async(request)=>{
 				expect(request.tenantId).toBe(tenantId);expect(request.aclTags).toEqual(['project:one','team:reader']);
 				if(request.operation==='upsert'){expect(request.redactedText).not.toContain('alice@example.test');expect(request.redactedText).not.toContain('ghp_');}
 				else expect(request.redactedText).toBeNull();
@@ -124,7 +128,7 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing',()=>{
 			expect((await readCdcStreamCursor(db,principal,'postgres_wal','stream',authority))?.committedCursor).toBe('0/3');
 			expect(await new PostgresNrj8nOutbox(db).claim(tenantId,10,30,'unrelated')).toHaveLength(1);
 			await expect(repo.deleteById(tenantId,first)).rejects.toThrow('CDC batch history is immutable');
-		}finally{await runner.release();}
+		}
 	});
 	it('persists a real 500-document full page instead of trusting a sample count',async()=>{
 		const source=Container.get(DataSource);
@@ -136,10 +140,10 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing',()=>{
 		const records=Array.from({length:500},(_,index)=>({eventId:`event-${index}`,documentId:`doc-${index}`,sourceRevision:'rev-1',operation:'upsert' as const,
 			contentRef:`ref-${index}`,contentDigest:cdcTextDigest(`actual-document-${index}`),observedAt:at}));
 		const authority:CdcAuthority={
-			authorizeStream:(actor,sourceType,stream)=>Promise.resolve(actor.tenantId===tenantId&&sourceType==='git'&&stream==='bulk-stream'),
-			resolveAcls:(_actor,_source,_stream,docs)=>Promise.resolve(docs.map(doc=>({eventId:doc.eventId,documentId:doc.documentId,aclVersion:'policy-v1',tags:['team:bulk']}))),
+			authorizeStream:async(actor,sourceType,stream)=>Promise.resolve(actor.tenantId===tenantId&&sourceType==='git'&&stream==='bulk-stream'),
+			resolveAcls:async(_actor,_source,_stream,docs)=>Promise.resolve(docs.map(doc=>({eventId:doc.eventId,documentId:doc.documentId,aclVersion:'policy-v1',tags:['team:bulk']}))),
 		};
-		const loader:CdcSourceLoader=(_actor,request)=>Promise.resolve({...request,flushReason:'full',records});
+		const loader:CdcSourceLoader=async(_actor,request)=>Promise.resolve({...request,flushReason:'full',records});
 		const captured=await captureCdcBatchTransaction(coordinator,principal,'bulk',range,loader,authority);
 		expect(captured.result).toMatchObject({actualDocumentCount:500,indexedTargetReceipts:0,status:'queued'});
 		const runner=source.createQueryRunner();
