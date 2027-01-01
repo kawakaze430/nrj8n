@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { VoiceTtsService, VoiceTtsError, CreateVoiceTtsSchema, UpdateVoiceTtsSchema, type VoiceTtsAuthority, type VerifiedVoiceProfile, type NativeVoicePacket } from './prod-batch-6/features/r03-f29-voice-tts';
+export { voiceDigest, voiceScopeDigest, voicePacketDuration, SileroEndpoint, voiceSseFrame, type VoiceCodec, type VoiceRate } from './prod-batch-6/features/r03-f29-voice-protocol';
