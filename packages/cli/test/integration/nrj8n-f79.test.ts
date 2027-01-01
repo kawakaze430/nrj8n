@@ -50,15 +50,15 @@ describe('F79 signed model evidence and promotion review', () => {
 		let approved = true,
 			policyChanged = false;
 		const authorizer: ModelStrategyAuthorizer = async (p, model, action) =>
-			Promise.resolve(
+			(
 				p.tenantId === tenantId &&
 					model === config.primaryModel &&
 					(p.actorId === 'owner'
 						? action !== 'request_promotion'
-						: p.actorId === 'reviewer' && action === 'request_promotion'),
+						: p.actorId === 'reviewer' && action === 'request_promotion')
 			);
 		const approval: ModelApprovalProvider = async (p, c) =>
-			Promise.resolve(
+			(
 				approved && p.tenantId === tenantId && c.modelRevisionDigest === config.modelRevisionDigest
 					? {
 							modelId: c.primaryModel,
@@ -72,14 +72,14 @@ describe('F79 signed model evidence and promotion review', () => {
 							approvedFineTuningMethods: ['none'],
 							policy: { ...policy, maxP95Ms: policyChanged ? 90 : policy.maxP95Ms },
 						}
-					: null,
+					: null
 			);
 		const receipts = new Map<string, SignedBenchmark>();
 		const provider: BenchmarkEvidenceProvider = {
 			readReceipt: async (p, _strategyId, receiptId) =>
-				Promise.resolve(p.tenantId === tenantId ? (receipts.get(receiptId) ?? null) : null),
+				p.tenantId === tenantId ? (receipts.get(receiptId) ?? null) : null,
 			resolveSigner: async (p, keyId) =>
-				Promise.resolve(p.tenantId === tenantId && keyId === 'fixture-key' ? keys.publicKey : null),
+				p.tenantId === tenantId && keyId === 'fixture-key' ? keys.publicKey : null,
 		};
 		const db = createNrj8nQueryExecutor({
 			async query(sql, params, useStructuredResult) {
