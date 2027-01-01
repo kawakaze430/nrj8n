@@ -61,7 +61,7 @@ describe('F09 fail-closed tenant permission checks', () => {
 		).toBe(false);
 	});
 	it('allows only a fully consistent matching provider receipt, never a cached local allow', async () => {
-		const remote: FeatureModule.RemoteRebacCheckFn = async (request) =>
+		const remote: FeatureModule.RemoteRebacCheckFn = (request) =>
 			Promise.resolve({ request, permission: 'HAS_PERMISSION', zedToken: 'fixture-token' });
 		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', remote)).toMatchObject({
 			decision: 'ALLOW',
@@ -73,13 +73,13 @@ describe('F09 fail-closed tenant permission checks', () => {
 		expect(await FeatureModule.evaluateRebac(principal, target, 'deny', remote)).toMatchObject({
 			decision: 'DENY',
 		});
-		const outage: FeatureModule.RemoteRebacCheckFn = async () =>
+		const outage: FeatureModule.RemoteRebacCheckFn = () =>
 			Promise.reject(new Error('outage'));
 		expect(await FeatureModule.evaluateRebac(principal, target, 'allow', outage)).toMatchObject({
 			decision: 'DENY',
 			reason: 'remote_unavailable',
 		});
-		const mismatched: FeatureModule.RemoteRebacCheckFn = async (request) =>
+		const mismatched: FeatureModule.RemoteRebacCheckFn = (request) =>
 			Promise.resolve({
 				request: { ...request, tenantId: 'other' },
 				permission: 'HAS_PERMISSION',
