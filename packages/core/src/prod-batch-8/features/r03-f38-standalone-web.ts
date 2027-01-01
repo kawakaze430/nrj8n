@@ -28,8 +28,8 @@ const WebThemeSchema = z.enum(['light', 'dark', 'system']);
 
 export class StandaloneWebError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -127,7 +127,7 @@ export class StandaloneWebService {
 		}>(
 			async () => {
 				if (this.hydrateFlagsFn) {
-					return this.hydrateFlagsFn({
+					return await this.hydrateFlagsFn({
 						tenantId: principal.tenantId,
 						userId: input.userId,
 					});
@@ -199,12 +199,12 @@ export class StandaloneWebService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<WebSessionPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<WebSessionPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<WebSessionPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
