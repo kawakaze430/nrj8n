@@ -1,153 +1,340 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import { canonicalNrj8nJson, type Nrj8nMutationCoordinator, PostgresNrj8nOutbox } from '../../prod-batch-1/db/nrj8n-mutation';
-import { PostgresUsageLedgerRepository, qualifyNrj8nTable, type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
-import { evaluateStickyBucket, matchesAudiences, validateFlagVariants, type FlagVariant } from './r03-f25-sticky-bucket';
+import {
+	canonicalNrj8nJson,
+	type Nrj8nMutationCoordinator,
+	PostgresNrj8nOutbox,
+} from '../../prod-batch-1/db/nrj8n-mutation';
+import {
+	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
+	type SqlQueryExecutor,
+} from '../../prod-batch-1/db/postgres-repository';
+import {
+	evaluateStickyBucket,
+	matchesAudiences,
+	validateFlagVariants,
+	type FlagVariant,
+} from './r03-f25-sticky-bucket';
 
-export const FEATURE_FLAGS_EVENT_TYPE='com.kestrel.r03.r16_feature_flags_controlled_rollout_sdk.v1';
-const flagKey=z.string().regex(/^[a-z0-9_.-]{2,128}$/);
-const audiences=z.array(z.string().regex(/^[a-zA-Z0-9_.:-]{1,128}$/)).max(32).refine(a=>new Set(a).size===a.length);
-export const FlagVariantSchema=z.object({key:z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/),weightPercent:z.number().int().min(0).max(100)}).strict();
-export const CreateFeatureFlagSchema=z.object({
-	flagKey,rolloutPercent:z.number().int().min(0).max(100),variants:z.array(FlagVariantSchema).min(1).max(8),
-	requiredAudiences:audiences.default([]),
-}).strict();
-export const UpdateFeatureFlagSchema=z.discriminatedUnion('action',[
-	z.object({action:z.literal('configure'),version:z.number().int().min(1).max(2_147_483_646),rolloutPercent:z.number().int().min(0).max(100),requiredAudiences:audiences}).strict(),
-	z.object({action:z.enum(['pause','kill','resume','archive']),version:z.number().int().min(1).max(2_147_483_646)}).strict(),
+export const FEATURE_FLAGS_EVENT_TYPE =
+	'com.kestrel.r03.r16_feature_flags_controlled_rollout_sdk.v1';
+const flagKey = z.string().regex(/^[a-z0-9_.-]{2,128}$/);
+const audiences = z
+	.array(z.string().regex(/^[a-zA-Z0-9_.:-]{1,128}$/))
+	.max(32)
+	.refine((a) => new Set(a).size === a.length);
+export const FlagVariantSchema = z
+	.object({
+		key: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/),
+		weightPercent: z.number().int().min(0).max(100),
+	})
+	.strict();
+export const CreateFeatureFlagSchema = z
+	.object({
+		flagKey,
+		rolloutPercent: z.number().int().min(0).max(100),
+		variants: z.array(FlagVariantSchema).min(1).max(8),
+		requiredAudiences: audiences.default([]),
+	})
+	.strict();
+export const UpdateFeatureFlagSchema = z.discriminatedUnion('action', [
+	z
+		.object({
+			action: z.literal('configure'),
+			version: z.number().int().min(1).max(2_147_483_646),
+			rolloutPercent: z.number().int().min(0).max(100),
+			requiredAudiences: audiences,
+		})
+		.strict(),
+	z
+		.object({
+			action: z.enum(['pause', 'kill', 'resume', 'archive']),
+			version: z.number().int().min(1).max(2_147_483_646),
+		})
+		.strict(),
 ]);
-export type CreateFeatureFlagInput=z.input<typeof CreateFeatureFlagSchema>;
-export type UpdateFeatureFlagInput=z.input<typeof UpdateFeatureFlagSchema>;
-type Principal={tenantId:string;actorId:string};
-type Action='create'|'configure'|'pause'|'kill'|'resume'|'archive'|'read'|'evaluate';
-export type FeatureFlagAuthorizer=(principal:Principal,flag:string,action:Action)=>Promise<boolean>;
-export type FeatureFlagAudienceProvider=(principal:Principal)=>Promise<string[]>;
-type FlagStatus='active'|'paused'|'killed'|'archived';
-export interface FeatureFlagPayload{
-	flagKey:string;rolloutPercent:number;salt:string;variants:FlagVariant[];requiredAudiences:string[];
+export type CreateFeatureFlagInput = z.input<typeof CreateFeatureFlagSchema>;
+export type UpdateFeatureFlagInput = z.input<typeof UpdateFeatureFlagSchema>;
+type Principal = { tenantId: string; actorId: string };
+type Action =
+	| 'create'
+	| 'configure'
+	| 'pause'
+	| 'kill'
+	| 'resume'
+	| 'archive'
+	| 'read'
+	| 'evaluate';
+export type FeatureFlagAuthorizer = (
+	principal: Principal,
+	flag: string,
+	action: Action,
+) => Promise<boolean>;
+export type FeatureFlagAudienceProvider = (principal: Principal) => Promise<string[]>;
+type FlagStatus = 'active' | 'paused' | 'killed' | 'archived';
+export interface FeatureFlagPayload {
+	flagKey: string;
+	rolloutPercent: number;
+	salt: string;
+	variants: FlagVariant[];
+	requiredAudiences: string[];
 }
-interface FlagRow extends Record<string,unknown>{
-	id:string;tenant_id:string;status:FlagStatus;version:number;payload_json:FeatureFlagPayload;
+interface FlagRow extends Record<string, unknown> {
+	id: string;
+	tenant_id: string;
+	status: FlagStatus;
+	version: number;
+	payload_json: FeatureFlagPayload;
 }
-export class FeatureFlagError extends Error{
-	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='FeatureFlagError';}
+export class FeatureFlagError extends Error {
+	constructor(
+		readonly statusCode: number,
+		readonly code: string,
+		message: string,
+	) {
+		super(message);
+		this.name = 'FeatureFlagError';
+	}
 }
-const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_experiment_assignments_f25');
-const checksum=(value:unknown)=>createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
-function dto(row:FlagRow){
-	const {flagKey: key,rolloutPercent,variants,requiredAudiences}=row.payload_json;
-	return {id:row.id,status:row.status,version:row.version,flagKey:key,rolloutPercent,variants:variants.map(({key,weightPercent})=>({key,weightPercent})),requiredAudiences};
+const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_experiment_assignments_f25');
+const checksum = (value: unknown) =>
+	createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
+function dto(row: FlagRow) {
+	const { flagKey: key, rolloutPercent, variants, requiredAudiences } = row.payload_json;
+	return {
+		id: row.id,
+		status: row.status,
+		version: row.version,
+		flagKey: key,
+		rolloutPercent,
+		variants: variants.map(({ key, weightPercent }) => ({ key, weightPercent })),
+		requiredAudiences,
+	};
 }
-async function findId(db:SqlQueryExecutor,tenantId:string,id:string,lock=false){
-	const result=await db.query<FlagRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[tenantId,id]);
-	return result.rows[0]??null;
+async function findId(db: SqlQueryExecutor, tenantId: string, id: string, lock = false) {
+	const result = await db.query<FlagRow>(
+		`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
+		[tenantId, id],
+	);
+	return result.rows[0] ?? null;
 }
-async function findKey(db:SqlQueryExecutor,tenantId:string,key:string){
-	const result=await db.query<FlagRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND flag_key=$2`,[tenantId,key]);
-	return result.rows[0]??null;
+async function findKey(db: SqlQueryExecutor, tenantId: string, key: string) {
+	const result = await db.query<FlagRow>(
+		`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND flag_key=$2`,
+		[tenantId, key],
+	);
+	return result.rows[0] ?? null;
 }
-async function recordMutation(db:SqlQueryExecutor,p:Principal,row:FlagRow,action:string){
-	await new PostgresUsageLedgerRepository(db).append({...p,featureId:'R03-F25',entityId:row.id,action,latencyMs:0});
-	await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f25:'+row.id+':'+row.version,topic:FEATURE_FLAGS_EVENT_TYPE,
-		payload:{flagId:row.id,flagKey:row.payload_json.flagKey,version:row.version,status:row.status,rolloutPercent:row.payload_json.rolloutPercent}});
+async function recordMutation(db: SqlQueryExecutor, p: Principal, row: FlagRow, action: string) {
+	await new PostgresUsageLedgerRepository(db).append({
+		...p,
+		featureId: 'R03-F25',
+		entityId: row.id,
+		action,
+		latencyMs: 0,
+	});
+	await new PostgresNrj8nOutbox(db).enqueue({
+		tenantId: p.tenantId,
+		eventKey: 'f25:' + row.id + ':' + row.version,
+		topic: FEATURE_FLAGS_EVENT_TYPE,
+		payload: {
+			flagId: row.id,
+			flagKey: row.payload_json.flagKey,
+			version: row.version,
+			status: row.status,
+			rolloutPercent: row.payload_json.rolloutPercent,
+		},
+	});
 }
-function disabled(reason:string,version:number|null=null){return {enabled:false,variant:null,reason,version};}
+function disabled(reason: string, version: number | null = null) {
+	return { enabled: false, variant: null, reason, version };
+}
 
 /** The database is the authoritative rollout/kill-switch source. No cached
  * permissive fallback, fabricated provider sync, or caller-selected identity. */
-export class FeatureFlagService{
+export class FeatureFlagService {
 	constructor(
-		private readonly db:SqlQueryExecutor,
-		private readonly coordinator:Nrj8nMutationCoordinator,
-		private readonly authorize:FeatureFlagAuthorizer,
-		private readonly resolveAudiences:FeatureFlagAudienceProvider,
-	){}
-	private async requireAccess(p:Principal,key:string,action:Action){
-		if(!p.tenantId||!p.actorId||!await this.authorize(p,key,action))throw new FeatureFlagError(403,'FLAG_ACCESS_DENIED','Flag access denied.');
+		private readonly db: SqlQueryExecutor,
+		private readonly coordinator: Nrj8nMutationCoordinator,
+		private readonly authorize: FeatureFlagAuthorizer,
+		private readonly resolveAudiences: FeatureFlagAudienceProvider,
+	) {}
+	private async requireAccess(p: Principal, key: string, action: Action) {
+		if (!p.tenantId || !p.actorId || !(await this.authorize(p, key, action)))
+			throw new FeatureFlagError(403, 'FLAG_ACCESS_DENIED', 'Flag access denied.');
 	}
-	async create(p:Principal,idempotencyKey:string,raw:unknown){
-		const input=CreateFeatureFlagSchema.parse(raw);
+	async create(p: Principal, idempotencyKey: string, raw: unknown) {
+		const input = CreateFeatureFlagSchema.parse(raw);
 		validateFlagVariants(input.variants);
-		await this.requireAccess(p,input.flagKey,'create');
-		return await this.coordinator.execute({...p,operation:'f25.create',idempotencyKey,request:{...input}},async db=>{
-			const id=randomUUID(),payload={...input,salt:randomBytes(32).toString('hex')};
-			// Flags start paused; activation is a distinct authorized operation.
-			const created=await db.query<FlagRow>(
-				`INSERT INTO ${table(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
+		await this.requireAccess(p, input.flagKey, 'create');
+		return await this.coordinator.execute(
+			{ ...p, operation: 'f25.create', idempotencyKey, request: { ...input } },
+			async (db) => {
+				const id = randomUUID(),
+					payload = { ...input, salt: randomBytes(32).toString('hex') };
+				// Flags start paused; activation is a distinct authorized operation.
+				const created = await db.query<FlagRow>(
+					`INSERT INTO ${table(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
 				 VALUES($1,$2,$3,'paused',$4::jsonb,$5) ON CONFLICT(tenant_id,flag_key) DO NOTHING
 				 RETURNING id,tenant_id,status,version,payload_json`,
-				[id,p.tenantId,id,canonicalNrj8nJson(payload),checksum({id,tenantId:p.tenantId,payload,status:'paused',version:1})]);
-			if(!created.rows[0])throw new FeatureFlagError(409,'FLAG_EXISTS','Flag key already exists.');
-			await recordMutation(db,p,created.rows[0],'flag_created');
-			return dto(created.rows[0]);
-		});
+					[
+						id,
+						p.tenantId,
+						id,
+						canonicalNrj8nJson(payload),
+						checksum({ id, tenantId: p.tenantId, payload, status: 'paused', version: 1 }),
+					],
+				);
+				if (!created.rows[0])
+					throw new FeatureFlagError(409, 'FLAG_EXISTS', 'Flag key already exists.');
+				await recordMutation(db, p, created.rows[0], 'flag_created');
+				return dto(created.rows[0]);
+			},
+		);
 	}
-	async getById(p:Principal,id:string){
-		const row=await findId(this.db,p.tenantId,id);
-		if(!row)return null;
-		await this.requireAccess(p,row.payload_json.flagKey,'read');
+	async getById(p: Principal, id: string) {
+		const row = await findId(this.db, p.tenantId, id);
+		if (!row) return null;
+		await this.requireAccess(p, row.payload_json.flagKey, 'read');
 		return dto(row);
 	}
-	async list(p:Principal,limit=50,offset=0){
-		if(!p.tenantId||!p.actorId||!Number.isSafeInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(offset)||offset<0)throw new FeatureFlagError(400,'FLAG_PAGE_INVALID','Invalid flag page.');
-		const {rows}=await this.db.query<FlagRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(this.db)}
-			WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT $2 OFFSET $3`,[p.tenantId,limit,offset]);
-		const allowed=await Promise.all(rows.map(async row=>({row,allowed:await this.authorize(p,row.payload_json.flagKey,'read')})));
-		return allowed.filter(x=>x.allowed).map(x=>dto(x.row));
+	async list(p: Principal, limit = 50, offset = 0) {
+		if (
+			!p.tenantId ||
+			!p.actorId ||
+			!Number.isSafeInteger(limit) ||
+			limit < 1 ||
+			limit > 200 ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0
+		)
+			throw new FeatureFlagError(400, 'FLAG_PAGE_INVALID', 'Invalid flag page.');
+		const { rows } = await this.db.query<FlagRow>(
+			`SELECT id,tenant_id,status,version,payload_json FROM ${table(this.db)}
+			WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT $2 OFFSET $3`,
+			[p.tenantId, limit, offset],
+		);
+		const allowed = await Promise.all(
+			rows.map(async (row) => ({
+				row,
+				allowed: await this.authorize(p, row.payload_json.flagKey, 'read'),
+			})),
+		);
+		return allowed.filter((x) => x.allowed).map((x) => dto(x.row));
 	}
-	async update(p:Principal,id:string,idempotencyKey:string,raw:unknown){
-		const input=UpdateFeatureFlagSchema.parse(raw);
-		const visible=await findId(this.db,p.tenantId,id);
-		if(!visible)return null;
-		await this.requireAccess(p,visible.payload_json.flagKey,input.action);
-		return await this.coordinator.execute({...p,operation:'f25.update',idempotencyKey,request:{id,...input}},async db=>{
-			const row=await findId(db,p.tenantId,id,true);
-			if(!row||row.version!==input.version)throw new FeatureFlagError(409,'VERSION_CONFLICT','Flag version changed.');
-			if(row.status==='archived')throw new FeatureFlagError(409,'FLAG_ARCHIVED','Archived flag is terminal.');
-			let state:FlagStatus=row.status;
-			let payload=row.payload_json;
-			switch(input.action){
-				case 'configure':payload={...payload,rolloutPercent:input.rolloutPercent,requiredAudiences:input.requiredAudiences};break;
-				case 'pause':
-					if(state==='killed')throw new FeatureFlagError(409,'FLAG_KILLED','Killed flag requires explicit resume.');
-					state='paused';break;
-				case 'kill':state='killed';break;
-				case 'resume':state='active';break;
-				case 'archive':state='archived';break;
-			}
-			const result=await db.query<FlagRow>(`UPDATE ${table(db)} SET payload_json=$3::jsonb,status=$4,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
+	async update(p: Principal, id: string, idempotencyKey: string, raw: unknown) {
+		const input = UpdateFeatureFlagSchema.parse(raw);
+		const visible = await findId(this.db, p.tenantId, id);
+		if (!visible) return null;
+		await this.requireAccess(p, visible.payload_json.flagKey, input.action);
+		return await this.coordinator.execute(
+			{ ...p, operation: 'f25.update', idempotencyKey, request: { id, ...input } },
+			async (db) => {
+				const row = await findId(db, p.tenantId, id, true);
+				if (!row || row.version !== input.version)
+					throw new FeatureFlagError(409, 'VERSION_CONFLICT', 'Flag version changed.');
+				if (row.status === 'archived')
+					throw new FeatureFlagError(409, 'FLAG_ARCHIVED', 'Archived flag is terminal.');
+				let state: FlagStatus = row.status;
+				let payload = row.payload_json;
+				switch (input.action) {
+					case 'configure':
+						payload = {
+							...payload,
+							rolloutPercent: input.rolloutPercent,
+							requiredAudiences: input.requiredAudiences,
+						};
+						break;
+					case 'pause':
+						if (state === 'killed')
+							throw new FeatureFlagError(
+								409,
+								'FLAG_KILLED',
+								'Killed flag requires explicit resume.',
+							);
+						state = 'paused';
+						break;
+					case 'kill':
+						state = 'killed';
+						break;
+					case 'resume':
+						state = 'active';
+						break;
+					case 'archive':
+						state = 'archived';
+						break;
+				}
+				const result = await db.query<FlagRow>(
+					`UPDATE ${table(db)} SET payload_json=$3::jsonb,status=$4,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
 				WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json`,
-				[p.tenantId,id,canonicalNrj8nJson(payload),state,checksum({id,tenantId:p.tenantId,payload,state,version:row.version+1}),row.version]);
-			if(!result.rows[0])throw new FeatureFlagError(409,'VERSION_CONFLICT','Flag version changed.');
-			await recordMutation(db,p,result.rows[0],'flag_'+input.action);
-			return dto(result.rows[0]);
-		});
+					[
+						p.tenantId,
+						id,
+						canonicalNrj8nJson(payload),
+						state,
+						checksum({ id, tenantId: p.tenantId, payload, state, version: row.version + 1 }),
+						row.version,
+					],
+				);
+				if (!result.rows[0])
+					throw new FeatureFlagError(409, 'VERSION_CONFLICT', 'Flag version changed.');
+				await recordMutation(db, p, result.rows[0], 'flag_' + input.action);
+				return dto(result.rows[0]);
+			},
+		);
 	}
-	async delete(p:Principal,id:string,idempotencyKey:string,version:number){
-		return await this.update(p,id,idempotencyKey,{action:'archive',version});
+	async delete(p: Principal, id: string, idempotencyKey: string, version: number) {
+		return await this.update(p, id, idempotencyKey, { action: 'archive', version });
 	}
 	/** Real SDK evaluation for authenticated subject. Audience values come
 	 * from a trusted current membership source; never from caller input. */
-	async evaluateForSubject(p:Principal,rawKey:unknown){
-		const key=flagKey.parse(rawKey);
-		try{
-			await this.requireAccess(p,key,'evaluate');
-			const row=await findKey(this.db,p.tenantId,key);
-			if(!row)return disabled('not_available');
-			if(row.status!=='active')return disabled(row.status,row.version);
-			const required=row.payload_json.requiredAudiences;
-			const current=required.length?await this.resolveAudiences(p):[];
-			if(!Array.isArray(current)||current.length>10_000||current.some(value=>typeof value!=='string'))return disabled('not_available');
-			if(!matchesAudiences(required,current))return disabled('not_targeted',row.version);
-			const result=evaluateStickyBucket(p.tenantId,key,p.actorId,row.payload_json.salt,row.payload_json.rolloutPercent,false,row.payload_json.variants);
-			await this.requireAccess(p,key,'evaluate');
-			const latest=await findKey(this.db,p.tenantId,key);
+	async evaluateForSubject(p: Principal, rawKey: unknown) {
+		const key = flagKey.parse(rawKey);
+		try {
+			await this.requireAccess(p, key, 'evaluate');
+			const row = await findKey(this.db, p.tenantId, key);
+			if (!row) return disabled('not_available');
+			if (row.status !== 'active') return disabled(row.status, row.version);
+			const required = row.payload_json.requiredAudiences;
+			const current = required.length ? await this.resolveAudiences(p) : [];
+			if (
+				!Array.isArray(current) ||
+				current.length > 10_000 ||
+				current.some((value) => typeof value !== 'string')
+			)
+				return disabled('not_available');
+			if (!matchesAudiences(required, current)) return disabled('not_targeted', row.version);
+			const result = evaluateStickyBucket(
+				p.tenantId,
+				key,
+				p.actorId,
+				row.payload_json.salt,
+				row.payload_json.rolloutPercent,
+				false,
+				row.payload_json.variants,
+			);
+			await this.requireAccess(p, key, 'evaluate');
+			const latest = await findKey(this.db, p.tenantId, key);
 			// Concurrent kill or policy change cannot be masked by slow targeting.
-			if(!latest||latest.id!==row.id||latest.version!==row.version||latest.status!=='active')return disabled('changed');
-			return {enabled:result.inRollout,variant:result.assignedVariant,reason:result.inRollout?'assigned':'outside_rollout',version:row.version};
-		}catch{return disabled('not_available');}
+			if (
+				!latest ||
+				latest.id !== row.id ||
+				latest.version !== row.version ||
+				latest.status !== 'active'
+			)
+				return disabled('changed');
+			return {
+				enabled: result.inRollout,
+				variant: result.assignedVariant,
+				reason: result.inRollout ? 'assigned' : 'outside_rollout',
+				version: row.version,
+			};
+		} catch {
+			return disabled('not_available');
+		}
 	}
 }
-export { evaluateStickyBucket,matchesAudiences,validateFlagVariants };
-export type { FlagVariant,StickyBucketEvaluation } from './r03-f25-sticky-bucket';
+export { evaluateStickyBucket, matchesAudiences, validateFlagVariants };
+export type { FlagVariant, StickyBucketEvaluation } from './r03-f25-sticky-bucket';
