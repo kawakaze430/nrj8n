@@ -36,3 +36,34 @@ describe('R03-F06 (queue-mode) isolated branch verification', () => {
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
 	});
 });
+
+describe('F06 deterministic scale decision',()=>{
+	const policy={minWorkers:1,maxWorkers:20,targetJobsPerWorker:25,scaleUpStep:5,scaleDownStep:2,cooldownMs:60_000,telemetryMaxAgeMs:10_000,memoryCeilingMb:512};
+	const now=100_000;
+	const telemetry={observedAtMs:now,queueDepth:250,inFlightJobs:0,readyWorkers:2,busyWorkers:2,observedQueryMemoryMb:360};
+	const decide=(overrides:Partial<typeof telemetry>={},last:number|null=null,cap=20)=>
+		FeatureModule.computeScaleDecision(policy,{...telemetry,...overrides},now,last,cap);
+	it('uses actual queue and in-flight jobs and bounds scale-up',()=>{
+		expect(decide()).toMatchObject({desiredWorkers:7,reason:'scale_up',memoryPressure:false});
+		expect(decide({queueDepth:0,inFlightJobs:200})).toMatchObject({desiredWorkers:7});
+		expect(decide({},null,3)).toMatchObject({desiredWorkers:3});
+	});
+	it('does not interrupt busy workers; respects cooldown and authorized capacity',()=>{
+		expect(decide({queueDepth:0,readyWorkers:8,busyWorkers:5})).toMatchObject({desiredWorkers:6});
+		expect(decide({queueDepth:0,readyWorkers:8,busyWorkers:5},now-10)).toMatchObject({desiredWorkers:null,reason:'cooldown'});
+		expect(decide({readyWorkers:8,busyWorkers:5},null,4)).toMatchObject({desiredWorkers:null,reason:'capacity_conflict'});
+	});
+	it('rejects malformed and stale telemetry; measures memory with actual sampled values',()=>{
+		expect(decide({observedAtMs:now-10_001})).toMatchObject({desiredWorkers:null,reason:'stale_telemetry'});
+		expect(decide({observedAtMs:now+1})).toMatchObject({desiredWorkers:null,reason:'stale_telemetry'});
+		expect(decide({observedQueryMemoryMb:800})).toMatchObject({memoryPressure:true});
+		expect(decide({observedQueryMemoryMb:null})).toMatchObject({memoryPressure:null});
+		expect(()=>decide({queueDepth:-1})).toThrow();
+		expect(()=>decide({busyWorkers:3})).toThrow();
+		expect(()=>FeatureModule.computeScaleDecision({...policy,minWorkers:21},telemetry,now,null,20)).toThrow();
+	});
+	it('does not accept client-supplied telemetry or status',()=>{
+		expect(FeatureModule.CreateAutoscalingPolicySchema.safeParse({queueName:'test',currentQueueDepth:999}).success).toBe(false);
+		expect(FeatureModule.UpdateAutoscalingPolicySchema.safeParse({version:1,paused:false,status:'scaling_up'}).success).toBe(false);
+	});
+});

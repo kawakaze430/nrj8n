@@ -39,3 +39,13 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	QueueModeAutoscalingService,
+	computeScaleDecision,
+	type QueueScaleAuthorizer,
+	type QueueTelemetryProvider,
+	type QueueScaleAdapter,
+	type QueueScaleRequest,
+	type QueueScaleReceipt,
+} from './prod-batch-2/features/r03-f06-queue-mode';
