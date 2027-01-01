@@ -39,3 +39,23 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	CdcIngestorError,
+	CdcIngestorService,
+	CreateCdcBatchSchema,
+	TrustedCdcPageSchema,
+	UpdateCdcBatchSchema,
+	captureCdcBatchTransaction,
+	readCdcStreamCursor,
+	setCdcStreamPauseTransaction,
+	dispatchCdcIndex,
+	type CdcIngestorPayload,
+	type CdcAuthority,
+	type CdcSourceLoader,
+	type CdcContentLoader,
+	type CdcDlpAdapter,
+	type CdcIndexAdapter,
+} from './prod-batch-11/features/r03-f52-cdc-ingestor';
+export { cdcTextDigest } from './prod-batch-11/features/r03-f52-cdc-integrity';
+export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';
