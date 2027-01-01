@@ -210,7 +210,8 @@ describe('ProdBatch1Client', () => {
 
 			const mockFetch: FetchFn = vi.fn(async (input, init) => {
 				expect(String(input)).toBe(`${endpoint}/${slug}-rec-1`);
-				expect(init?.method).toBe('PUT');
+				expect(init?.method).toBe('PATCH');
+				expect(JSON.parse(String(init?.body))).toMatchObject({ version: 1 });
 				assertNoSpoofableHeaders(getNormalizedHeaders(init));
 				return createJsonResponse(200, { data: updatedRecord });
 			});
@@ -221,7 +222,7 @@ describe('ProdBatch1Client', () => {
 			});
 
 			const result = await client.updateRecord(slug, `${slug}-rec-1`, {
-				version: 2,
+				version: 1,
 				name: `item-${slug}`,
 				status: 'active',
 			});
