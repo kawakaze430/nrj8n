@@ -16,8 +16,8 @@ export const DURABLE_EXECUTION_EVENT_TYPE =
 
 export class DurableExecutionError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -69,7 +69,7 @@ export type PersistJournalCheckpointFn = (params: {
 }) => Promise<{ committed: boolean }>;
 
 export function validateStepDagOrder(
-	steps: readonly { stepId: string; dependsOn: readonly string[] }[],
+	steps: ReadonlyArray<{ stepId: string; dependsOn: readonly string[] }>,
 ): { topologicalOrder: string[]; isAcyclic: boolean } {
 	const ids = new Set(steps.map((s) => s.stepId));
 	const inDegree = new Map<string, number>();
@@ -235,15 +235,15 @@ export class DurableExecutionService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<DurableExecutionPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<DurableExecutionPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<DurableExecutionPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
