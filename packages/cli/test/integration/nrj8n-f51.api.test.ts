@@ -162,10 +162,17 @@ describe('F51 native handoff API', () => {
 		const created = await createAgentHandoffTransaction(
 			coordinator, creator, 'wait', { ...input, multiStageApproval: true }, keys,
 		);
-		const runner = dataSource.createQueryRunner();
-		try {
-			await runner.connect();
-			const db = createNrj8nQueryExecutor(runner, prefix);
+		const db = createNrj8nQueryExecutor({
+			async query(sql, params, useStructuredResult) {
+				const queryRunner = dataSource.createQueryRunner();
+				try {
+					return await queryRunner.query(sql, params, useStructuredResult);
+				} finally {
+					await queryRunner.release();
+				}
+			},
+		}, prefix);
+		{
 			const repo = new PostgresBatch11FeatureRepository<AgentHandoffPayload>(
 				db,
 				'nrj8n_agent_checkpoint_handoffs_f51',
@@ -199,8 +206,6 @@ describe('F51 native handoff API', () => {
 			expect(stored?.payload.idleVmMinutesBurned).toBeNull();
 			expect(stored?.payload.resumedAt).toBeNull();
 			expect(await new PostgresUsageLedgerRepository(db).listByTenant(project.id)).toHaveLength(3);
-		} finally {
-			await runner.release();
 		}
 	});
 });

@@ -67,10 +67,10 @@ function setup() {
 	let now = Date.UTC(2027, 0, 1);
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
 		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const previous = rows.get(id);
 		if (previous) return Promise.resolve({ row: previous, deduplicated: true });
@@ -88,11 +88,11 @@ function setup() {
 		rows.set(id, row);
 		return Promise.resolve({ row, deduplicated: false });
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
 		return Promise.resolve(row?.tenantId === tenantId ? row : null);
 	});
-	repo.updateWithOptimisticLock.mockImplementation((params) => {
+	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const row = rows.get(params.id);
 		if (!row || row.tenantId !== params.tenantId) return Promise.resolve(null);
 		if (row.version !== params.expectedVersion) return Promise.reject(new Error('VERSION_CONFLICT'));
@@ -100,7 +100,7 @@ function setup() {
 		rows.set(params.id, updated);
 		return Promise.resolve(updated);
 	});
-	repo.deleteVersioned.mockImplementation((tenantId, id, version) => {
+	repo.deleteVersioned.mockImplementation(async (tenantId, id, version) => {
 		const current = rows.get(id);
 		return Promise.resolve(
 			current?.tenantId === tenantId && current.version === version ? rows.delete(id) : false,
