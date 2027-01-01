@@ -1,3 +1,4 @@
+import { compileTypedMcpContract } from 'n8n-core';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { IExecuteFunctions, ILoadOptionsFunctions } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
@@ -43,6 +44,26 @@ describe('McpClient', () => {
 			ok: true,
 			result: client,
 		});
+	});
+
+	it('typed v1.2 rejects schema drift or invalid input before invoking and exposes only validated structured output',async()=>{
+		const inputSchema={type:'object' as const,properties:{count:{type:'integer'}},required:['count'],additionalProperties:false};
+		const outputSchema={type:'object' as const,properties:{answer:{type:'integer'}},required:['answer'],additionalProperties:false};
+		const tool={name:'get_weather',inputSchema,outputSchema},contract=compileTypedMcpContract(tool);
+		executeFunctions.getNode.mockReturnValue({...executeFunctions.getNode(),typeVersion:1.2});
+		let params={...defaultParams,authentication:'mcpOAuth2Api',typedContractDigest:contract.contractDigest,jsonInput:{count:'2'} as {count:string|number}};
+		executeFunctions.getNodeParameter.mockImplementation((key,_idx,defaultValue)=>params[key as keyof typeof params]??defaultValue);
+		client.listTools.mockResolvedValue({tools:[tool]});
+		await expect(new McpClient().execute.call(executeFunctions)).rejects.toThrow('schema validation failed');
+		expect(client.callTool).not.toHaveBeenCalled();
+		params={...params,jsonInput:{count:2},typedContractDigest:'a'.repeat(64)};
+		await expect(new McpClient().execute.call(executeFunctions)).rejects.toThrow('schema changed');
+		expect(client.callTool).not.toHaveBeenCalled();
+		params={...params,typedContractDigest:contract.contractDigest};
+		client.callTool.mockResolvedValue({content:[{type:'text',text:'untyped content'}],structuredContent:{answer:2}});
+		expect(await new McpClient().execute.call(executeFunctions)).toEqual([[{json:{structuredContent:{answer:2}},pairedItem:{item:0}}]]);
+		client.callTool.mockResolvedValue({content:[],structuredContent:{answer:'invalid'}});
+		await expect(new McpClient().execute.call(executeFunctions)).rejects.toThrow('schema validation failed');
 	});
 
 	it('should describe the generic OAuth2 option and credential picker', () => {
