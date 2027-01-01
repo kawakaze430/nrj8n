@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import * as FeatureModule from '../../prod-batch-10/features/r03-f48-mcp-typed-nodes';
+import * as FeatureModule from '../../../prod-batch-10/features/r03-f48-mcp-typed-nodes';
+
+const repositoryRoot = resolve(__dirname, '../../../../../..');
 
 describe('R03-F48 (mcp-typed-nodes) isolated branch verification', () => {
 	it('exports domain schemas and service symbols cleanly', () => {
@@ -15,7 +17,7 @@ describe('R03-F48 (mcp-typed-nodes) isolated branch verification', () => {
 
 	it('ships idempotent PostgreSQL migration DDL with tenant_id and version columns', () => {
 		const migrationPath = resolve(
-			process.cwd(),
+			repositoryRoot,
 			'packages/@n8n/db/src/migrations/postgres/177000014800-CreateNrj8nR03F48Table.sql',
 		);
 		const sql = readFileSync(migrationPath, 'utf8');
@@ -26,7 +28,7 @@ describe('R03-F48 (mcp-typed-nodes) isolated branch verification', () => {
 
 	it('contains zero spoofable identity headers or toy hashes in feature module', () => {
 		const featurePath = resolve(
-			process.cwd(),
+			repositoryRoot,
 			'packages/core/src/prod-batch-10/features/r03-f48-mcp-typed-nodes.ts',
 		);
 		const source = readFileSync(featurePath, 'utf8');

@@ -16,8 +16,8 @@ export const MCP_TYPED_NODES_EVENT_TYPE =
 
 export class McpTypedNodeError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -123,7 +123,7 @@ export class McpTypedNodeService {
 		}>(
 			async () => {
 				if (this.discoverMcpFn) {
-					return this.discoverMcpFn({
+					return await this.discoverMcpFn({
 						serverName: input.serverName,
 						toolName: input.toolName,
 					});
@@ -207,15 +207,15 @@ export class McpTypedNodeService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<McpTypedNodePayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<McpTypedNodePayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<McpTypedNodePayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
