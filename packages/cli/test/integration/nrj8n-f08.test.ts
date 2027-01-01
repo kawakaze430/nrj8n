@@ -28,7 +28,7 @@ describe('F08 actual deterministic preview reservation and attempt evidence', ()
 	it('deduplicates capture, encrypts the plan, requires a real verified runner result and never claims workflow resolution', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
