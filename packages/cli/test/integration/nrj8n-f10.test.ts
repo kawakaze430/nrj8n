@@ -13,93 +13,219 @@ import {
 	type R38Gateway,
 	type ModelExecutionReceipt,
 } from 'n8n-core';
-import { randomBytes,randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
-describe('F10 DLP-bound AI routing and durable budget settlement',()=>{
-	beforeAll(async()=>await testDb.init());
-	afterAll(async()=>await testDb.terminate());
-	it('reserves before dispatch, recovers lost receipts, guards outputs and freezes new spend on provider overage',async()=>{
-		const source=Container.get(DataSource);
-		if(source.options.type!=='postgres'){expect(source.options.type).toBe('sqlite');return;}
-		const prefix=Container.get(DatabaseConfig).tablePrefix;
-		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'worker'},workflowId='workflow-a';
-		const authorizer:AiRouteAuthorizer=(p,w,action)=>Promise.resolve(p.tenantId===tenantId&&w===workflowId&&
-			(p.actorId==='owner'?action!=='dispatch':p.actorId==='worker'&&action==='dispatch'));
-		let cap=10000,quoteCost=5000,providerCalls=0;
-		const budget:AiBudgetProvider=(t)=>Promise.resolve(t===tenantId?cap:0);
-		const quotes:AiQuoteProvider=(_p,scope,limits)=>Promise.resolve([{...scope,quoteId:randomUUID(),modelId:'fixture-model',
-			modelRevisionDigest:'a'.repeat(64),tier:limits.tier,execution:'external',costCeilingMicros:quoteCost,maxOutputTokens:limits.maxOutputTokens,
-			estimatedLatencyMs:1000,expiresAtMs:Date.now()+60_000,policyDigest:'b'.repeat(64)}]);
-		const guarded=new Map<string,string>();
-		const dlp:AiDlpProvider={
-			prepare:(_p,scope,operationId,purpose,text)=>{
-				const runId=purpose+'-'+operationId,blocked=text.includes('BLOCK');
-				if(!blocked)guarded.set(runId,purpose==='input'?'sanitized-input-fixture':'sanitized-output-fixture');
-				return Promise.resolve({...scope,operationId,runId,purpose,destinationType:'r38_llm',status:blocked?'blocked':'ready',policyDigest:'c'.repeat(64),expiresAtMs:Date.now()+300_000});
+describe('F10 DLP-bound AI routing and durable budget settlement', () => {
+	beforeAll(async () => await testDb.init());
+	afterAll(async () => await testDb.terminate());
+	it('reserves before dispatch, recovers lost receipts, guards outputs and freezes new spend on provider overage', async () => {
+		const source = Container.get(DataSource);
+		if (source.options.type !== 'postgres') {
+			expect(source.options.type).toBe('sqlite');
+			return;
+		}
+		const prefix = Container.get(DatabaseConfig).tablePrefix;
+		const tenantId = randomUUID(),
+			owner = { tenantId, actorId: 'owner' },
+			worker = { tenantId, actorId: 'worker' },
+			workflowId = 'workflow-a';
+		const authorizer: AiRouteAuthorizer = async (p, w, action) =>
+			Promise.resolve(
+				p.tenantId === tenantId &&
+					w === workflowId &&
+					(p.actorId === 'owner'
+						? action !== 'dispatch'
+						: p.actorId === 'worker' && action === 'dispatch'),
+			);
+		let cap = 10000,
+			quoteCost = 5000,
+			providerCalls = 0;
+		const budget: AiBudgetProvider = async (t) => Promise.resolve(t === tenantId ? cap : 0);
+		const quotes: AiQuoteProvider = async (_p, scope, limits) =>
+			Promise.resolve([
+				{
+					...scope,
+					quoteId: randomUUID(),
+					modelId: 'fixture-model',
+					modelRevisionDigest: 'a'.repeat(64),
+					tier: limits.tier,
+					execution: 'external',
+					costCeilingMicros: quoteCost,
+					maxOutputTokens: limits.maxOutputTokens,
+					estimatedLatencyMs: 1000,
+					expiresAtMs: Date.now() + 60_000,
+					policyDigest: 'b'.repeat(64),
+				},
+			]);
+		const guarded = new Map<string, string>();
+		const dlp: AiDlpProvider = {
+			prepare: async (_p, scope, operationId, purpose, text) => {
+				const runId = purpose + '-' + operationId,
+					blocked = text.includes('BLOCK');
+				if (!blocked)
+					guarded.set(
+						runId,
+						purpose === 'input' ? 'sanitized-input-fixture' : 'sanitized-output-fixture',
+					);
+				return Promise.resolve({
+					...scope,
+					operationId,
+					runId,
+					purpose,
+					destinationType: 'r38_llm',
+					status: blocked ? 'blocked' : 'ready',
+					policyDigest: 'c'.repeat(64),
+					expiresAtMs: Date.now() + 300_000,
+				});
 			},
-			readSanitized:(_p,receipt)=>{
-				const safe=guarded.get(receipt.runId);
-				return safe?Promise.resolve(Buffer.from(safe)):Promise.reject(new Error('DLP value unavailable'));
+			readSanitized: async (_p, receipt) => {
+				const safe = guarded.get(receipt.runId);
+				return safe
+					? Promise.resolve(Buffer.from(safe))
+					: Promise.reject(new Error('DLP value unavailable'));
 			},
 		};
-		const receipts=new Map<string,ModelExecutionReceipt>();
-		const gateway:R38Gateway={
-			lookup:(_p,request)=>Promise.resolve(receipts.get(request.operationId)??null),
-			apply:(_p,request,sanitized)=>{
+		const receipts = new Map<string, ModelExecutionReceipt>();
+		const gateway: R38Gateway = {
+			lookup: async (_p, request) => Promise.resolve(receipts.get(request.operationId) ?? null),
+			apply: async (_p, request, sanitized) => {
 				providerCalls++;
 				expect(sanitized.toString()).toBe('sanitized-input-fixture');
 				expect(request.maxCostMicros).toBe(5000);
-				const receipt:ModelExecutionReceipt={tenantId,workflowId,operationId:request.operationId,quoteId:request.quote.quoteId,modelRevisionDigest:request.quote.modelRevisionDigest,
-					receiptId:randomUUID(),completed:true,billedMicros:providerCalls===1?4000:6000,elapsedMs:1000,outputTokens:30,outputText:'private-provider-output-fixture'};
-				receipts.set(request.operationId,receipt);
-				return providerCalls===1?Promise.reject(new Error('provider response lost')):Promise.resolve(receipt);
+				const receipt: ModelExecutionReceipt = {
+					tenantId,
+					workflowId,
+					operationId: request.operationId,
+					quoteId: request.quote.quoteId,
+					modelRevisionDigest: request.quote.modelRevisionDigest,
+					receiptId: randomUUID(),
+					completed: true,
+					billedMicros: providerCalls === 1 ? 4000 : 6000,
+					elapsedMs: 1000,
+					outputTokens: 30,
+					outputText: 'private-provider-output-fixture',
+				};
+				receipts.set(request.operationId, receipt);
+				return providerCalls === 1
+					? Promise.reject(new Error('provider response lost'))
+					: Promise.resolve(receipt);
 			},
 		};
-		const runner=source.createQueryRunner();
-		await runner.connect();
-		try{
-			const db=createNrj8nQueryExecutor(runner,prefix);
-			const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,createRunner:()=>source.createQueryRunner(),tablePrefix:prefix});
-			const service=new AiRouterDlpService(db,coordinator,authorizer,dlp,quotes,budget,gateway,randomBytes(32));
-			const input={workflowId,tier:'balanced',prompt:'private-input-secret-fixture',maxCostMicros:5000,maxLatencyMs:5000,maxOutputTokens:100};
-			expect((await service.create(owner,'blocked',{...input,prompt:'BLOCK'})).result.status).toBe('blocked_dlp');
-			expect(providerCalls).toBe(0);
-			const attempts=await Promise.all(Array.from({length:3},(_,i)=>service.create(owner,'request-'+i,input)));
-			const queued=attempts.filter(r=>r.result.status==='queued');
-			expect(queued).toHaveLength(2);expect(attempts.filter(r=>r.result.status==='blocked_budget')).toHaveLength(1);
-			const replay=await service.create(owner,'request-0',input);
-			expect(replay.deduplicated).toBe(true);expect(replay.result.id).toBe(attempts[0].result.id);
-			await expect(service.create(owner,'request-0',{...input,prompt:'changed-input-fixture'})).rejects.toMatchObject({code:'IDEMPOTENCY_PAYLOAD_CONFLICT'});
-			expect(providerCalls).toBe(0);
-			const first=queued[0].result,second=queued[1].result;
-			expect(await service.getById({...owner,tenantId:randomUUID()},first.id)).toBeNull();
-			await expect(service.dispatch(owner,first.id)).rejects.toMatchObject({code:'AI_ROUTE_DENIED'});
-			const routeTable='"'+(prefix+'nrj8n_ai_routing_traces_f10').replace(/"/g,'""')+'"';
-			const budgetTable='"'+(prefix+'nrj8n_ai_daily_budget_f10').replace(/"/g,'""')+'"';
-			const state=async()=>{const r=await db.query<{spent_micros:string;reserved_micros:string}>(`SELECT spent_micros,reserved_micros FROM ${budgetTable} WHERE tenant_id=$1`,[tenantId]);return {spent:Number(r.rows[0].spent_micros),reserved:Number(r.rows[0].reserved_micros)};};
-			expect(await state()).toEqual({spent:0,reserved:10000});
-			await expect(service.dispatch(worker,first.id)).rejects.toThrow('provider response lost');
-			expect(providerCalls).toBe(1);expect(await state()).toEqual({spent:0,reserved:10000});
-			await db.query(`UPDATE ${routeTable} SET lease_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1 AND id=$2`,[tenantId,first.id]);
-			expect(await service.dispatch(worker,first.id)).toMatchObject({status:'completed',receipt:{billedMicros:4000}});
-			expect(providerCalls).toBe(1);expect(await state()).toEqual({spent:4000,reserved:5000});
-			const safe=await service.readOutput(owner,first.id);expect(safe.toString()).toBe('sanitized-output-fixture');safe.fill(0);
-			expect(await service.dispatch(worker,first.id)).toBeNull();
-			quoteCost=1000;
-			const cheap=await service.create(owner,'cheap',{...input,maxCostMicros:1000});
-			expect(cheap.result.status).toBe('queued');
-			expect(await state()).toEqual({spent:4000,reserved:6000});
-			expect((await service.remove(owner,cheap.result.id,'cancel',1))?.result.status).toBe('cancelled');
-			expect(await state()).toEqual({spent:4000,reserved:5000});
-			quoteCost=5000;
-			expect(await service.dispatch(worker,second.id)).toMatchObject({status:'review_required',receipt:{billedMicros:6000,overBudget:true}});
-			expect(await state()).toEqual({spent:4000,reserved:5000});
-			cap=20000;
-			expect((await service.create(owner,'after-overage',input)).result.status).toBe('blocked_budget');
-			expect(providerCalls).toBe(2);
-			await expect(service.readOutput(owner,second.id)).rejects.toMatchObject({code:'AI_OUTPUT_UNAVAILABLE'});
-			const persisted=JSON.stringify((await db.query(`SELECT * FROM ${routeTable} WHERE tenant_id=$1`,[tenantId])).rows);
-			expect(persisted).not.toContain(input.prompt);expect(persisted).not.toContain('private-provider-output-fixture');
-		}finally{await runner.release();}
-	},60_000);
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
+			},
+			prefix,
+		);
+		const coordinator = new Nrj8nMutationCoordinator({
+			databaseType: source.options.type,
+			createRunner: () => source.createQueryRunner(),
+			tablePrefix: prefix,
+		});
+		const service = new AiRouterDlpService(
+			db,
+			coordinator,
+			authorizer,
+			dlp,
+			quotes,
+			budget,
+			gateway,
+			randomBytes(32),
+		);
+		const input = {
+			workflowId,
+			tier: 'balanced',
+			prompt: 'private-input-secret-fixture',
+			maxCostMicros: 5000,
+			maxLatencyMs: 5000,
+			maxOutputTokens: 100,
+		};
+		expect(
+			(await service.create(owner, 'blocked', { ...input, prompt: 'BLOCK' })).result.status,
+		).toBe('blocked_dlp');
+		expect(providerCalls).toBe(0);
+		const attempts = await Promise.all(
+			Array.from({ length: 3 }, (_, i) => service.create(owner, 'request-' + i, input)),
+		);
+		const queued = attempts.filter((r) => r.result.status === 'queued');
+		expect(queued).toHaveLength(2);
+		expect(attempts.filter((r) => r.result.status === 'blocked_budget')).toHaveLength(1);
+		const replay = await service.create(owner, 'request-0', input);
+		expect(replay.deduplicated).toBe(true);
+		expect(replay.result.id).toBe(attempts[0].result.id);
+		await expect(
+			service.create(owner, 'request-0', { ...input, prompt: 'changed-input-fixture' }),
+		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		expect(providerCalls).toBe(0);
+		const first = queued[0].result,
+			second = queued[1].result;
+		expect(await service.getById({ ...owner, tenantId: randomUUID() }, first.id)).toBeNull();
+		await expect(service.dispatch(owner, first.id)).rejects.toMatchObject({
+			code: 'AI_ROUTE_DENIED',
+		});
+		const routeTable = '"' + (prefix + 'nrj8n_ai_routing_traces_f10').replace(/"/g, '""') + '"';
+		const budgetTable = '"' + (prefix + 'nrj8n_ai_daily_budget_f10').replace(/"/g, '""') + '"';
+		const state = async () => {
+			const r = await db.query<{ spent_micros: string; reserved_micros: string }>(
+				`SELECT spent_micros,reserved_micros FROM ${budgetTable} WHERE tenant_id=$1`,
+				[tenantId],
+			);
+			return {
+				spent: Number(r.rows[0].spent_micros),
+				reserved: Number(r.rows[0].reserved_micros),
+			};
+		};
+		expect(await state()).toEqual({ spent: 0, reserved: 10000 });
+		await expect(service.dispatch(worker, first.id)).rejects.toThrow('provider response lost');
+		expect(providerCalls).toBe(1);
+		expect(await state()).toEqual({ spent: 0, reserved: 10000 });
+		await db.query(
+			`UPDATE ${routeTable} SET lease_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1 AND id=$2`,
+			[tenantId, first.id],
+		);
+		expect(await service.dispatch(worker, first.id)).toMatchObject({
+			status: 'completed',
+			receipt: { billedMicros: 4000 },
+		});
+		expect(providerCalls).toBe(1);
+		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
+		const safe = await service.readOutput(owner, first.id);
+		expect(safe.toString()).toBe('sanitized-output-fixture');
+		safe.fill(0);
+		expect(await service.dispatch(worker, first.id)).toBeNull();
+		quoteCost = 1000;
+		const cheap = await service.create(owner, 'cheap', { ...input, maxCostMicros: 1000 });
+		expect(cheap.result.status).toBe('queued');
+		expect(await state()).toEqual({ spent: 4000, reserved: 6000 });
+		expect((await service.remove(owner, cheap.result.id, 'cancel', 1))?.result.status).toBe(
+			'cancelled',
+		);
+		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
+		quoteCost = 5000;
+		expect(await service.dispatch(worker, second.id)).toMatchObject({
+			status: 'review_required',
+			receipt: { billedMicros: 6000, overBudget: true },
+		});
+		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
+		cap = 20000;
+		expect((await service.create(owner, 'after-overage', input)).result.status).toBe(
+			'blocked_budget',
+		);
+		expect(providerCalls).toBe(2);
+		await expect(service.readOutput(owner, second.id)).rejects.toMatchObject({
+			code: 'AI_OUTPUT_UNAVAILABLE',
+		});
+		const persisted = JSON.stringify(
+			(await db.query(`SELECT * FROM ${routeTable} WHERE tenant_id=$1`, [tenantId])).rows,
+		);
+		expect(persisted).not.toContain(input.prompt);
+		expect(persisted).not.toContain('private-provider-output-fixture');
+	}, 60_000);
 });
