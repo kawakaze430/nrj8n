@@ -33,49 +33,46 @@ describe('F77 actual PostgreSQL review threads and lease-bound canvas overlay', 
 		const workflowId = 'workflow-a',
 			documentId = 'document-a';
 		const authorize: CanvasAuthorizer = async (p, w, action, nodeId) =>
-			(
-				w === workflowId &&
-					editors.some(
-						(e) =>
-							e.tenantId === p.tenantId && e.actorId === p.actorId && e.clientId === p.clientId,
-					) &&
-					(!['create', 'resolve', 'archive'].includes(action) || p.actorId === owner.actorId) &&
-					(!nodeId || ['node-a', 'node-b'].includes(nodeId))
-			);
+			w === workflowId &&
+			editors.some(
+				(e) => e.tenantId === p.tenantId && e.actorId === p.actorId && e.clientId === p.clientId,
+			) &&
+			(!['create', 'resolve', 'archive'].includes(action) || p.actorId === owner.actorId) &&
+			(!nodeId || ['node-a', 'node-b'].includes(nodeId));
 		let available = true;
 		const documents: CanvasDocumentProvider = async (p, w) =>
-			(
-				available && p.tenantId === tenantId && w === workflowId
-					? {
-							tenantId,
-							workflowId,
-							documentId,
-							revision: 4,
-							stateDigest: 'a'.repeat(64),
-							nodeIds: ['node-a', 'node-b'],
-							cursors: editors.map((e, i) => ({
-								actorId: e.actorId,
-								clientId: e.clientId,
-								x: i,
-								y: i,
-								nodeId: 'node-a',
-								expiresAtMs: Date.now() + 30_000,
-							})),
-						}
-					: null
-			);
-		const content: CanvasCommentValidator = async (_p, _w, _node, body) =>
-			!body.includes('SECRET');
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+			available && p.tenantId === tenantId && w === workflowId
+				? {
+						tenantId,
+						workflowId,
+						documentId,
+						revision: 4,
+						stateDigest: 'a'.repeat(64),
+						nodeIds: ['node-a', 'node-b'],
+						cursors: editors.map((e, i) => ({
+							actorId: e.actorId,
+							clientId: e.clientId,
+							x: i,
+							y: i,
+							nodeId: 'node-a',
+							expiresAtMs: Date.now() + 30_000,
+						})),
+					}
+				: null;
+		const content: CanvasCommentValidator = async (_p, _w, _node, body) => !body.includes('SECRET');
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const coordinator = new Nrj8nMutationCoordinator({
 				databaseType: source.options.type,
