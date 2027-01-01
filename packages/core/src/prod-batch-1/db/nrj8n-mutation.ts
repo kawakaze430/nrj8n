@@ -88,7 +88,7 @@ interface MutationScope {
 	request: Nrj8nJson;
 }
 
-interface MutationResult<T extends Nrj8nJson> {
+export interface MutationResult<T extends Nrj8nJson> {
 	result: T;
 	deduplicated: boolean;
 }
