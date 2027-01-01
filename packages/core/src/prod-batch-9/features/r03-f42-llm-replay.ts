@@ -16,8 +16,8 @@ export const LLM_REPLAY_EVENT_TYPE =
 
 export class LlmReplayError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -107,7 +107,7 @@ export class LlmReplayService {
 		}>(
 			async () => {
 				if (this.replayInterceptorFn) {
-					return this.replayInterceptorFn({
+					return await this.replayInterceptorFn({
 						executionId: input.executionId,
 						replayFromStep: input.replayFromStep,
 						frameCount: input.frames.length,
@@ -181,12 +181,12 @@ export class LlmReplayService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<LlmReplayPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<LlmReplayPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<LlmReplayPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
