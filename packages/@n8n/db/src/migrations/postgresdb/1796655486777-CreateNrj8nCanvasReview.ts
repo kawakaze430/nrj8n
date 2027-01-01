@@ -62,7 +62,7 @@ export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${sessions}) OR EXISTS(SELECT 1 FROM ${comments}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Review rollback blocked: preserve workflow reviews.');
 		await runQuery(`DROP TABLE ${comments}`);
 		await runQuery(`DROP TABLE ${locks}`);
