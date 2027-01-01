@@ -19,7 +19,7 @@ describe('F63 actual PostgreSQL scoped TTL admission and durable metrics', () =>
 	it('admits a single concurrent semantic identity, rejects exact-key conflicts, counts trusted observations and re-admits only after real TTL', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
