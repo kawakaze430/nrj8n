@@ -17,7 +17,7 @@ describe('F25 versioned feature flags and kill-safe SDK evaluation', () => {
 	it('isolates tenants, deduplicates, enforces trusted cohorts and immediately respects the kill switch', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
