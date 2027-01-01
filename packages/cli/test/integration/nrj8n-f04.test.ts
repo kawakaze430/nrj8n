@@ -206,9 +206,7 @@ describe('F04 durable grounded extraction worker', () => {
 			readAgentExtraction(persisted, { ...principal, actorId: 'stranger' }, encryptionKey),
 		).toThrow();
 		expect(await new PostgresUsageLedgerRepository(db).listByTenant(tenantId)).toHaveLength(2);
-		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(
-			1,
-		);
+		expect(await new PostgresNrj8nOutbox(db).claim(tenantId, 10, 30, 'unrelated')).toHaveLength(1);
 
 		const bad = await createAgentRunTransaction(
 			coordinator,
