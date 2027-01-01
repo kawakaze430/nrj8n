@@ -144,7 +144,7 @@ function assertNonEmpty(value: string, code: string, fieldName: string): string 
 	return trimmed;
 }
 
-function formatZodIssues(issues: ReadonlyArray<z.ZodIssue>): string {
+function formatZodIssues(issues: readonly z.ZodIssue[]): string {
 	return issues
 		.map((issue) => {
 			const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
