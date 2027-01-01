@@ -240,8 +240,14 @@ export class PostgresNrj8nOutbox {
 		return existing.rows[0].id;
 	}
 
-	async claim(tenantId: string, limit = 10, leaseSeconds = 30): Promise<Nrj8nOutboxEvent[]> {
+	async claim(
+		tenantId: string,
+		limit = 10,
+		leaseSeconds = 30,
+		topic?: string,
+	): Promise<Nrj8nOutboxEvent[]> {
 		validateKey(tenantId, 'tenant');
+		if (topic !== undefined) validateKey(topic, 'topic');
 		if (
 			!Number.isSafeInteger(limit) ||
 			limit < 1 ||
@@ -253,11 +259,15 @@ export class PostgresNrj8nOutbox {
 			throw new RangeError('Invalid outbox lease bounds.');
 		const leaseId = randomUUID();
 		const table = qualifyNrj8nTable(this.db, 'nrj8n_mutation_outbox');
+		const topicCondition = topic === undefined ? '' : 'AND topic=$5';
+		const params = [tenantId, limit, leaseId, leaseSeconds];
+		const queryParams = topic === undefined ? params : [...params, topic];
 		const res = await this.db.query<OutboxRow>(
 			`WITH next AS (
 				SELECT id FROM ${table}
 				WHERE tenant_id=$1 AND delivered_at IS NULL AND available_at <= clock_timestamp()
 					AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+					${topicCondition}
 				ORDER BY created_at, id
 				LIMIT $2 FOR UPDATE SKIP LOCKED
 			 )
@@ -267,7 +277,7 @@ export class PostgresNrj8nOutbox {
 			 FROM next WHERE event.id=next.id
 			 RETURNING event.id, event.event_key, event.tenant_id, event.topic,
 				event.payload_json::text AS payload_text, event.attempts, event.lease_id`,
-			[tenantId, limit, leaseId, leaseSeconds],
+			queryParams,
 		);
 		return res.rows.map((row) => ({
 			id: row.id,
