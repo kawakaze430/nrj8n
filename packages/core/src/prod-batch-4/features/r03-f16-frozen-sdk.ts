@@ -45,7 +45,7 @@ export const CreateFrozenSdkContractSchema = z.strictObject({
 	frozen: z.literal(true).default(true),
 });
 
-export const UpdateFrozenSdkContractSchema = z.object({
+export const UpdateFrozenSdkContractSchema = z.strictObject({
 	version: z.number().int().min(1),
 	status: z.enum(['frozen', 'deprecated', 'superseded']),
 	deprecationNotice: z.string().trim().max(500).optional(),
