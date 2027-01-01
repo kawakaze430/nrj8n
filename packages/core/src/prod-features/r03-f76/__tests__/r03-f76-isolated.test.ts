@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchesMeshReceipt,sameMeshAuthorization } from '../../../prod-batch-16/features/r03-f76-mesh-scope';
+import {
+	matchesMeshReceipt,
+	sameMeshAuthorization,
+} from '../../../prod-batch-16/features/r03-f76-mesh-scope';
 import * as FeatureModule from '../../../prod-batch-16/features/r03-f76-federated-mesh';
 
 const repositoryRoot = resolve(__dirname, '../../../../../..');
@@ -38,33 +41,93 @@ describe('R03-F76 (federated-mesh) isolated branch verification', () => {
 	});
 });
 
-describe('F76 strict rollout input denies fake sync and isolation',()=>{
-	it('rejects client isolation flags, claimed completion and noncanonical version',()=>{
-		const input={agencyId:'agency',templateSlug:'template',templateVersion:'1.0.0',expectedTemplateDigest:'a'.repeat(64),targetWorkspaceIds:['client-a']};
+describe('F76 strict rollout input denies fake sync and isolation', () => {
+	it('rejects client isolation flags, claimed completion and noncanonical version', () => {
+		const input = {
+			agencyId: 'agency',
+			templateSlug: 'template',
+			templateVersion: '1.0.0',
+			expectedTemplateDigest: 'a'.repeat(64),
+			targetWorkspaceIds: ['client-a'],
+		};
 		expect(FeatureModule.CreateFederatedMeshSchema.safeParse(input).success).toBe(true);
-		expect(FeatureModule.CreateFederatedMeshSchema.safeParse({...input,enforceR22Isolation:true}).success).toBe(false);
-		expect(FeatureModule.CreateFederatedMeshSchema.safeParse({...input,templateVersion:'01.0.0'}).success).toBe(false);
-		expect(FeatureModule.UpdateFederatedMeshSchema.safeParse({version:1,meshStatus:'synced',syncedWorkspaceCount:1}).success).toBe(false);
+		expect(
+			FeatureModule.CreateFederatedMeshSchema.safeParse({ ...input, enforceR22Isolation: true })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.CreateFederatedMeshSchema.safeParse({ ...input, templateVersion: '01.0.0' })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateFederatedMeshSchema.safeParse({
+				version: 1,
+				meshStatus: 'synced',
+				syncedWorkspaceCount: 1,
+			}).success,
+		).toBe(false);
 	});
 });
 
-describe('F76 exact tenant/grant/CAS and receipt identity',()=>{
-	const grant={workspaceId:'workspace',targetTenantId:'client',grantId:'grant',grantVersion:'v1',expectedCurrentVersion:'1.0.0',
-		expectedCurrentDigest:'a'.repeat(64),billingAgreementRef:'billing'};
-	const artifact={version:'2.0.0',artifactDigest:'b'.repeat(64),policyDigest:'c'.repeat(64)};
-	it('permits lost-receipt retry of the exact desired artifact but not changed scope or unrelated CAS',()=>{
-		expect(sameMeshAuthorization(grant,grant,artifact)).toBe(true);
-		expect(sameMeshAuthorization({...grant,expectedCurrentVersion:'2.0.0',expectedCurrentDigest:artifact.artifactDigest},grant,artifact)).toBe(true);
-		expect(sameMeshAuthorization({...grant,targetTenantId:'other'},grant,artifact)).toBe(false);
-		expect(sameMeshAuthorization({...grant,grantVersion:'v2'},grant,artifact)).toBe(false);
-		expect(sameMeshAuthorization({...grant,expectedCurrentDigest:'d'.repeat(64)},grant,artifact)).toBe(false);
+describe('F76 exact tenant/grant/CAS and receipt identity', () => {
+	const grant = {
+		workspaceId: 'workspace',
+		targetTenantId: 'client',
+		grantId: 'grant',
+		grantVersion: 'v1',
+		expectedCurrentVersion: '1.0.0',
+		expectedCurrentDigest: 'a'.repeat(64),
+		billingAgreementRef: 'billing',
+	};
+	const artifact = {
+		version: '2.0.0',
+		artifactDigest: 'b'.repeat(64),
+		policyDigest: 'c'.repeat(64),
+	};
+	it('permits lost-receipt retry of the exact desired artifact but not changed scope or unrelated CAS', () => {
+		expect(sameMeshAuthorization(grant, grant, artifact)).toBe(true);
+		expect(
+			sameMeshAuthorization(
+				{
+					...grant,
+					expectedCurrentVersion: '2.0.0',
+					expectedCurrentDigest: artifact.artifactDigest,
+				},
+				grant,
+				artifact,
+			),
+		).toBe(true);
+		expect(sameMeshAuthorization({ ...grant, targetTenantId: 'other' }, grant, artifact)).toBe(
+			false,
+		);
+		expect(sameMeshAuthorization({ ...grant, grantVersion: 'v2' }, grant, artifact)).toBe(false);
+		expect(
+			sameMeshAuthorization({ ...grant, expectedCurrentDigest: 'd'.repeat(64) }, grant, artifact),
+		).toBe(false);
 	});
-	it('does not accept a receipt from another target, grant, artifact, policy or operation',()=>{
-		const receipt={operationId:'one',targetTenantId:'client',workspaceId:'workspace',grantId:'grant',grantVersion:'v1',
-			templateVersion:artifact.version,artifactDigest:artifact.artifactDigest,policyDigest:artifact.policyDigest,applied:true};
-		expect(matchesMeshReceipt(receipt,'one',grant,artifact)).toBe(true);
-		for(const change of [{targetTenantId:'other'},{grantVersion:'v2'},{workspaceId:'other'},{artifactDigest:'c'.repeat(64)},{policyDigest:'a'.repeat(64)},{operationId:'two'},{applied:false}]){
-			expect(matchesMeshReceipt({...receipt,...change},'one',grant,artifact)).toBe(false);
+	it('does not accept a receipt from another target, grant, artifact, policy or operation', () => {
+		const receipt = {
+			operationId: 'one',
+			targetTenantId: 'client',
+			workspaceId: 'workspace',
+			grantId: 'grant',
+			grantVersion: 'v1',
+			templateVersion: artifact.version,
+			artifactDigest: artifact.artifactDigest,
+			policyDigest: artifact.policyDigest,
+			applied: true,
+		};
+		expect(matchesMeshReceipt(receipt, 'one', grant, artifact)).toBe(true);
+		for (const change of [
+			{ targetTenantId: 'other' },
+			{ grantVersion: 'v2' },
+			{ workspaceId: 'other' },
+			{ artifactDigest: 'c'.repeat(64) },
+			{ policyDigest: 'a'.repeat(64) },
+			{ operationId: 'two' },
+			{ applied: false },
+		]) {
+			expect(matchesMeshReceipt({ ...receipt, ...change }, 'one', grant, artifact)).toBe(false);
 		}
 	});
 });

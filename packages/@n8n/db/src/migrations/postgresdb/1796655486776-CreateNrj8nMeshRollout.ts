@@ -1,8 +1,9 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nMeshRollout1796655486776 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const mesh=escape.tableName('nrj8n_federated_mesh_f76'),targets=escape.tableName('nrj8n_federated_mesh_targets_f76');
+	async up({ escape, runQuery }: MigrationContext) {
+		const mesh = escape.tableName('nrj8n_federated_mesh_f76'),
+			targets = escape.tableName('nrj8n_federated_mesh_targets_f76');
 		await runQuery(`CREATE TABLE ${mesh}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
 			payload JSONB NOT NULL,created_by TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -17,7 +18,9 @@ export class CreateNrj8nMeshRollout1796655486776 implements ReversibleMigration 
 				((payload->>'meshStatus' IN('synced','archived'))=((payload->>'syncedWorkspaceCount')::integer=(payload->>'targetCount')::integer)) AND
 				((payload->>'meshStatus' IN('synced','archived'))=(payload->'completedLatencyMs'<>'null'::jsonb)))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f76_mesh_recent')} ON ${mesh}(tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f76_mesh_recent')} ON ${mesh}(tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${targets}(
 			id TEXT PRIMARY KEY,agency_tenant_id TEXT NOT NULL,mesh_id TEXT NOT NULL,target_tenant_id TEXT NOT NULL,workspace_id TEXT NOT NULL,
 			template_slug TEXT NOT NULL,grant_id TEXT NOT NULL,grant_version TEXT NOT NULL,expected_current_version TEXT,
@@ -29,9 +32,13 @@ export class CreateNrj8nMeshRollout1796655486776 implements ReversibleMigration 
 			CHECK((status='queued' AND receipt_digest IS NULL AND applied_at IS NULL) OR
 				(status='synced' AND receipt_digest IS NOT NULL AND applied_at IS NOT NULL AND attempts>0))
 		)`);
-		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f76_one_pending_target')} ON ${targets}(target_tenant_id,workspace_id,template_slug) WHERE status='queued'`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f76_target_mesh')} ON ${targets}(agency_tenant_id,mesh_id,status)`);
-		const guard=escape.functionName('nrj8n_f76_target_guard');
+		await runQuery(
+			`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f76_one_pending_target')} ON ${targets}(target_tenant_id,workspace_id,template_slug) WHERE status='queued'`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f76_target_mesh')} ON ${targets}(agency_tenant_id,mesh_id,status)`,
+		);
+		const guard = escape.functionName('nrj8n_f76_target_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Mesh target history is immutable'; END IF;
@@ -51,7 +58,7 @@ export class CreateNrj8nMeshRollout1796655486776 implements ReversibleMigration 
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f76_target_guard')} BEFORE INSERT OR UPDATE OR DELETE ON ${targets}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
-		const meshGuard=escape.functionName('nrj8n_f76_mesh_guard');
+		const meshGuard = escape.functionName('nrj8n_f76_mesh_guard');
 		await runQuery(`CREATE FUNCTION ${meshGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Mesh rollout history is immutable'; END IF;
@@ -68,12 +75,17 @@ export class CreateNrj8nMeshRollout1796655486776 implements ReversibleMigration 
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f76_mesh_immutable')} BEFORE UPDATE OR DELETE ON ${mesh}
 			FOR EACH ROW EXECUTE FUNCTION ${meshGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const mesh=escape.tableName('nrj8n_federated_mesh_f76'),targets=escape.tableName('nrj8n_federated_mesh_targets_f76');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${mesh}) OR EXISTS(SELECT 1 FROM ${targets}) AS has_data`);
-		const data:unknown=rows[0]?.has_data;
-		if(typeof data!=='boolean'||data)throw new Error('Mesh rollback blocked: preserve target receipts.');
-		await runQuery(`DROP TABLE ${targets}`);await runQuery(`DROP TABLE ${mesh}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const mesh = escape.tableName('nrj8n_federated_mesh_f76'),
+			targets = escape.tableName('nrj8n_federated_mesh_targets_f76');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${mesh}) OR EXISTS(SELECT 1 FROM ${targets}) AS has_data`,
+		);
+		const data: unknown = rows[0]?.has_data;
+		if (typeof data !== 'boolean' || data)
+			throw new Error('Mesh rollback blocked: preserve target receipts.');
+		await runQuery(`DROP TABLE ${targets}`);
+		await runQuery(`DROP TABLE ${mesh}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f76_target_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f76_mesh_guard')}()`);
 	}
