@@ -1,0 +1,9 @@
+registry: registry.internal:5000
+images:
+  n8n:
+    repository: nrj8n/n8n
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  postgres:
+    repository: library/postgres
+    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+existingSecret: fixture-secret
