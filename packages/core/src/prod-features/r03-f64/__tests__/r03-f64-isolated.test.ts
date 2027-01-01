@@ -36,3 +36,19 @@ describe('R03-F64 (otel-attribution) isolated branch verification', () => {
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
 	});
 });
+
+describe('F64 actual W3C scope and measured trace graph',()=>{
+	it('rejects zero ids and refuses caller-supplied spend or export success',()=>{
+		expect(FeatureModule.parseTraceparent('00-'+'0'.repeat(32)+'-'+'a'.repeat(16)+'-01')).toBeNull();
+		expect(FeatureModule.parseTraceparent(FeatureModule.formatTraceparent('a'.repeat(32),'b'.repeat(16),1))?.sampled).toBe(true);
+		expect(FeatureModule.CreateOtelAttributionSchema.safeParse({workflowId:'wf',executionId:'exec',traceId:'a'.repeat(32),revision:1,costUsd:0}).success).toBe(false);
+		expect(FeatureModule.UpdateOtelAttributionSchema.safeParse({version:1,exportStatus:'exported_r07'}).success).toBe(false);
+	});
+	it('measures rather than assumes connected trace coverage on a 1,000-span chain',()=>{
+		const traceId='a'.repeat(32),ids=Array.from({length:1000},(_,i)=>(i+1).toString(16).padStart(16,'0'));
+		const batch:FeatureModule.TraceBatchEvidence={tenantId:'tenant',workflowId:'wf',executionId:'exec',departmentId:'dept',traceId,rootSpanId:ids[0],upstreamParentId:null,revision:1,expectedSpanIds:ids,
+			spans:ids.map((id,i)=>({spanId:id,parentSpanId:i?ids[i-1]:null,traceId,nodeId:'node-'+i,service:'r03_worker',startedAtMs:100,endedAtMs:200,status:'ok'})),costs:[]};
+		expect(FeatureModule.computeAttribution(batch)).toMatchObject({expectedSpanCount:1000,connectedSpanCount:1000,continuityBasisPoints:10000,rootWallTimeMs:100,totalObservedWorkMs:100000});
+		expect(FeatureModule.computeAttribution({...batch,spans:batch.spans.filter(s=>s.spanId!==ids[500])})).toMatchObject({connectedSpanCount:500,continuityBasisPoints:5000,missingSpanIds:[ids[500]]});
+	});
+});

@@ -101,6 +101,7 @@ import { handleRequest, isEngineRequest, makeEngineResponse } from './requests-r
 import { RoutingNode } from './routing-node';
 import { TriggersAndPollers } from './triggers-and-pollers';
 import { convertBinaryData } from '../utils/convert-binary-data';
+import { withNrj8nSpan } from '../prod-batch-13/features/r03-f64-native-otel';
 
 const STOP_AND_ERROR_NODE_TYPE = 'n8n-nodes-base.stopAndError';
 const MAX_ABORT_UNWRAP_DEPTH = 5;
@@ -1427,6 +1428,38 @@ export class WorkflowExecute {
 		abortSignal?: AbortSignal,
 		subNodeExecutionResults?: EngineResponse,
 	): Promise<IRunNodeResponse | EngineRequest> {
+		return await withNrj8nSpan(
+			{
+				kind: 'node',
+				workflowId: workflow.id,
+				executionId: additionalData.executionId,
+				nodeId: executionData.node.id,
+				runIndex,
+			},
+			async () =>
+				await this.runNodeInternal(
+					workflow,
+					executionData,
+					runExecutionData,
+					runIndex,
+					additionalData,
+					mode,
+					abortSignal,
+					subNodeExecutionResults,
+				),
+		);
+	}
+
+	private async runNodeInternal(
+		workflow: Workflow,
+		executionData: IExecuteData,
+		runExecutionData: IRunExecutionData,
+		runIndex: number,
+		additionalData: IWorkflowExecuteAdditionalData,
+		mode: WorkflowExecuteMode,
+		abortSignal?: AbortSignal,
+		subNodeExecutionResults?: EngineResponse,
+	): Promise<IRunNodeResponse | EngineRequest> {
 		const { node } = executionData;
 		let inputData = executionData.data;
 
@@ -2602,8 +2635,13 @@ export class WorkflowExecute {
 		return new PCancelable(async (resolve, _reject, onCancel) => {
 			this.setupCancellation(onCancel, hooks, startedAt);
 
+			const spanScope = {
+				kind: 'workflow' as const,
+				workflowId: workflow.id,
+				executionId: this.additionalData.executionId,
+			};
 			// eslint-disable-next-line complexity
-			const returnPromise = (async () => {
+			const returnPromise = withNrj8nSpan(spanScope, async () => {
 				await this.initializeExecution(workflow, hooks);
 				this.checkForWorkflowIssues(workflow);
 				// The engine checks the waiting nodes only after it ran a node. In a
@@ -2961,7 +2999,7 @@ export class WorkflowExecute {
 				}
 
 				return;
-			})()
+			})
 				.then(async () => {
 					if (this.status === 'canceled' && executionError === undefined) {
 						return await this.processSuccessExecution(

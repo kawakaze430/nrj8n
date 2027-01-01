@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { OtelAttributionService, computeAttribution, parseTraceparent, formatTraceparent, traceSigningBytes, verifySignedTrace, verifyCostReference, assertTraceRevision, type TraceAuthority, type TraceExporter, type TraceExportRequest, type TraceBatchEvidence, type TraceSpanEvidence, type TraceCostEvidence, type SignedTraceBatch, type VerifiedCostEvidence } from './prod-batch-13/features/r03-f64-otel-attribution';
+export { withNrj8nSpan, injectNrj8nTraceContext, extractNrj8nTraceContext } from './prod-batch-13/features/r03-f64-native-otel';
