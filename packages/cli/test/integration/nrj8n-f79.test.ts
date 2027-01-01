@@ -21,7 +21,7 @@ describe('F79 signed model evidence and promotion review', () => {
 	it('isolates tenant strategies, rejects fabricated/failed evidence and permits only measured qualified review requests', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
