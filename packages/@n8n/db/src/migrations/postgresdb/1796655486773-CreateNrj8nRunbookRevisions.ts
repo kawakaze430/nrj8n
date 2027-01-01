@@ -1,8 +1,9 @@
-import type {MigrationContext,ReversibleMigration} from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nRunbookRevisions1796655486773 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const revisions=escape.tableName('nrj8n_workflow_runbook_f73'),heads=escape.tableName('nrj8n_runbook_heads_f73');
+export class CreateNrj8nRunbookRevisions1796655486773 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const revisions = escape.tableName('nrj8n_workflow_runbook_f73'),
+			heads = escape.tableName('nrj8n_runbook_heads_f73');
 		await runQuery(`CREATE TABLE ${revisions}(
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,revision_ref TEXT NOT NULL,
 			sequence BIGINT NOT NULL CHECK(sequence BETWEEN 1 AND 9007199254740991),version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
@@ -21,8 +22,10 @@ export class CreateNrj8nRunbookRevisions1796655486773 implements ReversibleMigra
 			PRIMARY KEY(tenant_id,workflow_id),FOREIGN KEY(tenant_id,workflow_id,latest_sequence,current_id) REFERENCES ${revisions}(tenant_id,workflow_id,sequence,id),
 			CHECK((latest_sequence=0)=(current_id IS NULL))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f73_revision_recent')} ON ${revisions}(tenant_id,workflow_id,sequence DESC)`);
-		const guard=escape.functionName('nrj8n_f73_runbook_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f73_revision_recent')} ON ${revisions}(tenant_id,workflow_id,sequence DESC)`,
+		);
+		const guard = escape.functionName('nrj8n_f73_runbook_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Runbook revision history is immutable'; END IF;
 			IF NEW.version<>OLD.version+1 OR
@@ -33,13 +36,20 @@ export class CreateNrj8nRunbookRevisions1796655486773 implements ReversibleMigra
 				OLD.status='archived' THEN RAISE EXCEPTION 'Invalid runbook evidence transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f73_runbook_immutable')} BEFORE UPDATE OR DELETE ON ${revisions} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f73_runbook_immutable')} BEFORE UPDATE OR DELETE ON ${revisions} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const revisions=escape.tableName('nrj8n_workflow_runbook_f73'),heads=escape.tableName('nrj8n_runbook_heads_f73');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${revisions}) OR EXISTS(SELECT 1 FROM ${heads}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Runbook rollback blocked: preserve revision artifacts.');
-		await runQuery(`DROP TABLE ${heads}`);await runQuery(`DROP TABLE ${revisions}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const revisions = escape.tableName('nrj8n_workflow_runbook_f73'),
+			heads = escape.tableName('nrj8n_runbook_heads_f73');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${revisions}) OR EXISTS(SELECT 1 FROM ${heads}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Runbook rollback blocked: preserve revision artifacts.');
+		await runQuery(`DROP TABLE ${heads}`);
+		await runQuery(`DROP TABLE ${revisions}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f73_runbook_guard')}()`);
 	}
 }

@@ -40,4 +40,14 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { WorkflowRunbookService,compileRunbook,extractRunbookGraph,type RunbookAuthority,type RunbookPublisher,type TrustedRunbookSnapshot,type RunbookRevision,type RunbookGraph,type RunbookPolicy } from './prod-batch-15/features/r03-f73-workflow-runbook';
+export {
+	WorkflowRunbookService,
+	compileRunbook,
+	extractRunbookGraph,
+	type RunbookAuthority,
+	type RunbookPublisher,
+	type TrustedRunbookSnapshot,
+	type RunbookRevision,
+	type RunbookGraph,
+	type RunbookPolicy,
+} from './prod-batch-15/features/r03-f73-workflow-runbook';

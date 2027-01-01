@@ -37,20 +37,62 @@ describe('R03-F73 (workflow-runbook) isolated branch verification', () => {
 	});
 });
 
-describe('F73 workflow AST and safe runbook compiler',()=>{
-	it('uses synthetic Mermaid node aliases, rejects unknown connections and preserves real loops without leaking credentials',()=>{
-		const workflow={nodes:[{id:'a',name:'raw-a',type:'@n8n/n8n-nodes-langchain.agent',credentials:{fixture:'PRIVATE_FIXTURE_VALUE'}},{id:'b',name:'raw-b',type:'n8n-nodes-base.httpRequest'}],
-			connections:{'raw-a':{main:[[{node:'raw-b',type:'main',index:0}]]},'raw-b':{main:[[{node:'raw-a',type:'main',index:0}]]}}};
-		const graph=FeatureModule.extractRunbookGraph(workflow,{a:'Safe " ] click n1 javascript:evil',b:'Second'});
-		const revision={workflowId:'workflow',revisionRef:'save-1',sequence:1,gitCommitSha:'a'.repeat(40),workflowContentDigest:'b'.repeat(64),title:'Approved title',graph,
-			policy:{credentialScopes:['invoice:read'],slaTargetMs:5000,escalationRef:'ops',policyDigest:'c'.repeat(64)}};
-		const runbook=FeatureModule.compileRunbook(revision);
-		expect(runbook).toMatchObject({nodeCount:2,edgeCount:2,cycleDetected:true});
+describe('F73 workflow AST and safe runbook compiler', () => {
+	it('uses synthetic Mermaid node aliases, rejects unknown connections and preserves real loops without leaking credentials', () => {
+		const workflow = {
+			nodes: [
+				{
+					id: 'a',
+					name: 'raw-a',
+					type: '@n8n/n8n-nodes-langchain.agent',
+					credentials: { fixture: 'PRIVATE_FIXTURE_VALUE' },
+				},
+				{ id: 'b', name: 'raw-b', type: 'n8n-nodes-base.httpRequest' },
+			],
+			connections: {
+				'raw-a': { main: [[{ node: 'raw-b', type: 'main', index: 0 }]] },
+				'raw-b': { main: [[{ node: 'raw-a', type: 'main', index: 0 }]] },
+			},
+		};
+		const graph = FeatureModule.extractRunbookGraph(workflow, {
+			a: 'Safe " ] click n1 javascript:evil',
+			b: 'Second',
+		});
+		const revision = {
+			workflowId: 'workflow',
+			revisionRef: 'save-1',
+			sequence: 1,
+			gitCommitSha: 'a'.repeat(40),
+			workflowContentDigest: 'b'.repeat(64),
+			title: 'Approved title',
+			graph,
+			policy: {
+				credentialScopes: ['invoice:read'],
+				slaTargetMs: 5000,
+				escalationRef: 'ops',
+				policyDigest: 'c'.repeat(64),
+			},
+		};
+		const runbook = FeatureModule.compileRunbook(revision);
+		expect(runbook).toMatchObject({ nodeCount: 2, edgeCount: 2, cycleDetected: true });
 		expect(runbook.mermaidDiagram).not.toContain('javascript:');
 		expect(JSON.stringify(runbook)).not.toContain('PRIVATE_FIXTURE_VALUE');
 		expect(runbook.markdownRunbook).toContain('invoice:read');
-		expect(FeatureModule.compileRunbook({...revision,graph:{nodes:[...graph.nodes].reverse(),edges:[...graph.edges].reverse()}}).runbookDigestSha256).toBe(runbook.runbookDigestSha256);
-		expect(FeatureModule.compileRunbook({...revision,workflowContentDigest:'d'.repeat(64)}).runbookDigestSha256).not.toBe(runbook.runbookDigestSha256);
-		expect(()=>FeatureModule.extractRunbookGraph({...workflow,connections:{missing:{main:[[]]}}},{a:'A',b:'B'})).toThrow();
+		expect(
+			FeatureModule.compileRunbook({
+				...revision,
+				graph: { nodes: [...graph.nodes].reverse(), edges: [...graph.edges].reverse() },
+			}).runbookDigestSha256,
+		).toBe(runbook.runbookDigestSha256);
+		expect(
+			FeatureModule.compileRunbook({ ...revision, workflowContentDigest: 'd'.repeat(64) })
+				.runbookDigestSha256,
+		).not.toBe(runbook.runbookDigestSha256);
+		expect(() =>
+			FeatureModule.extractRunbookGraph(
+				{ ...workflow, connections: { missing: { main: [[]] } } },
+				{ a: 'A', b: 'B' },
+			),
+		).toThrow();
 	});
 });
