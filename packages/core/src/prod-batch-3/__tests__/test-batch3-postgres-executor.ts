@@ -1,0 +1,149 @@
+import { queryTestUsageLedger } from '../../prod-batch-1/__tests__/test-postgres-executor';
+import type { SqlQueryExecutor, SqlQueryResult } from '../../prod-batch-1/db/postgres-repository';
+
+/**
+ * Test-only PostgreSQL SQL executor harness for Batch 3 (strictly under __tests__/).
+ * Executes parameterized SQL queries issued by PostgresBatch3FeatureRepository,
+ * PostgresUsageLedgerRepository, PostgresApiKeyRepository, and PostgresTenantMembershipRepository
+ * so integration tests exercise real repository SQL paths without needing a live pg daemon.
+ */
+
+interface TableRow extends Record<string, unknown> {
+	id: string;
+	tenant_id: string;
+	idempotency_key: string;
+	status: string;
+	payload_json: string;
+	audit_checksum: string;
+	version: number;
+	created_at: string;
+	updated_at: string;
+}
+
+const BATCH3_TABLE_REGEX =
+	/nrj8n_telemetry_metering_f11|nrj8n_mcp_tool_contracts_f12|nrj8n_cloudevents_bridge_f13|nrj8n_hybrid_search_index_f14|nrj8n_ci_regression_runs_f15/;
+
+export class TestBatch3PostgresSqlExecutor implements SqlQueryExecutor {
+	readonly tables: Record<string, TableRow[]> = {
+		nrj8n_telemetry_metering_f11: [],
+		nrj8n_mcp_tool_contracts_f12: [],
+		nrj8n_cloudevents_bridge_f13: [],
+		nrj8n_hybrid_search_index_f14: [],
+		nrj8n_ci_regression_runs_f15: [],
+	};
+	readonly ledger: Array<Record<string, unknown>> = [];
+	readonly apiKeys: Array<Record<string, unknown>> = [];
+	readonly memberships: Array<Record<string, unknown>> = [];
+
+	async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+		sql: string,
+		params: readonly unknown[] = [],
+	): Promise<SqlQueryResult<TRow>> {
+		const compact = sql.replace(/\s+/g, ' ').trim();
+
+		if (compact.includes('FROM nrj8n_api_key_hashes')) {
+			const hash = String(params[0]);
+			const found = this.apiKeys.filter((k) => k.lookup_hash === hash);
+			return { rows: found as TRow[], rowCount: found.length };
+		}
+
+		if (compact.includes('FROM nrj8n_tenant_memberships')) {
+			const actorId = String(params[0]);
+			const tenantId = String(params[1]);
+			const found = this.memberships.filter(
+				(m) => m.actor_id === actorId && m.tenant_id === tenantId,
+			);
+			return { rows: found as TRow[], rowCount: found.length };
+		}
+
+		const ledgerResult = queryTestUsageLedger<TRow>(this.ledger, compact, params);
+		if (ledgerResult) return ledgerResult;
+
+		const tableMatch = compact.match(BATCH3_TABLE_REGEX);
+		if (!tableMatch) {
+			throw new Error(`TestBatch3PostgresSqlExecutor: unsupported SQL: ${compact}`);
+		}
+		const tableName = tableMatch[0];
+		const rows = this.tables[tableName];
+
+		if (compact.startsWith('INSERT INTO')) {
+			const [id, tenantId, idempotencyKey, status, payloadJson, auditChecksum, nowIso] = params;
+			const dup = rows.find(
+				(r) => r.tenant_id === String(tenantId) && r.idempotency_key === String(idempotencyKey),
+			);
+			if (dup) {
+				return { rows: [], rowCount: 0 };
+			}
+			const created: TableRow = {
+				id: String(id),
+				tenant_id: String(tenantId),
+				idempotency_key: String(idempotencyKey),
+				status: String(status),
+				payload_json: String(payloadJson),
+				audit_checksum: String(auditChecksum),
+				version: 1,
+				created_at: String(nowIso),
+				updated_at: String(nowIso),
+			};
+			rows.push(created);
+			return { rows: [created as unknown as TRow], rowCount: 1 };
+		}
+
+		if (compact.startsWith('SELECT') && compact.includes('idempotency_key = $2')) {
+			const found = rows.filter(
+				(r) => r.tenant_id === String(params[0]) && r.idempotency_key === String(params[1]),
+			);
+			return { rows: found.slice(0, 1) as unknown as TRow[], rowCount: Math.min(1, found.length) };
+		}
+
+		if (compact.startsWith('SELECT') && compact.includes('AND id = $2')) {
+			const found = rows.filter(
+				(r) => r.tenant_id === String(params[0]) && r.id === String(params[1]),
+			);
+			return { rows: found.slice(0, 1) as unknown as TRow[], rowCount: Math.min(1, found.length) };
+		}
+
+		if (compact.startsWith('SELECT') && compact.includes('ORDER BY updated_at DESC')) {
+			const tenantId = String(params[0]);
+			const limit = Number(params[1] ?? 50);
+			const offset = Number(params[2] ?? 0);
+			const found = rows
+				.filter((r) => r.tenant_id === tenantId)
+				.sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+				.slice(offset, offset + limit);
+			return { rows: found as unknown as TRow[], rowCount: found.length };
+		}
+
+		if (compact.startsWith('UPDATE')) {
+			const [status, payloadJson, auditChecksum, nowIso, tenantId, id, expectedVersion] = params;
+			const target = rows.find(
+				(r) =>
+					r.tenant_id === String(tenantId) &&
+					r.id === String(id) &&
+					r.version === Number(expectedVersion),
+			);
+			if (!target) {
+				return { rows: [], rowCount: 0 };
+			}
+			target.status = String(status);
+			target.payload_json = String(payloadJson);
+			target.audit_checksum = String(auditChecksum);
+			target.version += 1;
+			target.updated_at = String(nowIso);
+			return { rows: [target as unknown as TRow], rowCount: 1 };
+		}
+
+		if (compact.startsWith('DELETE FROM')) {
+			const tenantId = String(params[0]);
+			const id = String(params[1]);
+			const idx = rows.findIndex((r) => r.tenant_id === tenantId && r.id === id);
+			if (idx === -1) {
+				return { rows: [], rowCount: 0 };
+			}
+			rows.splice(idx, 1);
+			return { rows: [], rowCount: 1 };
+		}
+
+		throw new Error(`TestBatch3PostgresSqlExecutor: unhandled SQL query: ${compact}`);
+	}
+}
