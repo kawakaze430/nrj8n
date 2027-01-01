@@ -1,4 +1,8 @@
-import { evaluateCiGate,type CiGatePolicy,type CiRunEvidence } from '../../../prod-batch-3/features/r03-f15-ci-evidence';
+import {
+	evaluateCiGate,
+	type CiGatePolicy,
+	type CiRunEvidence,
+} from '../../../prod-batch-3/features/r03-f15-ci-evidence';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,16 +42,57 @@ describe('R03-F15 (ci-regression) isolated branch verification', () => {
 	});
 });
 
-describe('F15 exact quality policy',()=>{
-	it('blocks missing/skipped checks, inconsistent reports and measured over-budget load',()=>{
-		const policy:CiGatePolicy={policyId:'gate',revision:'v1',workflowRef:'ci',requiredJobs:['build'],requiredReports:[{reportId:'load',kind:'load'}],maxRuntimeMs:480000,maxLoadP95Ms:250};
-		const evidence:CiRunEvidence={tenantId:'tenant',repositoryRef:'owner/repo',headSha:'a'.repeat(40),runId:'1',attempt:1,workflowRef:'ci',startedAtMs:1,completedAtMs:1001,
-			jobs:[{name:'build',jobId:'job',status:'completed',conclusion:'success'}],
-			reports:[{reportId:'load',kind:'load',artifactDigest:'b'.repeat(64),total:2,passed:2,failed:0,skipped:0,latencySamplesMs:[100,120]}],keyId:'key'};
-		expect(evaluateCiGate(policy,evidence)).toMatchObject({gatePassed:true,loadP95Ms:120});
-		expect(evaluateCiGate(policy,{...evidence,jobs:[]}).gatePassed).toBe(false);
-		expect(evaluateCiGate(policy,{...evidence,jobs:[{...evidence.jobs[0],conclusion:'skipped'}]}).gatePassed).toBe(false);
-		expect(evaluateCiGate(policy,{...evidence,reports:[{...evidence.reports[0],latencySamplesMs:[100,300]}]}).gatePassed).toBe(false);
-		expect(()=>evaluateCiGate(policy,{...evidence,reports:[{...evidence.reports[0],total:5}]})).toThrow();
+describe('F15 exact quality policy', () => {
+	it('blocks missing/skipped checks, inconsistent reports and measured over-budget load', () => {
+		const policy: CiGatePolicy = {
+			policyId: 'gate',
+			revision: 'v1',
+			workflowRef: 'ci',
+			requiredJobs: ['build'],
+			requiredReports: [{ reportId: 'load', kind: 'load' }],
+			maxRuntimeMs: 480000,
+			maxLoadP95Ms: 250,
+		};
+		const evidence: CiRunEvidence = {
+			tenantId: 'tenant',
+			repositoryRef: 'owner/repo',
+			headSha: 'a'.repeat(40),
+			runId: '1',
+			attempt: 1,
+			workflowRef: 'ci',
+			startedAtMs: 1,
+			completedAtMs: 1001,
+			jobs: [{ name: 'build', jobId: 'job', status: 'completed', conclusion: 'success' }],
+			reports: [
+				{
+					reportId: 'load',
+					kind: 'load',
+					artifactDigest: 'b'.repeat(64),
+					total: 2,
+					passed: 2,
+					failed: 0,
+					skipped: 0,
+					latencySamplesMs: [100, 120],
+				},
+			],
+			keyId: 'key',
+		};
+		expect(evaluateCiGate(policy, evidence)).toMatchObject({ gatePassed: true, loadP95Ms: 120 });
+		expect(evaluateCiGate(policy, { ...evidence, jobs: [] }).gatePassed).toBe(false);
+		expect(
+			evaluateCiGate(policy, {
+				...evidence,
+				jobs: [{ ...evidence.jobs[0], conclusion: 'skipped' }],
+			}).gatePassed,
+		).toBe(false);
+		expect(
+			evaluateCiGate(policy, {
+				...evidence,
+				reports: [{ ...evidence.reports[0], latencySamplesMs: [100, 300] }],
+			}).gatePassed,
+		).toBe(false);
+		expect(() =>
+			evaluateCiGate(policy, { ...evidence, reports: [{ ...evidence.reports[0], total: 5 }] }),
+		).toThrow();
 	});
 });
