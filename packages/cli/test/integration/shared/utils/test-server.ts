@@ -381,6 +381,9 @@ export const setupTestServer = ({
 					case 'project':
 						await import('@/controllers/project.controller.js');
 						break;
+					case 'nrj8n-foundation':
+						await import('@/controllers/nrj8n-foundation.controller.js');
+						break;
 
 					case 'role':
 						await import('@/controllers/role.controller.js');
