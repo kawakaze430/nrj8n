@@ -76,8 +76,8 @@ export interface LightRagGraphPayload {
 	graphNamespace: string;
 	seedEntityId: string;
 	maxHops: number;
-	entities: { id: string; label: string; entityType: string }[];
-	edges: { source: string; target: string; relation: string; weight: number }[];
+	entities: Array<{ id: string; label: string; entityType: string }>;
+	edges: Array<{ source: string; target: string; relation: string; weight: number }>;
 	visitedEntityIds: string[];
 	traversedEdgeCount: number;
 	hasCycle: boolean;
@@ -117,7 +117,7 @@ export function traverseBoundedMultiHop(
 
 	const outgoing = new Map<
 		string,
-		{ source: string; target: string; relation: string; weight: number }[]
+		Array<{ source: string; target: string; relation: string; weight: number }>
 	>();
 	const inDegree = new Map<string, number>();
 
@@ -165,8 +165,8 @@ export function traverseBoundedMultiHop(
 	// Cycle-safe BFS from seedEntityId up to maxHops
 	const visited = new Set<string>([seedEntityId]);
 	const visitedEntityIds: string[] = [seedEntityId];
-	const traversedEdges: { source: string; target: string; relation: string; weight: number }[] = [];
-	const bfsQueue: { id: string; depth: number }[] = [{ id: seedEntityId, depth: 0 }];
+	const traversedEdges: Array<{ source: string; target: string; relation: string; weight: number }> = [];
+	const bfsQueue: Array<{ id: string; depth: number }> = [{ id: seedEntityId, depth: 0 }];
 	let bfsHead = 0;
 
 	while (bfsHead < bfsQueue.length) {
