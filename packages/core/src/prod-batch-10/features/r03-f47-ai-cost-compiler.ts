@@ -16,8 +16,8 @@ export const AI_COST_COMPILER_EVENT_TYPE =
 
 export class AiCostCompilerError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -101,7 +101,7 @@ export class AiCostCompilerService {
 		}>(
 			async () => {
 				if (this.synthesizeRuleFn) {
-					return this.synthesizeRuleFn({
+					return await this.synthesizeRuleFn({
 						nodeId: input.nodeId,
 						targetStrategy: input.targetStrategy,
 					});
@@ -184,15 +184,15 @@ export class AiCostCompilerService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<AiCostCompilationPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<AiCostCompilationPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<AiCostCompilationPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
