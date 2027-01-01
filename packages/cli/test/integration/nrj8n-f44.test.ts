@@ -29,37 +29,35 @@ describe('F44 distributed runtime step admission and receipt settlement', () => 
 			owner = { tenantId, actorId: 'owner' },
 			worker = { tenantId, actorId: 'worker' };
 		const authorizer: RunawayAuthorizer = async (p, _executionId, action) =>
-			(
-				p.tenantId === tenantId &&
-					(p.actorId === 'owner'
-						? ['create', 'read'].includes(action)
-						: p.actorId === 'worker' && !['create', 'read'].includes(action))
-			);
+			p.tenantId === tenantId &&
+			(p.actorId === 'owner'
+				? ['create', 'read'].includes(action)
+				: p.actorId === 'worker' && !['create', 'read'].includes(action));
 		let cap = 100;
 		const policy: RuntimePolicyProvider = async (p, executionId) => ({
-				tenantId: p.tenantId,
-				executionId,
-				limits: {
-					maxSteps: 5,
-					maxDepth: 2,
-					maxWallClockMs: executionId === 'short' ? 1000 : 60000,
-					maxSpendMicros: 80,
-					maxTokens: 100,
-				},
-				tenantLimitMicros: cap,
-				tenantLimitTokens: 100,
-				alertChannel: 'slack',
-			});
+			tenantId: p.tenantId,
+			executionId,
+			limits: {
+				maxSteps: 5,
+				maxDepth: 2,
+				maxWallClockMs: executionId === 'short' ? 1000 : 60000,
+				maxSpendMicros: 80,
+				maxTokens: 100,
+			},
+			tenantLimitMicros: cap,
+			tenantLimitTokens: 100,
+			alertChannel: 'slack',
+		});
 		const quotes: RuntimeStepQuoteProvider = async (p, executionId, stepId) => ({
-				tenantId: p.tenantId,
-				executionId,
-				stepId,
-				scopeDigest: 'a'.repeat(64),
-				depth: 1,
-				maxSpendMicros: stepId === 'first' ? 60 : stepId === 'cancel' ? 10 : 30,
-				maxTokens: 5,
-				maxDurationMs: executionId === 'short' ? 2000 : 10000,
-			});
+			tenantId: p.tenantId,
+			executionId,
+			stepId,
+			scopeDigest: 'a'.repeat(64),
+			depth: 1,
+			maxSpendMicros: stepId === 'first' ? 60 : stepId === 'cancel' ? 10 : 30,
+			maxTokens: 5,
+			maxDurationMs: executionId === 'short' ? 2000 : 10000,
+		});
 		const stepReceipts = new Map<string, StepReceipt>(),
 			haltReceipts = new Map<string, HaltReceipt>();
 		const receipts: RuntimeReceiptProvider = {
@@ -80,10 +78,10 @@ describe('F44 distributed runtime step admission and receipt settlement', () => 
 			prefix,
 		);
 		const coordinator = new Nrj8nMutationCoordinator({
-				databaseType: source.options.type,
-				createRunner: () => source.createQueryRunner(),
-				tablePrefix: prefix,
-			});
+			databaseType: source.options.type,
+			createRunner: () => source.createQueryRunner(),
+			tablePrefix: prefix,
+		});
 		const service = new RunawayBreakerService(
 			db,
 			coordinator,
@@ -167,8 +165,7 @@ describe('F44 distributed runtime step admission and receipt settlement', () => 
 		if (!cancelled) throw new Error('Missing unstarted step');
 		await service.cancelStep(worker, winner.id, 'cancel', cancelled, 'cancel-reserved');
 		expect(await currentBudget()).toEqual({ spent: 40, reserved: 0 });
-		const next = (await service.admit(worker, winner.id, 'next-admit', 'next'))?.result
-			.admissionId;
+		const next = (await service.admit(worker, winner.id, 'next-admit', 'next'))?.result.admissionId;
 		if (!next) throw new Error('Missing second step');
 		expect(
 			(await service.startStep(worker, winner.id, 'next', next, 'start-next'))?.result.allowed,
