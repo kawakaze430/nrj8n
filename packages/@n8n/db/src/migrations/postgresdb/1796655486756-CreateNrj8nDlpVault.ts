@@ -1,8 +1,9 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const runs=escape.tableName('nrj8n_dlp_redaction_pipes_f56'),values=escape.tableName('nrj8n_dlp_values_f56');
+export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const runs = escape.tableName('nrj8n_dlp_redaction_pipes_f56'),
+			values = escape.tableName('nrj8n_dlp_values_f56');
 		await runQuery(`CREATE TABLE ${runs}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('ready','blocked','archived')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -29,8 +30,10 @@ export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration{
 				envelope_json->>'algorithm'='AES-256-GCM' AND envelope_json->>'ivHex'~'^[a-f0-9]{24}$' AND
 				envelope_json->>'tagHex'~'^[a-f0-9]{32}$' AND envelope_json->>'ciphertextHex'~'^[a-f0-9]+$')
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f56_expiry')} ON ${values}(tenant_id,expires_at_ms)`);
-		const valueGuard=escape.functionName('nrj8n_f56_value_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f56_expiry')} ON ${values}(tenant_id,expires_at_ms)`,
+		);
+		const valueGuard = escape.functionName('nrj8n_f56_value_guard');
 		await runQuery(`CREATE FUNCTION ${valueGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='UPDATE' THEN RAISE EXCEPTION 'DLP sealed values are immutable'; END IF;
@@ -46,7 +49,7 @@ export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration{
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f56_value_immutable')} BEFORE INSERT OR UPDATE OR DELETE ON ${values}
 			FOR EACH ROW EXECUTE FUNCTION ${valueGuard}()`);
-		const runGuard=escape.functionName('nrj8n_f56_run_guard');
+		const runGuard = escape.functionName('nrj8n_f56_run_guard');
 		await runQuery(`CREATE FUNCTION ${runGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'DLP audit history cannot be deleted'; END IF;
@@ -59,7 +62,7 @@ export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration{
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f56_audit_immutable')} BEFORE UPDATE OR DELETE ON ${runs}
 			FOR EACH ROW EXECUTE FUNCTION ${runGuard}()`);
-		const outputGuard=escape.functionName('nrj8n_f56_output_required');
+		const outputGuard = escape.functionName('nrj8n_f56_output_required');
 		await runQuery(`CREATE FUNCTION ${outputGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF NEW.status='ready' AND (NEW.payload_json->>'expiresAtMs')::bigint>floor(extract(epoch FROM clock_timestamp())*1000)
@@ -71,11 +74,16 @@ export class CreateNrj8nDlpVault1796655486756 implements ReversibleMigration{
 		await runQuery(`CREATE CONSTRAINT TRIGGER ${escape.triggerName('nrj8n_f56_output_guard')} AFTER INSERT OR UPDATE ON ${runs}
 			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${outputGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const runs=escape.tableName('nrj8n_dlp_redaction_pipes_f56'),values=escape.tableName('nrj8n_dlp_values_f56');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${runs}) OR EXISTS(SELECT 1 FROM ${values}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('DLP rollback blocked: preserve audit history.');
-		await runQuery(`DROP TABLE ${values}`);await runQuery(`DROP TABLE ${runs}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const runs = escape.tableName('nrj8n_dlp_redaction_pipes_f56'),
+			values = escape.tableName('nrj8n_dlp_values_f56');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${runs}) OR EXISTS(SELECT 1 FROM ${values}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('DLP rollback blocked: preserve audit history.');
+		await runQuery(`DROP TABLE ${values}`);
+		await runQuery(`DROP TABLE ${runs}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f56_value_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f56_run_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f56_output_required')}()`);
