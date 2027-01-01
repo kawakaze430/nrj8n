@@ -18,7 +18,7 @@ describe('F73 actual revision-derived Markdown/Mermaid runbook evidence', () => 
 	it('regenerates verified revisions, blocks stale current pointer and deduplicates exact artifact publication receipts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
