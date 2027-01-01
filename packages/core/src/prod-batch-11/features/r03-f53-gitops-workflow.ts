@@ -16,8 +16,8 @@ export const GITOPS_WORKFLOW_EVENT_TYPE =
 
 export class GitOpsWorkflowError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -67,8 +67,8 @@ export interface GitOpsWorkflowPayload {
 	baseBranch: string;
 	previewBranch: string;
 	format: 'yaml' | 'typescript';
-	nodes: readonly GitOpsNode[];
-	edges: readonly GitOpsEdge[];
+	nodes: ReadonlyArray<GitOpsNode>;
+	edges: ReadonlyArray<GitOpsEdge>;
 	topologicalOrder: readonly string[];
 	canonicalYaml: string;
 	canonicalYamlSha256: string;
@@ -84,7 +84,10 @@ export interface GitOpsWorkflowPayload {
 	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 }
 
-function validateDagAndSort(nodes: readonly GitOpsNode[], edges: readonly GitOpsEdge[]): string[] {
+function validateDagAndSort(
+	nodes: ReadonlyArray<GitOpsNode>,
+	edges: ReadonlyArray<GitOpsEdge>,
+): string[] {
 	const nodeIds = new Set<string>();
 	for (const node of nodes) {
 		nodeIds.add(node.id);
@@ -156,8 +159,8 @@ function serializeCanonicalYaml(params: {
 	baseBranch: string;
 	previewBranch: string;
 	format: 'yaml' | 'typescript';
-	nodes: readonly GitOpsNode[];
-	edges: readonly GitOpsEdge[];
+	nodes: ReadonlyArray<GitOpsNode>;
+	edges: ReadonlyArray<GitOpsEdge>;
 }): { canonicalYaml: string; sortedNodes: GitOpsNode[]; sortedEdges: GitOpsEdge[] } {
 	const sortedNodes = [...params.nodes].sort((a, b) => a.id.localeCompare(b.id));
 	const sortedEdges = [...params.edges].sort(
@@ -206,8 +209,8 @@ function parseYamlStringScalar(raw: string): string {
 
 function verifyYamlRoundTrip(
 	canonicalYaml: string,
-	expectedNodes: readonly GitOpsNode[],
-	expectedEdges: readonly GitOpsEdge[],
+	expectedNodes: ReadonlyArray<GitOpsNode>,
+	expectedEdges: ReadonlyArray<GitOpsEdge>,
 ): boolean {
 	const parsedNodeIds: string[] = [];
 	const parsedEdges: string[] = [];
@@ -261,8 +264,8 @@ function verifyYamlRoundTrip(
 }
 
 function computeNodeGraphDiff(
-	baselineNodes: readonly GitOpsNode[],
-	currentNodes: readonly GitOpsNode[],
+	baselineNodes: ReadonlyArray<GitOpsNode>,
+	currentNodes: ReadonlyArray<GitOpsNode>,
 ): {
 	addedNodeIds: string[];
 	removedNodeIds: string[];
@@ -432,15 +435,15 @@ export class GitOpsWorkflowService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<GitOpsWorkflowPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<GitOpsWorkflowPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<GitOpsWorkflowPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
