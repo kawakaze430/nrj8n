@@ -502,7 +502,12 @@ type VerifiedOutcome =
 	  }
 	| { overBudget: true; receiptDigest: string; reportedCost: number; reportedSteps: number }
 	| null;
-function applyPhaseOutcome(row: Job, lease: Lease, outcome: NonNullable<VerifiedOutcome>, encryptionKey: string) {
+function applyPhaseOutcome(
+	row: Job,
+	lease: Lease,
+	outcome: NonNullable<VerifiedOutcome>,
+	encryptionKey: string,
+) {
 	const p = row.payload;
 	let data: Omit<AutonomousNlExecPayload, 'cloudEvent'>;
 	if ('overBudget' in outcome) {
@@ -666,7 +671,16 @@ async function finishPhase(
 	);
 }
 
-async function verifyPhaseResponse(raw: unknown, operationId: string, phase: PhaseType, p: AutonomousNlExecPayload, approval: AutonomousApproval | null, requester: AutonomousPrincipal, policy: AutonomousPolicy, controller: AbortController): Promise<VerifiedOutcome> {
+async function verifyPhaseResponse(
+	raw: unknown,
+	operationId: string,
+	phase: PhaseType,
+	p: AutonomousNlExecPayload,
+	approval: AutonomousApproval | null,
+	requester: AutonomousPrincipal,
+	policy: AutonomousPolicy,
+	controller: AbortController,
+): Promise<VerifiedOutcome> {
 	const response: PhaseResult = PhaseReceipt.parse(raw);
 	if (response.operationId !== operationId || response.phase !== phase) return null;
 	const receiptDigest = sha256Canonical(response);
@@ -685,15 +699,8 @@ async function verifyPhaseResponse(raw: unknown, operationId: string, phase: Pha
 		...(approval ? { approvalEvidenceDigest: sha256Canonical(approval) } : {}),
 	};
 	if (response.phase === 'plan') {
-		const validated = validateAutonomousPlan(
-			response.nodes,
-			p.mcpToolSurface,
-			p.maxLoopSteps,
-		);
-		const effects = derivePlanEffects(
-			validated,
-			await policy.classify(requester, validated),
-		);
+		const validated = validateAutonomousPlan(response.nodes, p.mcpToolSurface, p.maxLoopSteps);
+		const effects = derivePlanEffects(validated, await policy.classify(requester, validated));
 		if (controller.signal.aborted) return null;
 		return { ...base, plan: validated, ...effects };
 	} else {
@@ -828,7 +835,16 @@ export async function dispatchAutonomousPhase(
 						signal: controller.signal,
 					});
 					if (controller.signal.aborted) return;
-					outcome = await verifyPhaseResponse(raw, operationId, phase, p, approval, requester, policy, controller);
+					outcome = await verifyPhaseResponse(
+						raw,
+						operationId,
+						phase,
+						p,
+						approval,
+						requester,
+						policy,
+						controller,
+					);
 				})(),
 				new Promise<void>((_resolve, reject) => {
 					timer = setTimeout(() => {

@@ -43,13 +43,13 @@ describe('F80 actual budget-reserved phase receipts and independent approval', (
 			classify: async (_actor, plan) =>
 				plan.nodes.map((node) => ({ nodeId: node.id, effect: 'read' })),
 			resolveApproval: async (actor, approvalId, planDigest) => ({
-					approvalId,
-					tenantId: actor.tenantId,
-					planDigest,
-					approverId: approver,
-					status: 'approved',
-					expiresAt: new Date(Date.now() + 60_000).toISOString(),
-				}),
+				approvalId,
+				tenantId: actor.tenantId,
+				planDigest,
+				approverId: approver,
+				status: 'approved',
+				expiresAt: new Date(Date.now() + 60_000).toISOString(),
+			}),
 		};
 		const input = {
 			naturalLanguageBrief: 'Private autonomous workflow brief',
@@ -85,21 +85,24 @@ describe('F80 actual budget-reserved phase receipts and independent approval', (
 				authorize,
 			),
 		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const repo = new PostgresBatch16FeatureRepository<AutonomousNlExecPayload>(
-					db,
-					'nrj8n_autonomous_nl_exec_f80',
-				);
+				db,
+				'nrj8n_autonomous_nl_exec_f80',
+			);
 			const initial = await repo.findById(tenantId, id);
 			expect(initial?.payload).toMatchObject({
 				executionStatus: 'planning_queued',
@@ -268,13 +271,13 @@ describe('F80 actual budget-reserved phase receipts and independent approval', (
 				authorize,
 			);
 			const excessive: AutonomousPhaseAdapter = async (request) => ({
-					phase: 'plan',
-					operationId: request.operationId,
-					receiptId: 'over',
-					costCents: 4,
-					steps: 1,
-					nodes,
-				});
+				phase: 'plan',
+				operationId: request.operationId,
+				receiptId: 'over',
+				costCents: 4,
+				steps: 1,
+				nodes,
+			});
 			await dispatchAutonomousPhase(db, coordinator, worker, key, authorize, policy, excessive);
 			expect((await repo.findById(tenantId, over.result.jobId))?.payload).toMatchObject({
 				executionStatus: 'budget_review',
