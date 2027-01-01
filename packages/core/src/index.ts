@@ -41,4 +41,11 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export * from './prod-batch-9/features/r03-f43-capability-credentials';
-export {CAPABILITY_AUDIENCE,MAX_CAPABILITY_TTL_SECONDS,allowedCapabilityAction,parseStepCapabilityToken,type CapabilityClaims,type CapabilityContext} from './prod-batch-9/features/r03-f43-capability-token';
+export {
+	CAPABILITY_AUDIENCE,
+	MAX_CAPABILITY_TTL_SECONDS,
+	allowedCapabilityAction,
+	parseStepCapabilityToken,
+	type CapabilityClaims,
+	type CapabilityContext,
+} from './prod-batch-9/features/r03-f43-capability-token';
