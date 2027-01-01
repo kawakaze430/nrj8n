@@ -31,8 +31,8 @@ export const UpdateBillingMeterSchema = z.object({
 });
 
 export class StripeBillingError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(message: string, statusCode = 400, code = 'STRIPE_BILLING_ERROR') {
 		super(message);
@@ -92,7 +92,7 @@ export class StripeBillingService {
 		this.stripeSyncFn = options?.stripeSyncFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: unknown,
@@ -195,22 +195,22 @@ export class StripeBillingService {
 		return created;
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit?: number,
 		offset?: number,
-	): Promise<readonly FeatureStateRow<StripeBillingPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<StripeBillingPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<StripeBillingPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: unknown,
@@ -314,7 +314,7 @@ export class StripeBillingService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
