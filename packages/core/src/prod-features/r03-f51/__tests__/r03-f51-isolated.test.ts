@@ -67,8 +67,8 @@ function setup() {
 	let now = Date.UTC(2027, 0, 1);
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
-		rows.get(key(tenantId, idempotencyKey)) ?? null,
+	repo.findByIdempotencyKey.mockImplementation(
+		async (tenantId, idempotencyKey) => rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
 	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
@@ -95,8 +95,7 @@ function setup() {
 	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const row = rows.get(params.id);
 		if (!row || row.tenantId !== params.tenantId) return null;
-		if (row.version !== params.expectedVersion)
-			throw new Error('VERSION_CONFLICT');
+		if (row.version !== params.expectedVersion) throw new Error('VERSION_CONFLICT');
 		const updated = { ...row, payload: params.payload, version: row.version + 1 };
 		rows.set(params.id, updated);
 		return updated;
