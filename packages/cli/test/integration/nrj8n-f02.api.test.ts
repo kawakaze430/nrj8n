@@ -97,55 +97,61 @@ describe('F02 native transactional CloudEvents bus', () => {
 			tablePrefix: prefix,
 		});
 		const worker = { tenantId: project.id, actorId: 'f02-worker' };
-		const runner = dataSource.createQueryRunner();
-		try {
-			await runner.connect();
-			const db = createNrj8nQueryExecutor(runner, prefix);
-			const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
-				db, 'nrj8n_core_f02_state_f02',
-			);
-			const ledger = new PostgresUsageLedgerRepository(db);
-			const bus = new CloudEventsBusService({ repo, ledger, signingSecret: secret });
-			await new PostgresNrj8nOutbox(db).enqueue({
-				tenantId: project.id, eventKey: 'other-intent', topic: 'unrelated-topic', payload: { unrelated: true },
-			});
-			const claims = await claimCloudEventsDeliveryBatch(db, project.id, 10, 30);
-			expect(claims).toHaveLength(1);
-			expect(claims[0].payload).toMatchObject({ jobId });
-			const lease = { outboxId: claims[0].id, leaseId: claims[0].leaseId, jobId };
-			await expect(recordCloudEventDelivery(coordinator, { ...worker, tenantId: other.id }, lease, 'delivered'))
-				.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
-			await expect(recordCloudEventDelivery(coordinator, worker, { ...lease, jobId: 'other-job' }, 'delivered'))
-				.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
-			const retry = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
-			expect(retry.result).toMatchObject({ status: 'retrying', deliveryAttempts: 1 });
-			const replay = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
-			expect(replay.deduplicated).toBe(true);
-			await sleep(1100);
-			let delivered = 0;
-			const result = await dispatchCloudEventsBatch(
-				db, coordinator, worker, secret,
-				(envelope, signature, context) => {
-					expect(context.jobId).toBe(jobId);
-					expect(context.attempt).toBe(2);
-					expect(bus.verifyEnvelopeSignature(envelope, signature)).toBe(true);
-					delivered += 1;
-					return Promise.resolve();
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = dataSource.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
 				},
-			);
-			expect(delivered).toBe(1);
-			expect(result[0].result).toMatchObject({ status: 'delivered', deliveryAttempts: 2 });
-			expect(await ledger.listByTenant(project.id)).toHaveLength(3);
-			const unrelated = await new PostgresNrj8nOutbox(db).claim(project.id, 10, 30, 'unrelated-topic');
-			expect(unrelated).toHaveLength(1);
+			},
+			prefix,
+		);
+		const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
+			db, 'nrj8n_core_f02_state_f02',
+		);
+		const ledger = new PostgresUsageLedgerRepository(db);
+		const bus = new CloudEventsBusService({ repo, ledger, signingSecret: secret });
+		await new PostgresNrj8nOutbox(db).enqueue({
+			tenantId: project.id, eventKey: 'other-intent', topic: 'unrelated-topic', payload: { unrelated: true },
+		});
+		const claims = await claimCloudEventsDeliveryBatch(db, project.id, 10, 30);
+		expect(claims).toHaveLength(1);
+		expect(claims[0].payload).toMatchObject({ jobId });
+		const lease = { outboxId: claims[0].id, leaseId: claims[0].leaseId, jobId };
+		await expect(recordCloudEventDelivery(coordinator, { ...worker, tenantId: other.id }, lease, 'delivered'))
+			.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
+		await expect(recordCloudEventDelivery(coordinator, worker, { ...lease, jobId: 'other-job' }, 'delivered'))
+			.rejects.toMatchObject({ code: 'DELIVERY_LEASE_LOST' });
+		const retry = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
+		expect(retry.result).toMatchObject({ status: 'retrying', deliveryAttempts: 1 });
+		const replay = await recordCloudEventDelivery(coordinator, worker, lease, 'retry', 1);
+		expect(replay.deduplicated).toBe(true);
+		await sleep(1100);
+		let delivered = 0;
+		const result = await dispatchCloudEventsBatch(
+			db, coordinator, worker, secret,
+			async (envelope, signature, context) => {
+				expect(context.jobId).toBe(jobId);
+				expect(context.attempt).toBe(2);
+				expect(bus.verifyEnvelopeSignature(envelope, signature)).toBe(true);
+				delivered += 1;
+				return Promise.resolve();
+			},
+		);
+		expect(delivered).toBe(1);
+		expect(result[0].result).toMatchObject({ status: 'delivered', deliveryAttempts: 2 });
+		expect(await ledger.listByTenant(project.id)).toHaveLength(3);
+		const unrelated = await new PostgresNrj8nOutbox(db).claim(project.id, 10, 30, 'unrelated-topic');
+		expect(unrelated).toHaveLength(1);
 
-			const progress = await agent.get(`${route(project.id)}/${jobId}/progress`);
-			expect(progress.status).toBe(200);
-			expect(progress.headers['content-type']).toContain('text/event-stream');
-			expect(progress.text).toContain('event: progress');
-			expect(progress.text).toContain('"status":"delivered"');
-		} finally {
-			await runner.release();
-		}
+		const progress = await agent.get(`${route(project.id)}/${jobId}/progress`);
+		expect(progress.status).toBe(200);
+		expect(progress.headers['content-type']).toContain('text/event-stream');
+		expect(progress.text).toContain('event: progress');
+		expect(progress.text).toContain('"status":"delivered"');
 	});
 });

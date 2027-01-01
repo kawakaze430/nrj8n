@@ -198,7 +198,7 @@ export class Nrj8nCloudEventsBusController {
 		const abort = new AbortController();
 		const close = () => abort.abort();
 		res.once('close', close);
-		const controller = this;
+		const findEvent = async () => await this.findEvent(projectId, jobId);
 		async function* frames() {
 			let row: BusRow | null = first;
 			let version = 0;
@@ -214,7 +214,7 @@ export class Nrj8nCloudEventsBusController {
 					if (['delivered', 'acknowledged', 'dead_lettered'].includes(row.status)) return;
 					if (i === 14) return;
 					await sleep(1000, undefined, { signal: abort.signal });
-					row = await controller.findEvent(projectId, jobId);
+					row = await findEvent();
 				}
 			} catch (error) {
 				if (!abort.signal.aborted) throw error;
