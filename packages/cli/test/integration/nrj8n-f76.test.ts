@@ -24,12 +24,12 @@ describe('F76 actual durable per-client rollout receipts',()=>{
 		const applied=new Set<string>();
 		let revoked=false;
 		const authority:MeshAuthority={
-			authorizeAgency:(actor,agency)=>Promise.resolve(actor.tenantId===tenantId&&agency==='agency'),
-			resolveTemplate:()=>Promise.resolve(template),
-			resolveTargets:(_actor,_agency,_template,ids)=>Promise.resolve(ids.filter(id=>!revoked&&Object.hasOwn(clientIds,id)).map(id=>({
+			authorizeAgency:async(actor,agency)=>actor.tenantId===tenantId&&agency==='agency',
+			resolveTemplate:async()=>template,
+			resolveTargets:async(_actor,_agency,_template,ids)=>ids.filter(id=>!revoked&&Object.hasOwn(clientIds,id)).map(id=>({
 				workspaceId:id,targetTenantId:clientIds[id as 'a'|'b'],grantId:`grant-${id}`,grantVersion:'v1',
 				expectedCurrentVersion:applied.has(id)?'1.0.0':null,expectedCurrentDigest:applied.has(id)?template.artifactDigest:null,billingAgreementRef:`agreement-${id}`,
-			}))),
+			})),
 		};
 		const input={agencyId:'agency',templateSlug:'workflow',templateVersion:'1.0.0',expectedTemplateDigest:template.artifactDigest,
 			targetWorkspaceIds:['a','b'],billingPassThroughEnabled:true};
@@ -42,24 +42,29 @@ describe('F76 actual durable per-client rollout receipts',()=>{
 		await expect(queueFederatedRolloutTransaction(coordinator,principal,'one',{...input,targetWorkspaceIds:['a']},authority))
 			.rejects.toMatchObject({code:'IDEMPOTENCY_PAYLOAD_CONFLICT'});
 		await expect(queueFederatedRolloutTransaction(coordinator,principal,'pending',input,authority)).rejects.toMatchObject({code:'MESH_TARGET_PENDING'});
-		const runner=source.createQueryRunner();
-		try{
-			await runner.connect();
-			const db=createNrj8nQueryExecutor(runner,prefix),repo=new PostgresBatch16FeatureRepository<FederatedMeshPayload>(db,'nrj8n_federated_mesh_f76');
+		const db=createNrj8nQueryExecutor({
+			async query(sql,params,useStructuredResult){
+				const queryRunner=source.createQueryRunner();
+				try{return await queryRunner.query(sql,params,useStructuredResult);}
+				finally{await queryRunner.release();}
+			},
+		},prefix);
+		{
+			const repo=new PostgresBatch16FeatureRepository<FederatedMeshPayload>(db,'nrj8n_federated_mesh_f76');
 			expect((await repo.findById(tenantId,id))?.payload).toMatchObject({meshStatus:'rolling_out',syncedWorkspaceCount:0,completedLatencyMs:null});
 			expect(await repo.findById(randomUUID(),id)).toBeNull();
 			const ops=new Map<string,string>();let calls=0;
-			const deploy:MeshDeployAdapter=(request)=>{
+			const deploy:MeshDeployAdapter=async(request)=>{
 				calls+=1;
 				expect(request.agencyTenantId).toBe(tenantId);
 				expect(request.target.targetTenantId).toBe(clientIds[request.target.workspaceId as 'a'|'b']);
 				if(ops.has(request.target.workspaceId))expect(request.operationId).toBe(ops.get(request.target.workspaceId));
 				ops.set(request.target.workspaceId,request.operationId);
 				applied.add(request.target.workspaceId);
-				return Promise.resolve({operationId:request.operationId,targetTenantId:calls===1?'wrong-tenant':request.target.targetTenantId,
+				return {operationId:request.operationId,targetTenantId:calls===1?'wrong-tenant':request.target.targetTenantId,
 					workspaceId:request.target.workspaceId,grantId:request.target.grantId,grantVersion:request.target.grantVersion,
 					templateVersion:request.template.version,artifactDigest:request.template.artifactDigest,policyDigest:request.template.policyDigest,
-					applied:true,receiptId:`receipt-${request.target.workspaceId}`});
+					applied:true,receiptId:`receipt-${request.target.workspaceId}`};
 			};
 			revoked=true;
 			await dispatchFederatedTarget(db,coordinator,worker,authority,deploy);
@@ -84,7 +89,7 @@ describe('F76 actual durable per-client rollout receipts',()=>{
 			if(!saved)throw new Error('Missing rollout');
 			expect((await archiveFederatedRolloutTransaction(db,coordinator,principal,id,'archive',{version:saved.version,action:'archive'},authority)).result.status).toBe('archived');
 			await expect(repo.deleteById(tenantId,id)).rejects.toThrow('Mesh rollout history is immutable');
-		}finally{await runner.release();}
+		}
 	});
 	it('reserves 100 actual isolated target intents with zero fabricated sync count',async()=>{
 		const source=Container.get(DataSource);
@@ -94,9 +99,9 @@ describe('F76 actual durable per-client rollout receipts',()=>{
 		const ids=Array.from({length:100},(_,i)=>`workspace-${i}`);
 		const tenants=new Map(ids.map(id=>[id,randomUUID()]));
 		const template={agencyId:'agency',ownerTenantId:tenantId,slug:'workflow',version:'1.0.0',artifactRef:'artifact',artifactDigest:'a'.repeat(64),policyDigest:'b'.repeat(64)};
-		const authority:MeshAuthority={authorizeAgency:actor=>Promise.resolve(actor.tenantId===tenantId),resolveTemplate:()=>Promise.resolve(template),
-			resolveTargets:(_actor,_agency,_template,workspaceIds)=>Promise.resolve(workspaceIds.map(workspaceId=>({workspaceId,targetTenantId:tenants.get(workspaceId),
-				grantId:`grant-${workspaceId}`,grantVersion:'v1',expectedCurrentVersion:null,expectedCurrentDigest:null,billingAgreementRef:null})))};
+		const authority:MeshAuthority={authorizeAgency:async actor=>actor.tenantId===tenantId,resolveTemplate:async()=>template,
+			resolveTargets:async(_actor,_agency,_template,workspaceIds)=>workspaceIds.map(workspaceId=>({workspaceId,targetTenantId:tenants.get(workspaceId),
+				grantId:`grant-${workspaceId}`,grantVersion:'v1',expectedCurrentVersion:null,expectedCurrentDigest:null,billingAgreementRef:null}))};
 		const result=await queueFederatedRolloutTransaction(coordinator,principal,'bulk',{agencyId:'agency',templateSlug:'workflow',templateVersion:'1.0.0',
 			expectedTemplateDigest:template.artifactDigest,targetWorkspaceIds:ids,billingPassThroughEnabled:false},authority);
 		expect(result.result).toMatchObject({targetCount:100,syncedWorkspaceCount:0,meshStatus:'rolling_out'});
