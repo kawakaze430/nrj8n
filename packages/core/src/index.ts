@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { LlmReplayService,LlmReplayError,type ReplayAuthority,type ReplayTrace } from './prod-batch-9/features/r03-f42-llm-replay';
+export { CachedReplayCursor,sealReplayValue,openReplayValue,type ReplayFrame } from './prod-batch-9/features/r03-f42-cached-replay';
