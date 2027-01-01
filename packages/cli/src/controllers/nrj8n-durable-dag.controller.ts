@@ -111,7 +111,7 @@ export class Nrj8nDurableDagController {
 		}
 		const input = CreateDurableDagSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid durable DAG workflow definition.');
-		await this.withAdmission(projectId, 'f01:write', res, () => Promise.resolve());
+		await this.withAdmission(projectId, 'f01:write', res, async () => undefined);
 		const encryptionKey = createHmac('sha256', this.instanceSettings.encryptionKey)
 			.update('nrj8n-durable-dag-v1')
 			.digest('hex');
