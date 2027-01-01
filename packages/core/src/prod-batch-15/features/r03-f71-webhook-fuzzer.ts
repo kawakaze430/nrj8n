@@ -18,8 +18,8 @@ const PII_KEYS = new Set(['email', 'phone', 'ssn', 'cardNumber', 'password', 'ap
 
 export class WebhookFuzzerError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -177,7 +177,7 @@ export class WebhookFuzzerService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<WebhookFuzzerPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<WebhookFuzzerPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
