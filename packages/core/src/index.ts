@@ -39,3 +39,11 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	CrdtPresenceService,
+	readRegister,
+	type CrdtPrincipal,
+	type CrdtAuthorizer,
+	type CrdtContentValidator,
+} from './prod-batch-5/features/r03-f22-crdt-presence';
