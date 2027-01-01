@@ -98,9 +98,9 @@ export interface AiRouterDlpServiceDeps {
 export class DlpGuardrailError extends Error {
 	readonly statusCode = 403 as const;
 	readonly code = 'DLP_POLICY_BLOCKED' as const;
-	readonly findings: ReadonlyArray<DlpFinding>;
+	readonly findings: readonly DlpFinding[];
 
-	constructor(message: string, findings: ReadonlyArray<DlpFinding> = []) {
+	constructor(message: string, findings: readonly DlpFinding[] = []) {
 		super(message);
 		this.name = 'DlpGuardrailError';
 		this.findings = findings;
@@ -114,7 +114,7 @@ interface DlpRule {
 	readonly replacement: string;
 }
 
-const DLP_RULES: ReadonlyArray<DlpRule> = [
+const DLP_RULES: readonly DlpRule[] = [
 	{
 		category: 'api_key',
 		pattern: /(?:sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{16,})/g,
