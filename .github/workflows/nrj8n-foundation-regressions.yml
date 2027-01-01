@@ -31,7 +31,7 @@ jobs:
       - name: Run dependency-free regression tests
         run: node --test scripts/ci/nrj8n-foundation-regression.test.mjs
       - name: Run dependency-free ledger and adapter tests
-        run: node --experimental-transform-types --test scripts/ci/nrj8n-ledger-unit.test.mjs
+        run: node --test scripts/ci/nrj8n-ledger-unit.test.mjs
 
   postgres-ledger:
     name: Foundation PostgreSQL migration and concurrent ledger integration
@@ -60,4 +60,4 @@ jobs:
       - name: Test migration, 50 concurrent appends, rollback and immutability
         env:
           NRJ8N_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: node --experimental-transform-types --test scripts/ci/nrj8n-postgres-ledger.test.mjs
+        run: node --test scripts/ci/nrj8n-postgres-ledger.test.mjs

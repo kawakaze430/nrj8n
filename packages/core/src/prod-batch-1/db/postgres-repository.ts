@@ -315,7 +315,11 @@ export interface UsageAuditLedgerEntry {
 const GENESIS_CHECKSUM = '0'.repeat(64);
 
 export class PostgresUsageLedgerRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+	private readonly db: SqlQueryExecutor;
+
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
 
 	public async append(params: {
 		tenantId: string;
@@ -420,7 +424,11 @@ export class PostgresUsageLedgerRepository {
 }
 
 export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+	private readonly db: SqlQueryExecutor;
+
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
 
 	public async findActiveByLookupHash(lookupHash: string): Promise<ApiKeyRecord | null> {
 		const table = qualifyNrj8nTable(this.db, 'nrj8n_api_key_hashes');
@@ -456,7 +464,11 @@ export class PostgresApiKeyRepository implements ApiKeyLookupRepository {
 }
 
 export class PostgresTenantMembershipRepository implements TenantMembershipRepository {
-	constructor(private readonly db: SqlQueryExecutor) {}
+	private readonly db: SqlQueryExecutor;
+
+	constructor(db: SqlQueryExecutor) {
+		this.db = db;
+	}
 
 	public async findMembership(
 		actorId: string,

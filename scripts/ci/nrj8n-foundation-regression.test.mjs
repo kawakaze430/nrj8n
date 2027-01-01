@@ -186,7 +186,7 @@ test('invalid resilience configuration fails closed', () => {
 
 test('all sixteen production control-plane routes parse and remain authenticated', () => {
 	const router = readFileSync(new URL('../../packages/frontend/editor-ui/src/app/router.ts', import.meta.url), 'utf8');
-	assert.doesNotThrow(() => stripTypeScriptTypes(router, { mode: 'transform' }));
+	assert.doesNotThrow(() => stripTypeScriptTypes(router, { mode: 'strip' }));
 	for (let i = 1; i <= 16; i++) {
 		const name = 'ProdBatch' + i + 'ControlPlane';
 		assert.equal(router.split("name: '" + name + "'").length - 1, 1);

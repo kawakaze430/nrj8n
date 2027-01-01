@@ -33,7 +33,7 @@ Run the dependency-free regressions and ledger/query-adapter tests:
 
 ```sh
 node --test scripts/ci/nrj8n-foundation-regression.test.mjs
-node --experimental-transform-types --test scripts/ci/nrj8n-ledger-unit.test.mjs
+node --test scripts/ci/nrj8n-ledger-unit.test.mjs
 ```
 
 The ledger unit test uses a clearly identified test-only executor. Actual PostgreSQL test coverage is provided by the separate service-container job in `.github/workflows/nrj8n-foundation-regressions.yml`: generated migration class against real PostgreSQL, prefixed tables, 50 concurrent appends, exact persisted checksum fields, injected failure rollback, duplicate predecessor/parent rejection, and immutability. Treat that job as pending until GitHub executes it. The database CAS statement advances the head and writes the ledger atomically; it does not itself atomically bind a feature state change and an external action. Those require the host transaction/outbox composition and full end-to-end tests.

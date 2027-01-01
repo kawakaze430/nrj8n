@@ -759,7 +759,7 @@ onBeforeUnmount(() => {
 	padding: 0.6rem 0.75rem;
 	border: 1px solid #d1d5db;
 	border-radius: 6px;
-	background: #ffffff;
+	background: #fff;
 	cursor: pointer;
 	text-align: left;
 }
@@ -839,7 +839,7 @@ onBeforeUnmount(() => {
 .card {
 	border: 1px solid #e5e7eb;
 	border-radius: 8px;
-	background: #ffffff;
+	background: #fff;
 	padding: 1rem;
 }
 
@@ -931,7 +931,7 @@ onBeforeUnmount(() => {
 	padding: 0.15rem 0.5rem;
 	border-radius: 4px;
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 	font-weight: 600;
 	font-size: 0.75rem;
 }
@@ -998,7 +998,7 @@ onBeforeUnmount(() => {
 
 .btn-primary {
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-secondary {
@@ -1009,14 +1009,14 @@ onBeforeUnmount(() => {
 
 .btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-small {
 	padding: 0.25rem 0.5rem;
 	font-size: 0.75rem;
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-small.btn-secondary {
@@ -1026,7 +1026,7 @@ onBeforeUnmount(() => {
 
 .btn-small.btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 
 .sse-drawer {
@@ -1055,7 +1055,7 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 0.2rem;
 	padding: 0.5rem 0.75rem;
-	background: #ffffff;
+	background: #fff;
 	border: 1px solid #e2e8f0;
 	border-radius: 5px;
 }

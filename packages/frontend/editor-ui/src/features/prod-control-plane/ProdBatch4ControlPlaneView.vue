@@ -411,7 +411,7 @@ onMounted(async () => {
 	padding: 0.5rem 0.75rem;
 	border: 1px solid #cbd5e1;
 	border-radius: 0.375rem;
-	background: #ffffff;
+	background: #fff;
 	cursor: pointer;
 }
 
@@ -521,7 +521,7 @@ onMounted(async () => {
 
 .btn-primary {
 	background: #2563eb;
-	color: #ffffff;
+	color: #fff;
 }
 
 .btn-secondary {
@@ -532,6 +532,6 @@ onMounted(async () => {
 
 .btn-danger {
 	background: #dc2626;
-	color: #ffffff;
+	color: #fff;
 }
 </style>
