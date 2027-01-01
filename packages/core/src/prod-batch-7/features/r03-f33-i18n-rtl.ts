@@ -25,8 +25,8 @@ const MINIMAL_EN_US_FALLBACK_MESSAGES: Record<string, string> = {
 
 export class I18nRtlError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -243,12 +243,12 @@ export class I18nRtlService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<I18nBundlePayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<I18nBundlePayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(tenantId: string, id: string): Promise<FeatureStateRow<I18nBundlePayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
