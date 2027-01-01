@@ -54,7 +54,10 @@ const activeFeature = computed<Batch2FeatureMeta>(() => {
 const sseStreamUrl = computed<string>(() => clientInstance.getSseStreamUrl(activeSlug.value));
 
 function createDefaultIdempotencyKey(): string {
-	if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+	if (
+		typeof globalThis.crypto !== 'undefined' &&
+		typeof globalThis.crypto.randomUUID === 'function'
+	) {
 		return globalThis.crypto.randomUUID();
 	}
 	return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -73,7 +76,9 @@ function syncClientAuth(): void {
 	}
 }
 
-function parseConfigJson(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; message: string } {
+function parseConfigJson(
+	raw: string,
+): { ok: true; value: Record<string, unknown> } | { ok: false; message: string } {
 	try {
 		const parsed: unknown = JSON.parse(raw);
 		if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -240,7 +245,9 @@ async function handleUpdate(recordId: string): Promise<void> {
 	}
 
 	if (result.data) {
-		records.value = records.value.map((item) => (item.id === recordId && result.data ? result.data : item));
+		records.value = records.value.map((item) =>
+			item.id === recordId && result.data ? result.data : item,
+		);
 	}
 	editingRecordId.value = null;
 
@@ -337,12 +344,19 @@ onMounted(() => {
 					v-model="authSecret"
 					type="password"
 					autocomplete="off"
-					:placeholder="authMode === 'bearer' ? 'Paste bearer JWT or session token' : 'Paste X-N8N-API-KEY'"
+					:placeholder="
+						authMode === 'bearer' ? 'Paste bearer JWT or session token' : 'Paste X-N8N-API-KEY'
+					"
 					data-testid="auth-secret-input"
 					@change="syncClientAuth"
 				/>
 			</label>
-			<button type="button" class="btn-secondary" data-testid="refresh-button" @click="refreshRecords">
+			<button
+				type="button"
+				class="btn-secondary"
+				data-testid="refresh-button"
+				@click="refreshRecords"
+			>
 				Refresh
 			</button>
 		</section>
@@ -361,7 +375,10 @@ onMounted(() => {
 			role="alert"
 			data-testid="state-error"
 		>
-			<strong>Error ({{ errorCode }}<span v-if="errorStatus !== null"> / HTTP {{ errorStatus }}</span>):</strong>
+			<strong
+				>Error ({{ errorCode }}<span v-if="errorStatus !== null"> / HTTP {{ errorStatus }}</span
+				>):</strong
+			>
 			{{ statusMessage }}
 		</div>
 		<div
@@ -427,11 +444,7 @@ onMounted(() => {
 			</div>
 			<label class="field-group">
 				<span>Config (JSON)</span>
-				<textarea
-					v-model="createConfigJson"
-					rows="3"
-					data-testid="create-config-input"
-				/>
+				<textarea v-model="createConfigJson" rows="3" data-testid="create-config-input" />
 			</label>
 			<div class="form-actions">
 				<button type="submit" class="btn-primary" data-testid="create-submit-button">
@@ -459,7 +472,9 @@ onMounted(() => {
 				</thead>
 				<tbody>
 					<tr v-for="record in records" :key="record.id" :data-testid="`record-row-${record.id}`">
-						<td><code>{{ record.id }}</code></td>
+						<td>
+							<code>{{ record.id }}</code>
+						</td>
 						<td>
 							<input
 								v-if="editingRecordId === record.id"
@@ -537,7 +552,10 @@ onMounted(() => {
 	flex-direction: column;
 	gap: 1rem;
 	padding: 1.25rem;
-	font-family: system-ui, -apple-system, sans-serif;
+	font-family:
+		system-ui,
+		-apple-system,
+		sans-serif;
 }
 
 .control-plane-header {
