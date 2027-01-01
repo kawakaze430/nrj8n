@@ -73,18 +73,18 @@ export interface SsoScimAuditPayload {
 	acsOrRedirectUri: string;
 	scimExternalId: string;
 	suspended: boolean;
-	rebacTuples: ReadonlyArray<RebacTuple>;
+	rebacTuples: readonly RebacTuple[];
 	propagationLatencyMs: number;
 	slaTargetMet: boolean;
 	degradedFallbackUsed: boolean;
-	auditChain: ReadonlyArray<ImmutableAuditEntry>;
+	auditChain: readonly ImmutableAuditEntry[];
 	auditChainHeadHash: string;
 	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 }
 
 export type RebacTuplePropagateFn = (
 	tenantId: string,
-	tuples: ReadonlyArray<RebacTuple>,
+	tuples: readonly RebacTuple[],
 ) => Promise<{ propagationLatencyMs: number }>;
 
 export function mapScimGroupsToRebacTuples(
@@ -111,7 +111,7 @@ export function mapScimGroupsToRebacTuples(
 }
 
 export function appendImmutableAuditEntry(
-	existingChain: ReadonlyArray<ImmutableAuditEntry>,
+	existingChain: readonly ImmutableAuditEntry[],
 	params: { action: string; actorId: string; detailsDigest: string; timestamp?: string },
 ): ImmutableAuditEntry {
 	const sequence = existingChain.length + 1;
@@ -135,7 +135,7 @@ export function appendImmutableAuditEntry(
 	};
 }
 
-export function verifyAuditChainIntegrity(chain: ReadonlyArray<ImmutableAuditEntry>): boolean {
+export function verifyAuditChainIntegrity(chain: readonly ImmutableAuditEntry[]): boolean {
 	if (chain.length === 0) {
 		return false;
 	}
