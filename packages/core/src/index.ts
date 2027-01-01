@@ -39,3 +39,14 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	RunawayBreakerService,
+	type RunawayAuthorizer,
+	type RuntimePolicyProvider,
+	type RuntimeStepQuoteProvider,
+	type RuntimeReceiptProvider,
+	type StepQuote,
+	type StepReceipt,
+	type HaltReceipt,
+} from './prod-batch-9/features/r03-f44-runaway-breaker';
