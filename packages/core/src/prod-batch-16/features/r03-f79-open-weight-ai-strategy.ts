@@ -185,7 +185,7 @@ export class OpenWeightAiStrategyService {
 		return { record: row, deduplicated, latencyMs: Math.max(1, Date.now() - startedAt) };
 	}
 
-	async list(tenantId: string, limit = 50): Promise<FeatureStateRow<OpenWeightAiPayload>[]> {
+	async list(tenantId: string, limit = 50): Promise<Array<FeatureStateRow<OpenWeightAiPayload>>> {
 		return await this.repo.listByTenant(tenantId, limit);
 	}
 
