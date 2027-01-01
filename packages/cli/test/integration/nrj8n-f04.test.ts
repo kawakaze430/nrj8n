@@ -213,8 +213,11 @@ describe('F04 durable grounded extraction worker', () => {
 			encryptionKey,
 			authorize,
 		);
-		const hallucination: R38InferenceFn = async () =>
-			({ kind: 'result', fields: { city: 'invented' }, confidence: 0.99 });
+		const hallucination: R38InferenceFn = async () => ({
+			kind: 'result',
+			fields: { city: 'invented' },
+			confidence: 0.99,
+		});
 		await dispatchAgentRunBatch(db, coordinator, worker, encryptionKey, authorize, hallucination);
 		const fallback = await repo.findById(tenantId, bad.result.runId);
 		expect(fallback).toMatchObject({
@@ -234,8 +237,7 @@ describe('F04 durable grounded extraction worker', () => {
 			encryptionKey,
 			authorize,
 		);
-		const disallowed: R38InferenceFn = async () =>
-			({ kind: 'tool', tool: 'outside', args: {} });
+		const disallowed: R38InferenceFn = async () => ({ kind: 'tool', tool: 'outside', args: {} });
 		await dispatchAgentRunBatch(
 			db,
 			coordinator,
