@@ -48,6 +48,7 @@ describe('Google Calendar Node', () => {
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
 		vi.clearAllMocks();
 	});
 
@@ -186,6 +187,9 @@ describe('Google Calendar Node', () => {
 		});
 
 		it('should configure get all should have hint in version 1.3', async () => {
+			// Freeze the clock so this fixed future event stays in a later calendar year.
+			vi.useFakeTimers({ toFake: ['Date'] });
+			vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
 			// pre loop setup
 			mockExecuteFunctions.getInputData.mockReturnValue([{ json: {} }]);
 			mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('event');
