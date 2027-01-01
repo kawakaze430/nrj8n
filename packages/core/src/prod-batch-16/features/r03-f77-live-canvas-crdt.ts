@@ -157,7 +157,7 @@ export class LiveCanvasCrdtService {
 		return { record: row, deduplicated, latencyMs: Math.max(1, Date.now() - startedAt) };
 	}
 
-	async list(tenantId: string, limit = 50): Promise<FeatureStateRow<LiveCanvasCrdtPayload>[]> {
+	async list(tenantId: string, limit = 50): Promise<Array<FeatureStateRow<LiveCanvasCrdtPayload>>> {
 		return await this.repo.listByTenant(tenantId, limit);
 	}
 
