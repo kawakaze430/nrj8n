@@ -17,7 +17,7 @@ describe('F09 tenant ReBAC policy restrictions and fail-closed remote check', ()
 	it('deduplicates and isolates policy writes, verifies remote receipt and rejects outage or concurrent deny', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const prefix = Container.get(DatabaseConfig).tablePrefix;
@@ -26,12 +26,10 @@ describe('F09 tenant ReBAC policy restrictions and fail-closed remote check', ()
 			actor = { tenantId, actorId: 'member' };
 		const target = { resourceType: 'workflow', resourceId: 'workflow-a', relation: 'read' };
 		const authorize: RebacPolicyAuthorizer = async (p, t, subject) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					p.actorId === 'admin' &&
-					t.resourceId === target.resourceId &&
-					subject === actor.actorId,
-			);
+			p.tenantId === tenantId &&
+				p.actorId === 'admin' &&
+				t.resourceId === target.resourceId &&
+				subject === actor.actorId;
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
