@@ -38,31 +38,97 @@ describe('R03-F28 (lightrag-graph) isolated branch verification', () => {
 });
 
 describe('F28 bounded graph fallback and real adapter contract', () => {
-	const entities=[{id:'a',label:'A',entityType:'person'},{id:'b',label:'B',entityType:'person'},{id:'c',label:'C',entityType:'person'}];
-	const edges=[{source:'a',target:'b',relation:'knows',weight:1},{source:'b',target:'c',relation:'knows',weight:1}];
+	const entities = [
+		{ id: 'a', label: 'A', entityType: 'person' },
+		{ id: 'b', label: 'B', entityType: 'person' },
+		{ id: 'c', label: 'C', entityType: 'person' },
+	];
+	const edges = [
+		{ source: 'a', target: 'b', relation: 'knows', weight: 1 },
+		{ source: 'b', target: 'c', relation: 'knows', weight: 1 },
+	];
 	it('validates duplicates and dangling edges, bounds hops, and preserves deterministic digests', () => {
-		const one=FeatureModule.traverseBoundedMultiHop(entities,edges,'a',1);
-		const two=FeatureModule.traverseBoundedMultiHop(entities,edges,'a',2);
-		expect(one.visitedEntityIds).toEqual(['a','b']);
-		expect(two.visitedEntityIds).toEqual(['a','b','c']);
-		expect(FeatureModule.traverseBoundedMultiHop([...entities].reverse(),[...edges].reverse(),'a',2).subgraphDigestSha256).toBe(two.subgraphDigestSha256);
-		expect(()=>FeatureModule.traverseBoundedMultiHop([...entities,{id:'a',label:'A',entityType:'person'}],edges,'a',2)).toThrow();
-		expect(()=>FeatureModule.traverseBoundedMultiHop(entities,[...edges,{source:'a',target:'missing',relation:'knows',weight:1}],'a',2)).toThrow();
-		expect(()=>FeatureModule.traverseBoundedMultiHop(entities,edges,'a',4)).toThrow();
-		expect(FeatureModule.traverseBoundedMultiHop(entities,[...edges,{source:'c',target:'a',relation:'cycle',weight:1}],'a',2).hasCycle).toBe(true);
+		const one = FeatureModule.traverseBoundedMultiHop(entities, edges, 'a', 1);
+		const two = FeatureModule.traverseBoundedMultiHop(entities, edges, 'a', 2);
+		expect(one.visitedEntityIds).toEqual(['a', 'b']);
+		expect(two.visitedEntityIds).toEqual(['a', 'b', 'c']);
+		expect(
+			FeatureModule.traverseBoundedMultiHop([...entities].reverse(), [...edges].reverse(), 'a', 2)
+				.subgraphDigestSha256,
+		).toBe(two.subgraphDigestSha256);
+		expect(() =>
+			FeatureModule.traverseBoundedMultiHop(
+				[...entities, { id: 'a', label: 'A', entityType: 'person' }],
+				edges,
+				'a',
+				2,
+			),
+		).toThrow();
+		expect(() =>
+			FeatureModule.traverseBoundedMultiHop(
+				entities,
+				[...edges, { source: 'a', target: 'missing', relation: 'knows', weight: 1 }],
+				'a',
+				2,
+			),
+		).toThrow();
+		expect(() => FeatureModule.traverseBoundedMultiHop(entities, edges, 'a', 4)).toThrow();
+		expect(
+			FeatureModule.traverseBoundedMultiHop(
+				entities,
+				[...edges, { source: 'c', target: 'a', relation: 'cycle', weight: 1 }],
+				'a',
+				2,
+			).hasCycle,
+		).toBe(true);
 	});
 	it('rejects caller simulated latency and returned graph outside the authenticated scope', async () => {
-		const input={graphNamespace:'graph',seedEntityId:'a',maxHops:2,entities,edges,rejectCycles:false};
-		expect(FeatureModule.CreateLightRagGraphSchema.safeParse({...input,simulatedQueryLatencyMs:1}).success).toBe(false);
-		const scope={namespace:'graph',seedEntityId:'a',entities,edges};
-		const principal={tenantId:'tenant',actorId:'actor'};
-		const authorize=()=>Promise.resolve(true);
-		await expect(FeatureModule.queryAuthorizedR42Graph(principal,scope,2,'key',authorize,
-			()=>Promise.resolve({tenantId:'other',graphNamespace:'graph',seedEntityId:'a',entities,edges})))
-			.rejects.toMatchObject({code:'GRAPH_SCOPE_MISMATCH'});
-		const value=await FeatureModule.queryAuthorizedR42Graph(principal,scope,2,'key',authorize,
-			()=>Promise.resolve({tenantId:'tenant',graphNamespace:'graph',seedEntityId:'a',entities,edges}));
-		expect(value).toMatchObject({queryMode:'hybrid-multi-hop',degradedFallbackUsed:false,visitedEntityIds:['a','b','c']});
+		const input = {
+			graphNamespace: 'graph',
+			seedEntityId: 'a',
+			maxHops: 2,
+			entities,
+			edges,
+			rejectCycles: false,
+		};
+		expect(
+			FeatureModule.CreateLightRagGraphSchema.safeParse({ ...input, simulatedQueryLatencyMs: 1 })
+				.success,
+		).toBe(false);
+		const scope = { namespace: 'graph', seedEntityId: 'a', entities, edges };
+		const principal = { tenantId: 'tenant', actorId: 'actor' };
+		const authorize = () => Promise.resolve(true);
+		await expect(
+			FeatureModule.queryAuthorizedR42Graph(principal, scope, 2, 'key', authorize, () =>
+				Promise.resolve({
+					tenantId: 'other',
+					graphNamespace: 'graph',
+					seedEntityId: 'a',
+					entities,
+					edges,
+				}),
+			),
+		).rejects.toMatchObject({ code: 'GRAPH_SCOPE_MISMATCH' });
+		const value = await FeatureModule.queryAuthorizedR42Graph(
+			principal,
+			scope,
+			2,
+			'key',
+			authorize,
+			() =>
+				Promise.resolve({
+					tenantId: 'tenant',
+					graphNamespace: 'graph',
+					seedEntityId: 'a',
+					entities,
+					edges,
+				}),
+		);
+		expect(value).toMatchObject({
+			queryMode: 'hybrid-multi-hop',
+			degradedFallbackUsed: false,
+			visitedEntityIds: ['a', 'b', 'c'],
+		});
 		expect(value.queryLatencyMs).toBeGreaterThanOrEqual(0);
 	});
 });
