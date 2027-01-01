@@ -495,3 +495,5 @@ export const i18n: I18nClass = new I18nClass();
 export function useI18n() {
 	return i18n;
 }
+
+export { loadTenantIcuBundle, applyTenantIcuDirection } from './tenant-icu';

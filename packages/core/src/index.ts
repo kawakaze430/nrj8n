@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { I18nRtlService, I18nRtlError, CreateI18nBundleSchema, UpdateI18nBundleSchema, i18nCatalogDigest, type I18nRtlAuthority, type NativeIcuCatalog } from './prod-batch-7/features/r03-f33-i18n-rtl';
+export { compileIcuBundle, verifyIcuGzip, parseIcuMessage, renderIcuMessage, resolveTextDirection } from './prod-batch-7/features/r03-f33-icu';
