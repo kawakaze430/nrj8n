@@ -81,7 +81,9 @@ export class CreateNrj8nFoundationTables1796655486629 implements ReversibleMigra
 				AND reachable.entry_checksum = ledger.entry_checksum
 			WHERE reachable.entry_checksum IS NULL LIMIT 1`);
 		if (unreachable.length) {
-			throw new Error('Legacy NRJ8N ledger contains unreachable audit entries; restore verified history.');
+			throw new Error(
+				'Legacy NRJ8N ledger contains unreachable audit entries; restore verified history.',
+			);
 		}
 		await runQuery(`INSERT INTO ${heads} (tenant_id, entry_checksum, updated_at)
 			SELECT parent.tenant_id, parent.entry_checksum, parent.created_at
@@ -147,8 +149,11 @@ export class CreateNrj8nFoundationTables1796655486629 implements ReversibleMigra
 			const rows = await runQuery<Array<{ has_data: boolean }>>(
 				`SELECT EXISTS(SELECT 1 FROM ${escape.tableName(table)}) AS has_data`,
 			);
-			if (rows[0]?.has_data !== false) {
-				throw new Error('NRJ8N foundation rollback blocked: preserve and migrate existing data first.');
+			const hasData: unknown = rows[0]?.has_data;
+			if (typeof hasData !== 'boolean' || hasData) {
+				throw new Error(
+					'NRJ8N foundation rollback blocked: preserve and migrate existing data first.',
+				);
 			}
 		}
 		for (const table of tables) {

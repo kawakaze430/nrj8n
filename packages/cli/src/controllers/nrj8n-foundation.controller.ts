@@ -1,7 +1,12 @@
 import { DatabaseConfig } from '@n8n/config';
 import { DataSource, ProjectRepository, type AuthenticatedRequest } from '@n8n/db';
 import { Get, Param, ProjectScope, RestController } from '@n8n/decorators';
-import { ForbiddenError, NotFoundError, ServiceUnavailableError, TooManyRequestsError } from '@n8n/errors';
+import {
+	ForbiddenError,
+	NotFoundError,
+	ServiceUnavailableError,
+	TooManyRequestsError,
+} from '@n8n/errors';
 import type { Response } from 'express';
 import {
 	createNrj8nQueryExecutor,

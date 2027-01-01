@@ -398,10 +398,7 @@ export class PostgresUsageLedgerRepository {
 		throw new Error('Usage ledger contention exceeded bounded retries.');
 	}
 
-	async listByTenant(
-		tenantId: string,
-		limit = 50,
-	): Promise<readonly UsageAuditLedgerEntry[]> {
+	async listByTenant(tenantId: string, limit = 50): Promise<readonly UsageAuditLedgerEntry[]> {
 		const ledger = qualifyNrj8nTable(this.db, 'nrj8n_usage_audit_ledger');
 		const res = await this.db.query<RawLedgerDbRow>(
 			`SELECT id, tenant_id, actor_id, feature_id, entity_id, action, latency_ms, prev_checksum, entry_checksum, created_at
@@ -433,10 +430,7 @@ export class PostgresTenantRateLimiter {
 	private readonly refillPerSecond: number;
 	private readonly db: SqlQueryExecutor;
 
-	constructor(
-		db: SqlQueryExecutor,
-		options?: { capacity?: number; refillPerSecond?: number },
-	) {
+	constructor(db: SqlQueryExecutor, options?: { capacity?: number; refillPerSecond?: number }) {
 		this.db = db;
 		this.capacity = options?.capacity ?? 60;
 		this.refillPerSecond = options?.refillPerSecond ?? 10;
@@ -549,10 +543,7 @@ export class PostgresTenantMembershipRepository implements TenantMembershipRepos
 		this.db = db;
 	}
 
-	async findMembership(
-		actorId: string,
-		tenantId: string,
-	): Promise<TenantMembershipRecord | null> {
+	async findMembership(actorId: string, tenantId: string): Promise<TenantMembershipRecord | null> {
 		const table = qualifyNrj8nTable(this.db, 'nrj8n_tenant_memberships');
 		const res = await this.db.query<{
 			actor_id: string;

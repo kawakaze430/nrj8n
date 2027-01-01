@@ -1068,6 +1068,16 @@ export const routes: RouteRecordRaw[] = [
 		component: EntityUnAuthorised,
 	},
 	{
+		path: '/prod-control-plane/usage',
+		name: 'Nrj8nFoundationUsage',
+		component: async () =>
+			await import('@/features/prod-control-plane/Nrj8nFoundationUsageView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'NRJ8N project usage ledger',
+		},
+	},
+	{
 		path: '/prod-control-plane/batch-1',
 		name: 'ProdBatch1ControlPlane',
 		component: async () =>

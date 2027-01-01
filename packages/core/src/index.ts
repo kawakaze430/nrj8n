@@ -31,3 +31,11 @@ export {
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
 export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
+
+export {
+	Nrj8nMutationCoordinator,
+	Nrj8nIdempotencyConflict,
+	PostgresNrj8nOutbox,
+	type Nrj8nJson,
+} from './prod-batch-1/db/nrj8n-mutation';
+export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';

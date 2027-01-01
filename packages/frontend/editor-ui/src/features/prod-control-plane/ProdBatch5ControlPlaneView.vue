@@ -288,12 +288,7 @@ onMounted(async () => {
 			Loading {{ currentFeatureDefinition.code }} records...
 		</div>
 
-		<div
-			v-if="errorBanner"
-			class="banner banner-error"
-			role="alert"
-			data-test-id="error-banner"
-		>
+		<div v-if="errorBanner" class="banner banner-error" role="alert" data-test-id="error-banner">
 			{{ errorBanner }}
 		</div>
 
@@ -306,11 +301,7 @@ onMounted(async () => {
 			{{ statusBanner }}
 		</div>
 
-		<form
-			class="create-form"
-			data-test-id="create-record-form"
-			@submit.prevent="handleCreate"
-		>
+		<form class="create-form" data-test-id="create-record-form" @submit.prevent="handleCreate">
 			<h2>Create {{ currentFeatureDefinition.code }} Record</h2>
 			<div class="form-grid">
 				<label class="form-field">
@@ -345,11 +336,7 @@ onMounted(async () => {
 
 				<label class="form-field form-field-wide">
 					<span>Config JSON</span>
-					<textarea
-						v-model="newConfigJson"
-						rows="2"
-						data-test-id="create-config-input"
-					/>
+					<textarea v-model="newConfigJson" rows="2" data-test-id="create-config-input" />
 				</label>
 			</div>
 
@@ -365,11 +352,7 @@ onMounted(async () => {
 			</div>
 		</form>
 
-		<div
-			v-if="selectedRecord"
-			class="inspector-panel"
-			data-test-id="record-inspector"
-		>
+		<div v-if="selectedRecord" class="inspector-panel" data-test-id="record-inspector">
 			<div class="inspector-header">
 				<h3>Record Details: {{ selectedRecord.name }} (v{{ selectedRecord.version }})</h3>
 				<button
@@ -387,8 +370,9 @@ onMounted(async () => {
 		<div class="table-container">
 			<div class="table-meta">
 				<span>
-					Endpoint: <code>{{ currentFeatureDefinition.endpoint }}</code>
-					(alias: <code>{{ currentFeatureDefinition.aliasEndpoint }}</code>)
+					Endpoint: <code>{{ currentFeatureDefinition.endpoint }}</code> (alias:
+					<code>{{ currentFeatureDefinition.aliasEndpoint }}</code
+					>)
 				</span>
 				<span data-test-id="record-count">Total: {{ totalRecords }}</span>
 			</div>
@@ -410,12 +394,10 @@ onMounted(async () => {
 							No records found for {{ currentFeatureDefinition.code }}.
 						</td>
 					</tr>
-					<tr
-						v-for="record in records"
-						:key="record.id"
-						:data-test-id="`record-row-${record.id}`"
-					>
-						<td><code>{{ record.id }}</code></td>
+					<tr v-for="record in records" :key="record.id" :data-test-id="`record-row-${record.id}`">
+						<td>
+							<code>{{ record.id }}</code>
+						</td>
 						<td>{{ record.name }}</td>
 						<td>
 							<span :class="['status-pill', `status-${record.status}`]">

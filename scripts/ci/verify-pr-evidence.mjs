@@ -97,7 +97,13 @@ export function validateTestReport(reportPath) {
 	}
 
 	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-		return { errors: ['Test report must be a JSON object.'], totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0 };
+		return {
+			errors: ['Test report must be a JSON object.'],
+			totalTests: 0,
+			passedTests: 0,
+			failedTests: 0,
+			skippedTests: 0,
+		};
 	}
 	const readCount = (name, optional = false) => {
 		const value = parsed[name] === undefined && optional ? 0 : parsed[name];
@@ -270,16 +276,24 @@ export function runVerification(argv) {
 					const relativePath = line.slice(6);
 					const resolvedPath = path.resolve(process.cwd(), relativePath);
 					const fromRoot = path.relative(process.cwd(), resolvedPath);
-					if (!relativePath || fromRoot.startsWith('..' + path.sep) || path.isAbsolute(fromRoot) || fromRoot === '..') {
+					if (
+						!relativePath ||
+						fromRoot.startsWith('..' + path.sep) ||
+						path.isAbsolute(fromRoot) ||
+						fromRoot === '..'
+					) {
 						argumentErrors.push('Diff scan target escapes the repository root.');
 						continue;
 					}
 					filesToCheck.push(resolvedPath);
 					found = true;
 				}
-				if (!found) argumentErrors.push('Diff has no scannable changed files; supply explicit --files.');
+				if (!found)
+					argumentErrors.push('Diff has no scannable changed files; supply explicit --files.');
 			} catch (err) {
-				argumentErrors.push(`Unable to read diff: ${err instanceof Error ? err.message : String(err)}.`);
+				argumentErrors.push(
+					`Unable to read diff: ${err instanceof Error ? err.message : String(err)}.`,
+				);
 			}
 		}
 	}
@@ -304,8 +318,7 @@ export function runVerification(argv) {
 
 // CLI entrypoint
 const isDirectRun =
-	process.argv[1] &&
-	path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+	process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectRun) {
 	const result = runVerification(process.argv.slice(2));
