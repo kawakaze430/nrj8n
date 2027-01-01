@@ -62,7 +62,7 @@ export interface PlatformBindingPayload {
 	platformId: 'P3-KESTREL-AGENTIC-OS';
 	bindingStatus: BindingStatus;
 	zedTokenSha256: string;
-	pipelineStages: ReadonlyArray<PipelineStage>;
+	pipelineStages: readonly PipelineStage[];
 	topologicalOrder: readonly string[];
 	standaloneGuaranteeVerified: boolean;
 	bindingAttestationHmac: string;
