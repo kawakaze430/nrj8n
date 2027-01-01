@@ -74,8 +74,8 @@ export interface AuthzedRebacServiceOptions {
 }
 
 export class RebacPolicyError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(message: string, statusCode = 400, code = 'REBAC_POLICY_ERROR') {
 		super(message);
@@ -162,7 +162,7 @@ export class AuthzedRebacService {
 		}
 	}
 
-	public async create(
+	async create(
 		principal: RebacPrincipal,
 		idempotencyKey: string,
 		input: unknown,
@@ -271,16 +271,16 @@ export class AuthzedRebacService {
 		return created;
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<RebacPolicyPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<RebacPolicyPayload>>> {
 		const normalizedTenantId = assertNonEmptyString(tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		return this.repo.listByTenant(normalizedTenantId, limit, offset);
+		return await this.repo.listByTenant(normalizedTenantId, limit, offset);
 	}
 
-	public async getById(tenantId: string, id: string): Promise<FeatureStateRow<RebacPolicyPayload>> {
+	async getById(tenantId: string, id: string): Promise<FeatureStateRow<RebacPolicyPayload>> {
 		const normalizedTenantId = assertNonEmptyString(tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
 		const normalizedId = assertNonEmptyString(id, 'Policy ID', 'INVALID_POLICY_ID');
 
@@ -291,7 +291,7 @@ export class AuthzedRebacService {
 		return record;
 	}
 
-	public async update(
+	async update(
 		principal: RebacPrincipal,
 		id: string,
 		input: unknown,
@@ -415,7 +415,7 @@ export class AuthzedRebacService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: RebacPrincipal,
 		id: string,
 	): Promise<{ deleted: true; id: string }> {
