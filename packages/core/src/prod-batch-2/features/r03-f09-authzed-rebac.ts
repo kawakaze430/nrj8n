@@ -1,439 +1,146 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch2FeatureRepository } from '../db/batch2-postgres-repository';
 
-const FEATURE_CODE = 'R03-F09';
-const REBAC_CLOUD_EVENT_TYPE = 'com.kestrel.r03.r22_authzed_rebac_tenant_isolation.v1';
-const REBAC_CLOUD_EVENT_SOURCE = '/kestrel/r03/r22-authzed-rebac';
-const ZED_TOKEN_HEX_LENGTH = 32;
+import { canonicalNrj8nJson, type Nrj8nMutationCoordinator, PostgresNrj8nOutbox } from '../../prod-batch-1/db/nrj8n-mutation';
+import { PostgresUsageLedgerRepository, qualifyNrj8nTable, type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { buildScopedRebacRequest, denyRebac, evaluateRebac, type RebacPrincipal, type RebacTarget, type RemoteRebacCheckFn } from './r03-f09-rebac-decision';
 
-export const CreateRebacPolicySchema = z.object({
-	resourceType: z.string().trim().min(1),
-	resourceId: z.string().trim().min(1),
-	relation: z.string().trim().min(1),
-	subjectId: z.string().trim().min(1),
-	effect: z.enum(['allow', 'deny']).default('allow'),
-	zedToken: z.string().trim().min(1).optional(),
-	writeOperation: z.boolean().default(false),
-});
+const identity=z.string().min(1).max(128).refine(value=>!value.includes('\0')&&Buffer.byteLength(value,'utf8')<=128);
+const schemaName=z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+export const RebacTargetSchema=z.object({resourceType:schemaName,resourceId:identity,relation:schemaName}).strict();
+export const CreateRebacPolicySchema=RebacTargetSchema.extend({subjectId:identity,effect:z.enum(['allow','deny'])}).strict();
+export const UpdateRebacPolicySchema=z.object({version:z.number().int().min(1).max(2_147_483_646),effect:z.enum(['allow','deny'])}).strict();
+export type CreateRebacPolicyInput=z.input<typeof CreateRebacPolicySchema>;
+export type UpdateRebacPolicyInput=z.input<typeof UpdateRebacPolicySchema>;
+export type RebacPolicyEffect='allow'|'deny';
+export type RebacEvaluatedDecision='ALLOW'|'DENY';
+export type RebacPolicyPayload=z.infer<typeof CreateRebacPolicySchema>;
+export type RebacPolicyAuthorizer=(principal:RebacPrincipal,target:RebacTarget,subjectId:string,action:'create'|'update'|'read')=>Promise<boolean>;
 
-export const UpdateRebacPolicySchema = z.object({
-	version: z.number().int().min(1),
-	effect: z.enum(['allow', 'deny']),
-	relation: z.string().trim().min(1).optional(),
-	zedToken: z.string().trim().min(1).optional(),
-});
-
-export type CreateRebacPolicyInput = z.input<typeof CreateRebacPolicySchema>;
-export type UpdateRebacPolicyInput = z.input<typeof UpdateRebacPolicySchema>;
-export type RebacPolicyEffect = 'allow' | 'deny';
-export type RebacEvaluatedDecision = 'ALLOW' | 'DENY';
-
-export interface RebacPolicyPayload {
-	resourceType: string;
-	resourceId: string;
-	relation: string;
-	subjectId: string;
-	effect: RebacPolicyEffect;
-	zedToken: string;
-	writeOperation: boolean;
-	evaluatedDecision: RebacEvaluatedDecision;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	degradedFallbackUsed: boolean;
+interface PolicyRow extends Record<string,unknown>{
+	id:string;
+	tenant_id:string;
+	status:string;
+	version:number;
+	payload_json:RebacPolicyPayload;
 }
-
-export interface RebacPrincipal {
-	tenantId: string;
-	actorId: string;
-}
-
-export interface RemoteRebacCheckInput {
-	resourceType: string;
-	resourceId: string;
-	relation: string;
-	subjectId: string;
-	zedToken?: string;
-}
-
-export type RemoteRebacCheckFn = (input: RemoteRebacCheckInput) => Promise<boolean>;
-
-export interface AuthzedRebacServiceOptions {
-	repo: PostgresBatch2FeatureRepository<RebacPolicyPayload>;
-	ledger: PostgresUsageLedgerRepository;
-	circuitBreaker?: SlidingWindowCircuitBreaker;
-	remoteCheckFn?: RemoteRebacCheckFn;
-}
-
-export class RebacPolicyError extends Error {
-	readonly statusCode: number;
-	readonly code: string;
-
-	constructor(message: string, statusCode = 400, code = 'REBAC_POLICY_ERROR') {
-		super(message);
-		this.name = 'RebacPolicyError';
-		this.statusCode = statusCode;
-		this.code = code;
+export class RebacPolicyError extends Error{
+	constructor(message:string,readonly statusCode=400,readonly code='REBAC_POLICY_ERROR'){
+		super(message);this.name='RebacPolicyError';
 	}
 }
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_reliability_incidents_f09');
+const checksum=(value:unknown)=>createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
 
-function assertNonEmptyString(value: string, fieldName: string, code: string): string {
-	const trimmed = value.trim();
-	if (trimmed.length === 0) {
-		throw new RebacPolicyError(`${fieldName} is required.`, 400, code);
-	}
-	return trimmed;
+function dto(row:PolicyRow){
+	return {id:row.id,version:row.version,status:row.status,policy:{...row.payload_json}};
+}
+async function byId(db:SqlQueryExecutor,tenantId:string,id:string,lock=false){
+	const result=await db.query<PolicyRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)}
+		WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[tenantId,id]);
+	return result.rows[0]??null;
+}
+async function byTarget(db:SqlQueryExecutor,p:RebacPrincipal,target:RebacTarget){
+	const result=await db.query<PolicyRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)}
+		WHERE tenant_id=$1 AND resource_type=$2 AND resource_id=$3 AND relation=$4 AND subject_id=$5`,
+		[p.tenantId,target.resourceType,target.resourceId,target.relation,p.actorId]);
+	return result.rows[0]??null;
+}
+async function recordMutation(db:SqlQueryExecutor,p:RebacPrincipal,row:PolicyRow,action:string){
+	await new PostgresUsageLedgerRepository(db).append({...p,featureId:'R03-F09',entityId:row.id,action,latencyMs:0});
+	await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f09:'+row.id+':'+row.version,
+		topic:'com.kestrel.r03.r22_authzed_rebac_tenant_isolation.v1',
+		payload:{policyId:row.id,version:row.version,effect:row.payload_json.effect,resourceType:row.payload_json.resourceType,
+			resourceId:row.payload_json.resourceId,relation:row.payload_json.relation,subjectId:row.payload_json.subjectId}});
 }
 
-function deriveDeterministicZedToken(seed: Record<string, unknown>): string {
-	return sha256Canonical(seed).slice(0, ZED_TOKEN_HEX_LENGTH);
-}
+/** Local restrictions are not grants in SpiceDB. An allow is possible only
+ * if both local restriction and fresh authoritative fully-consistent remote
+ * decision permit the authenticated actor. No synthetic ZedToken or fallback allow. */
+export class AuthzedRebacService{
+	constructor(
+		private readonly db:SqlQueryExecutor,
+		private readonly coordinator:Nrj8nMutationCoordinator,
+		private readonly canManage:RebacPolicyAuthorizer,
+		private readonly remote:RemoteRebacCheckFn|null,
+	){}
 
-function effectToDecision(effect: RebacPolicyEffect): RebacEvaluatedDecision {
-	return effect === 'allow' ? 'ALLOW' : 'DENY';
-}
-
-export class AuthzedRebacService {
-	private readonly repo: PostgresBatch2FeatureRepository<RebacPolicyPayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly remoteCheckFn?: RemoteRebacCheckFn;
-
-	constructor(options: AuthzedRebacServiceOptions) {
-		this.repo = options.repo;
-		this.ledger = options.ledger;
-		this.circuitBreaker = options.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		this.remoteCheckFn = options.remoteCheckFn;
+	private async requireManagement(p:RebacPrincipal,policy:RebacPolicyPayload,action:'create'|'update'|'read'){
+		buildScopedRebacRequest(p,policy);
+		if(!await this.canManage(p,policy,policy.subjectId,action))throw new RebacPolicyError('Policy access denied.',403,'REBAC_POLICY_DENIED');
 	}
 
-	private async evaluateDecision(params: {
-		resourceType: string;
-		resourceId: string;
-		relation: string;
-		subjectId: string;
-		effect: RebacPolicyEffect;
-		zedToken: string;
-		writeOperation: boolean;
-	}): Promise<{ evaluatedDecision: RebacEvaluatedDecision; degradedFallbackUsed: boolean }> {
-		if (!this.remoteCheckFn) {
-			return {
-				evaluatedDecision: effectToDecision(params.effect),
-				degradedFallbackUsed: false,
-			};
-		}
-
-		const remoteCheck = this.remoteCheckFn;
-		try {
-			const cb = await this.circuitBreaker.execute(
-				() =>
-					remoteCheck({
-						resourceType: params.resourceType,
-						resourceId: params.resourceId,
-						relation: params.relation,
-						subjectId: params.subjectId,
-						zedToken: params.zedToken,
-					}),
-				() => (params.writeOperation ? false : params.effect === 'allow'),
-			);
-			const evaluatedDecision: RebacEvaluatedDecision =
-				cb.result && params.effect === 'allow' ? 'ALLOW' : 'DENY';
-			return {
-				evaluatedDecision,
-				degradedFallbackUsed: cb.degradedFallbackUsed,
-			};
-		} catch {
-			// [SES-1] Fail-closed on write operations when remote ReBAC check fails;
-			// fallback to explicit policy record effect on read operations.
-			const evaluatedDecision: RebacEvaluatedDecision = params.writeOperation
-				? 'DENY'
-				: effectToDecision(params.effect);
-			return {
-				evaluatedDecision,
-				degradedFallbackUsed: true,
-			};
-		}
+	async create(p:RebacPrincipal,idempotencyKey:string,raw:unknown){
+		const input=CreateRebacPolicySchema.parse(raw);
+		await this.requireManagement(p,input,'create');
+		return await this.coordinator.execute({...p,operation:'f09.create',idempotencyKey,request:{...input}},async db=>{
+			const id=randomUUID();
+			const state=input.effect==='deny'?'DENIED':'REMOTE_REQUIRED';
+			const result=await db.query<PolicyRow>(
+				`INSERT INTO ${table(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
+				 VALUES($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT(tenant_id,resource_type,resource_id,relation,subject_id) DO NOTHING
+				 RETURNING id,tenant_id,status,version,payload_json`,
+				[id,p.tenantId,id,state,canonicalNrj8nJson(input),checksum({tenantId:p.tenantId,id,version:1,input,state})]);
+			if(!result.rows[0])throw new RebacPolicyError('Policy restriction already exists.',409,'REBAC_POLICY_EXISTS');
+			await recordMutation(db,p,result.rows[0],'rebac_policy_created');
+			return dto(result.rows[0]);
+		});
 	}
 
-	async create(
-		principal: RebacPrincipal,
-		idempotencyKey: string,
-		input: unknown,
-	): Promise<{ record: FeatureStateRow<RebacPolicyPayload>; deduplicated: boolean }> {
-		const tenantId = assertNonEmptyString(principal.tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		const actorId = assertNonEmptyString(principal.actorId, 'Actor ID', 'INVALID_ACTOR_ID');
-		const normalizedKey = assertNonEmptyString(
-			idempotencyKey,
-			'Idempotency key',
-			'INVALID_IDEMPOTENCY_KEY',
-		);
-
-		const parsedResult = CreateRebacPolicySchema.safeParse(input);
-		if (!parsedResult.success) {
-			const summary = parsedResult.error.issues
-				.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-				.join('; ');
-			throw new RebacPolicyError(
-				`Invalid ReBAC policy create payload: ${summary}`,
-				400,
-				'VALIDATION_ERROR',
-			);
-		}
-		const parsed = parsedResult.data;
-
-		const zedToken =
-			parsed.zedToken ??
-			deriveDeterministicZedToken({
-				tenantId,
-				idempotencyKey: normalizedKey,
-				resourceType: parsed.resourceType,
-				resourceId: parsed.resourceId,
-				relation: parsed.relation,
-				subjectId: parsed.subjectId,
-				effect: parsed.effect,
-				writeOperation: parsed.writeOperation,
-			});
-
-		const { evaluatedDecision, degradedFallbackUsed } = await this.evaluateDecision({
-			resourceType: parsed.resourceType,
-			resourceId: parsed.resourceId,
-			relation: parsed.relation,
-			subjectId: parsed.subjectId,
-			effect: parsed.effect,
-			zedToken,
-			writeOperation: parsed.writeOperation,
-		});
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: REBAC_CLOUD_EVENT_TYPE,
-			source: REBAC_CLOUD_EVENT_SOURCE,
-			tenantId,
-			subject: `${parsed.resourceType}:${parsed.resourceId}`,
-			data: {
-				tenantId,
-				actorId,
-				resourceType: parsed.resourceType,
-				resourceId: parsed.resourceId,
-				relation: parsed.relation,
-				subjectId: parsed.subjectId,
-				effect: parsed.effect,
-				zedToken,
-				writeOperation: parsed.writeOperation,
-				evaluatedDecision,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: RebacPolicyPayload = {
-			resourceType: parsed.resourceType,
-			resourceId: parsed.resourceId,
-			relation: parsed.relation,
-			subjectId: parsed.subjectId,
-			effect: parsed.effect,
-			zedToken,
-			writeOperation: parsed.writeOperation,
-			evaluatedDecision,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId,
-			idempotencyKey: normalizedKey,
-			payload,
-		});
-
-		const status = evaluatedDecision === 'ALLOW' ? 'ACTIVE' : 'DENIED';
-		const created = await this.repo.createIdempotent({
-			tenantId,
-			idempotencyKey: normalizedKey,
-			status,
-			payload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: FEATURE_CODE,
-			entityId: created.record.id,
-			action: created.deduplicated ? 'rebac.policy.create.deduplicated' : 'rebac.policy.create',
-			latencyMs: 0,
-		});
-
-		return created;
+	async getById(p:RebacPrincipal,id:string){
+		const row=await byId(this.db,p.tenantId,id);
+		if(!row)return null;
+		await this.requireManagement(p,row.payload_json,'read');
+		return dto(row);
 	}
 
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<RebacPolicyPayload>>> {
-		const normalizedTenantId = assertNonEmptyString(tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		return await this.repo.listByTenant(normalizedTenantId, limit, offset);
+	async update(p:RebacPrincipal,id:string,idempotencyKey:string,raw:unknown){
+		const input=UpdateRebacPolicySchema.parse(raw);
+		const visible=await byId(this.db,p.tenantId,id);
+		if(!visible)return null;
+		await this.requireManagement(p,visible.payload_json,'update');
+		return await this.coordinator.execute({...p,operation:'f09.update',idempotencyKey,request:{id,...input}},async db=>{
+			const row=await byId(db,p.tenantId,id,true);
+			if(!row||row.version!==input.version)throw new RebacPolicyError('Policy version changed.',409,'VERSION_CONFLICT');
+			const payload={...row.payload_json,effect:input.effect};
+			const state=input.effect==='deny'?'DENIED':'REMOTE_REQUIRED';
+			const result=await db.query<PolicyRow>(
+				`UPDATE ${table(db)} SET status=$3,payload_json=$4::jsonb,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
+				 WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json`,
+				[p.tenantId,id,state,canonicalNrj8nJson(payload),checksum({tenantId:p.tenantId,id,version:row.version+1,payload,state}),row.version]);
+			if(!result.rows[0])throw new RebacPolicyError('Policy version changed.',409,'VERSION_CONFLICT');
+			await recordMutation(db,p,result.rows[0],'rebac_policy_updated');
+			return dto(result.rows[0]);
+		});
 	}
 
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<RebacPolicyPayload>> {
-		const normalizedTenantId = assertNonEmptyString(tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		const normalizedId = assertNonEmptyString(id, 'Policy ID', 'INVALID_POLICY_ID');
-
-		const record = await this.repo.findById(normalizedTenantId, normalizedId);
-		if (!record) {
-			throw new RebacPolicyError(`ReBAC policy ${normalizedId} not found.`, 404, 'NOT_FOUND');
-		}
-		return record;
+	/** Explicit restrictive revoke, retaining policy history and deny-by-default. */
+	async remove(p:RebacPrincipal,id:string,idempotencyKey:string,version:number){
+		return await this.update(p,id,idempotencyKey,{version,effect:'deny'});
 	}
 
-	async update(
-		principal: RebacPrincipal,
-		id: string,
-		input: unknown,
-	): Promise<FeatureStateRow<RebacPolicyPayload>> {
-		const tenantId = assertNonEmptyString(principal.tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		const actorId = assertNonEmptyString(principal.actorId, 'Actor ID', 'INVALID_ACTOR_ID');
-		const normalizedId = assertNonEmptyString(id, 'Policy ID', 'INVALID_POLICY_ID');
-
-		const parsedResult = UpdateRebacPolicySchema.safeParse(input);
-		if (!parsedResult.success) {
-			const summary = parsedResult.error.issues
-				.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-				.join('; ');
-			throw new RebacPolicyError(
-				`Invalid ReBAC policy update payload: ${summary}`,
-				400,
-				'VALIDATION_ERROR',
-			);
-		}
-		const parsed = parsedResult.data;
-
-		const existing = await this.repo.findById(tenantId, normalizedId);
-		if (!existing) {
-			throw new RebacPolicyError(`ReBAC policy ${normalizedId} not found.`, 404, 'NOT_FOUND');
-		}
-
-		const nextRelation = parsed.relation ?? existing.payload.relation;
-		const nextZedToken =
-			parsed.zedToken ??
-			deriveDeterministicZedToken({
-				tenantId,
-				policyId: normalizedId,
-				version: parsed.version + 1,
-				resourceType: existing.payload.resourceType,
-				resourceId: existing.payload.resourceId,
-				relation: nextRelation,
-				subjectId: existing.payload.subjectId,
-				effect: parsed.effect,
-			});
-
-		const { evaluatedDecision, degradedFallbackUsed } = await this.evaluateDecision({
-			resourceType: existing.payload.resourceType,
-			resourceId: existing.payload.resourceId,
-			relation: nextRelation,
-			subjectId: existing.payload.subjectId,
-			effect: parsed.effect,
-			zedToken: nextZedToken,
-			writeOperation: existing.payload.writeOperation,
-		});
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: REBAC_CLOUD_EVENT_TYPE,
-			source: REBAC_CLOUD_EVENT_SOURCE,
-			tenantId,
-			subject: `${existing.payload.resourceType}:${existing.payload.resourceId}`,
-			data: {
-				tenantId,
-				actorId,
-				policyId: normalizedId,
-				version: parsed.version + 1,
-				resourceType: existing.payload.resourceType,
-				resourceId: existing.payload.resourceId,
-				relation: nextRelation,
-				subjectId: existing.payload.subjectId,
-				effect: parsed.effect,
-				zedToken: nextZedToken,
-				writeOperation: existing.payload.writeOperation,
-				evaluatedDecision,
-				degradedFallbackUsed,
-			},
-		});
-
-		const updatedPayload: RebacPolicyPayload = {
-			resourceType: existing.payload.resourceType,
-			resourceId: existing.payload.resourceId,
-			relation: nextRelation,
-			subjectId: existing.payload.subjectId,
-			effect: parsed.effect,
-			zedToken: nextZedToken,
-			writeOperation: existing.payload.writeOperation,
-			evaluatedDecision,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical({
-			tenantId,
-			policyId: normalizedId,
-			expectedVersion: parsed.version,
-			payload: updatedPayload,
-		});
-
-		const status = evaluatedDecision === 'ALLOW' ? 'ACTIVE' : 'DENIED';
-
-		let updated: FeatureStateRow<RebacPolicyPayload>;
-		try {
-			updated = await this.repo.updateWithOptimisticLock({
-				tenantId,
-				id: normalizedId,
-				expectedVersion: parsed.version,
-				status,
-				payload: updatedPayload,
-				auditChecksum,
-			});
-		} catch (error: unknown) {
-			if (error instanceof Error && error.name === 'OptimisticLockError') {
-				throw new RebacPolicyError(error.message, 409, 'VERSION_CONFLICT');
+	async check(p:RebacPrincipal,raw:unknown){
+		const target=RebacTargetSchema.parse(raw);
+		buildScopedRebacRequest(p,target);
+		const before=await byTarget(this.db,p,target);
+		let decision=await evaluateRebac(p,target,before?.payload_json.effect??null,this.remote);
+		if(decision.decision==='ALLOW'){
+			const after=await byTarget(this.db,p,target);
+			if(!before||!after||before.id!==after.id||before.version!==after.version||after.payload_json.effect!=='allow'){
+				decision=denyRebac('policy_changed');
 			}
-			throw error;
 		}
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: FEATURE_CODE,
-			entityId: updated.id,
-			action: 'rebac.policy.update',
-			latencyMs: 0,
-		});
-
-		return updated;
-	}
-
-	async remove(principal: RebacPrincipal, id: string): Promise<{ deleted: true; id: string }> {
-		const tenantId = assertNonEmptyString(principal.tenantId, 'Tenant ID', 'INVALID_TENANT_ID');
-		const actorId = assertNonEmptyString(principal.actorId, 'Actor ID', 'INVALID_ACTOR_ID');
-		const normalizedId = assertNonEmptyString(id, 'Policy ID', 'INVALID_POLICY_ID');
-
-		const deleted = await this.repo.deleteById(tenantId, normalizedId);
-		if (!deleted) {
-			throw new RebacPolicyError(`ReBAC policy ${normalizedId} not found.`, 404, 'NOT_FOUND');
+		// Audit is required before releasing a decision. A failed audit throws,
+		// never returns a permissive result.
+		await new PostgresUsageLedgerRepository(this.db).append({...p,featureId:'R03-F09',entityId:before?.id??checksum({tenantId:p.tenantId,target}),
+			action:decision.decision==='ALLOW'?'rebac_allowed':'rebac_denied',latencyMs:0});
+		if(decision.decision==='ALLOW'){
+			const latest=await byTarget(this.db,p,target);
+			if(!before||!latest||latest.version!==before.version||latest.id!==before.id||latest.payload_json.effect!=='allow')return denyRebac('policy_changed');
 		}
-
-		await this.ledger.append({
-			tenantId,
-			actorId,
-			featureId: FEATURE_CODE,
-			entityId: id,
-			action: 'rebac.policy.delete',
-			latencyMs: 0,
-		});
-
-		return { deleted: true, id: normalizedId };
+		return decision;
 	}
 }
+
+export { buildScopedRebacRequest, evaluateRebac, validateRebacReceipt } from './r03-f09-rebac-decision';
+export type { RebacPrincipal,RebacTarget,RemoteRebacCheckFn,RemoteRebacReceipt } from './r03-f09-rebac-decision';

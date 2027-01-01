@@ -39,3 +39,11 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	AuthzedRebacService,
+	buildScopedRebacRequest,
+	type RebacPolicyAuthorizer,
+	type RemoteRebacCheckFn,
+	type RemoteRebacReceipt,
+} from './prod-batch-2/features/r03-f09-authzed-rebac';
