@@ -29,7 +29,7 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 	it('deduplicates event identity, fails closed on ACL/DLP, preserves cursor until both targets acknowledge and handles overlapping delete', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
@@ -75,27 +75,23 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 		// actual source cursors, R22, DLP and verified searchable/deleted providers.
 		const authority: CdcAuthority = {
 			authorizeStream: async (actor, sourceType, stream) =>
-				Promise.resolve(
-					actor.tenantId === tenantId && sourceType === 'postgres_wal' && stream === 'stream',
-				),
+				actor.tenantId === tenantId && sourceType === 'postgres_wal' && stream === 'stream',
 			resolveAcls: async (_actor, _source, _stream, records) =>
-				Promise.resolve(
-					records.map((record) => ({
-						eventId: record.eventId,
-						documentId: record.documentId,
-						aclVersion: aclChanged ? 'policy-new' : 'policy-old',
-						tags: ['project:one', 'team:reader'],
-					})),
-				),
+				records.map((record) => ({
+					eventId: record.eventId,
+					documentId: record.documentId,
+					aclVersion: aclChanged ? 'policy-new' : 'policy-old',
+					tags: ['project:one', 'team:reader'],
+				})),
 		};
 		const loader: CdcSourceLoader = async (_actor, requested) =>
-			Promise.resolve({
+			({
 				...requested,
 				flushReason: 'idle',
 				records: requested.fromCursor === '0/1' ? [upsert] : [upsert, deletion],
 			});
 		const fullButSmall: CdcSourceLoader = async (_actor, requested) =>
-			Promise.resolve({ ...requested, flushReason: 'full', records: [upsert] });
+			({ ...requested, flushReason: 'full', records: [upsert] });
 		await expect(
 			captureCdcBatchTransaction(
 				coordinator,
@@ -161,19 +157,19 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 			const loaderContent: CdcContentLoader = async (request) => {
 				expect(request.contentRef).toBe('ref-a');
 				expect(request.contentDigest).toBe(cdcTextDigest(text));
-				return Promise.resolve(text);
+				return text;
 			};
 			const dlp: CdcDlpAdapter = async (request) => {
 				expect(request.text).toBe(text);
 				const cleaned = 'email: [REDACTED] token [REDACTED]';
-				return Promise.resolve({
+				return {
 					safe: dlpAllowed,
 					policyVersion: 'trusted-dlp-v1',
 					inputDigest: cdcTextDigest(text),
 					outputDigest: cdcTextDigest(cleaned),
 					text: cleaned,
 					redactedCount: 2,
-				});
+				};
 			};
 			const called: Array<{ target: string; operation: string; order: number }> = [];
 			const operationIds = new Map<string, string>();
@@ -193,7 +189,7 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 					operation: request.operation,
 					order: request.sourceOrder,
 				});
-				return Promise.resolve({
+				return {
 					operationId: request.operationId,
 					eventId: request.eventId,
 					documentId: called.length === 1 ? 'wrong-document' : request.documentId,
@@ -202,7 +198,7 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 					providerReceiptId: `ack:${request.eventId}:${request.target}`,
 					indexState: request.operation === 'upsert' ? 'searchable' : 'deleted',
 					redactedDigest: request.redactedDigest,
-				});
+				};
 			};
 			await new PostgresNrj8nOutbox(db).enqueue({
 				tenantId,
@@ -313,7 +309,7 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 	it('persists a real 500-document full page instead of trusting a sample count', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
@@ -343,21 +339,17 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 		}));
 		const authority: CdcAuthority = {
 			authorizeStream: async (actor, sourceType, stream) =>
-				Promise.resolve(
-					actor.tenantId === tenantId && sourceType === 'git' && stream === 'bulk-stream',
-				),
+				actor.tenantId === tenantId && sourceType === 'git' && stream === 'bulk-stream',
 			resolveAcls: async (_actor, _source, _stream, docs) =>
-				Promise.resolve(
-					docs.map((doc) => ({
-						eventId: doc.eventId,
-						documentId: doc.documentId,
-						aclVersion: 'policy-v1',
-						tags: ['team:bulk'],
-					})),
-				),
+				docs.map((doc) => ({
+					eventId: doc.eventId,
+					documentId: doc.documentId,
+					aclVersion: 'policy-v1',
+					tags: ['team:bulk'],
+				})),
 		};
 		const loader: CdcSourceLoader = async (_actor, request) =>
-			Promise.resolve({ ...request, flushReason: 'full', records });
+			({ ...request, flushReason: 'full', records });
 		const captured = await captureCdcBatchTransaction(
 			coordinator,
 			principal,
