@@ -38,20 +38,52 @@ describe('R03-F57 (dlq-triage) isolated branch verification', () => {
 });
 
 describe('F57 real failed-execution identity and plan validation', () => {
-	const capture = { workflowId:'workflow',eventId:'failure',errorCode:'503',rootCauseCategory:'upstream_5xx',
-		payloadRef:'execution-ref',payloadChecksum:'a'.repeat(64) };
+	const capture = {
+		workflowId: 'workflow',
+		eventId: 'failure',
+		errorCode: '503',
+		rootCauseCategory: 'upstream_5xx',
+		payloadRef: 'execution-ref',
+		payloadChecksum: 'a'.repeat(64),
+	};
 	it('requires a real immutable payload reference and rejects fabricated aggregate counts', () => {
 		expect(FeatureModule.CreateDlqBucketSchema.safeParse(capture).success).toBe(true);
-		expect(FeatureModule.CreateDlqBucketSchema.safeParse({...capture,failedEventCount:10000}).success).toBe(false);
-		expect(FeatureModule.CreateDlqBucketSchema.safeParse({...capture,payloadChecksum:'bogus'}).success).toBe(false);
-		expect(FeatureModule.CreateDlqBucketSchema.safeParse({...capture,samplePayloadJson:'{"secret":"value"}'}).success).toBe(false);
+		expect(
+			FeatureModule.CreateDlqBucketSchema.safeParse({ ...capture, failedEventCount: 10000 })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.CreateDlqBucketSchema.safeParse({ ...capture, payloadChecksum: 'bogus' })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.CreateDlqBucketSchema.safeParse({
+				...capture,
+				samplePayloadJson: '{"secret":"value"}',
+			}).success,
+		).toBe(false);
 	});
 	it('requires versioned digest-bound replay instead of accepting a raw patch or status', () => {
-		const replay = {action:'patch_and_bulk_replay',version:1,replayRps:20,planDigest:'b'.repeat(64)};
+		const replay = {
+			action: 'patch_and_bulk_replay',
+			version: 1,
+			replayRps: 20,
+			planDigest: 'b'.repeat(64),
+		};
 		expect(FeatureModule.UpdateDlqBucketSchema.safeParse(replay).success).toBe(true);
-		expect(FeatureModule.UpdateDlqBucketSchema.safeParse({...replay,planDigest:undefined}).success).toBe(false);
-		expect(FeatureModule.UpdateDlqBucketSchema.safeParse({...replay,replayRps:1001}).success).toBe(false);
-		expect(FeatureModule.UpdateDlqBucketSchema.safeParse({...replay,patchedPayloadJson:'{}'}).success).toBe(false);
-		expect(FeatureModule.UpdateDlqBucketSchema.safeParse({...replay,replayedEventCount:10000}).success).toBe(false);
+		expect(
+			FeatureModule.UpdateDlqBucketSchema.safeParse({ ...replay, planDigest: undefined }).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateDlqBucketSchema.safeParse({ ...replay, replayRps: 1001 }).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateDlqBucketSchema.safeParse({ ...replay, patchedPayloadJson: '{}' })
+				.success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateDlqBucketSchema.safeParse({ ...replay, replayedEventCount: 10000 })
+				.success,
+		).toBe(false);
 	});
 });

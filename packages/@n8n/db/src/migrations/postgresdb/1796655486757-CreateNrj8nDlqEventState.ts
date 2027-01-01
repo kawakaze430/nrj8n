@@ -28,7 +28,9 @@ export class CreateNrj8nDlqEventState1796655486757 implements ReversibleMigratio
 				payload->>'bucketStatus' IN ('open','replay_pending','replayed','quarantined','resolved') AND
 				(payload->>'bucketStatus' NOT IN ('resolved','replayed') OR (payload->>'pendingEventCount')::bigint=0))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f57_bucket_recent')} ON ${bucket} (tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f57_bucket_recent')} ON ${bucket} (tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${event} (
 			id TEXT PRIMARY KEY,
 			tenant_id TEXT NOT NULL,
@@ -52,7 +54,9 @@ export class CreateNrj8nDlqEventState1796655486757 implements ReversibleMigratio
 			CHECK (state <> 'captured' OR (attempts=0 AND patch_ref IS NULL)),
 			CHECK (state <> 'replayed' OR attempts > 0)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f57_event_bucket_state')} ON ${event} (tenant_id,bucket_id,state,event_id)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f57_event_bucket_state')} ON ${event} (tenant_id,bucket_id,state,event_id)`,
+		);
 		const itemGuard = escape.functionName('nrj8n_f57_event_guard');
 		await runQuery(`CREATE FUNCTION ${itemGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -94,9 +98,12 @@ export class CreateNrj8nDlqEventState1796655486757 implements ReversibleMigratio
 	async down({ escape, runQuery }: MigrationContext) {
 		const bucket = escape.tableName('nrj8n_dlq_error_triage_f57');
 		const event = escape.tableName('nrj8n_dlq_events_f57');
-		const rows = await runQuery<Array<{ has_data: boolean }>>(`SELECT EXISTS(SELECT 1 FROM ${bucket}) OR EXISTS(SELECT 1 FROM ${event}) AS has_data`);
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${bucket}) OR EXISTS(SELECT 1 FROM ${event}) AS has_data`,
+		);
 		const data: unknown = rows[0]?.has_data;
-		if (typeof data !== 'boolean' || data) throw new Error('DLQ rollback blocked: preserve failed-execution history first.');
+		if (typeof data !== 'boolean' || data)
+			throw new Error('DLQ rollback blocked: preserve failed-execution history first.');
 		await runQuery(`DROP TABLE ${event}`);
 		await runQuery(`DROP TABLE ${bucket}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f57_event_guard')}()`);
