@@ -27,9 +27,9 @@ describe('F09 tenant ReBAC policy restrictions and fail-closed remote check', ()
 		const target = { resourceType: 'workflow', resourceId: 'workflow-a', relation: 'read' };
 		const authorize: RebacPolicyAuthorizer = async (p, t, subject) =>
 			p.tenantId === tenantId &&
-				p.actorId === 'admin' &&
-				t.resourceId === target.resourceId &&
-				subject === actor.actorId;
+			p.actorId === 'admin' &&
+			t.resourceId === target.resourceId &&
+			subject === actor.actorId;
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
