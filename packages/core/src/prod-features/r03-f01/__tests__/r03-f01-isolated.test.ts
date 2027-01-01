@@ -60,13 +60,13 @@ function setup(dispatch?: (order: readonly string[], context: unknown) => Promis
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
-		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
+		rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const previous = rows.get(id);
-		if (previous) return Promise.resolve({ record: previous, deduplicated: true });
+		if (previous) return { record: previous, deduplicated: true };
 		const record: Row = {
 			...params,
 			id,
@@ -75,31 +75,31 @@ function setup(dispatch?: (order: readonly string[], context: unknown) => Promis
 			updatedAt: '2027-01-01T00:00:00.000Z',
 		};
 		rows.set(id, record);
-		return Promise.resolve({ record, deduplicated: false });
+		return { record, deduplicated: false };
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
-		return Promise.resolve(row?.tenantId === tenantId ? row : null);
+		return row?.tenantId === tenantId ? row : null;
 	});
-	repo.updateWithOptimisticLock.mockImplementation((params) => {
+	repo.updateWithOptimisticLock.mockImplementation(async (params) => {
 		const existing = rows.get(params.id);
 		if (
 			!existing ||
 			existing.tenantId !== params.tenantId ||
 			existing.version !== params.expectedVersion
 		) {
-			return Promise.reject(new Error('VERSION_CONFLICT'));
+			throw new Error('VERSION_CONFLICT');
 		}
 		const updated = { ...existing, ...params, version: existing.version + 1 };
 		rows.set(params.id, updated);
-		return Promise.resolve(updated);
+		return updated;
 	});
-	repo.deleteVersioned.mockImplementation((tenantId, id, version) => {
+	repo.deleteVersioned.mockImplementation(async (tenantId, id, version) => {
 		const row = rows.get(id);
 		if (!row || row.tenantId !== tenantId || row.version !== version) {
-			return Promise.resolve(false);
+			return false;
 		}
-		return Promise.resolve(rows.delete(id));
+		return rows.delete(id);
 	});
 	const service = new FeatureModule.DurableDagWorkflowService({
 		repo,

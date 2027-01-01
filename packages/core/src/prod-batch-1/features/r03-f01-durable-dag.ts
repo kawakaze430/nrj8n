@@ -377,7 +377,7 @@ export class DurableDagWorkflowService {
 		return JSON.parse(raw) as Record<string, unknown>;
 	}
 
-	decryptDefinition(record: FeatureStateRow<DurableDagPayload>): z.infer<typeof DagNodeSchema>[] {
+	decryptDefinition(record: FeatureStateRow<DurableDagPayload>): Array<z.infer<typeof DagNodeSchema>> {
 		const raw = aes256GcmDecrypt(
 			record.payload.encryptedDefinition,
 			this.scopedKey(record.tenantId, record.idempotencyKey, 'definition'),
