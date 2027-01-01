@@ -18,7 +18,7 @@ describe('NRJ8N F16 registered PostgreSQL contract registry', () => {
 		const dataSource = Container.get(DataSource);
 		if (dataSource.options.type !== 'postgres') {
 			// This registry is PostgreSQL-only. The required real PostgreSQL job runs this file.
-			expect(dataSource.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(dataSource.options.type);
 			return;
 		}
 		const [project, otherProject] = await Promise.all([createTeamProject(), createTeamProject()]);
