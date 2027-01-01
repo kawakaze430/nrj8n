@@ -47,7 +47,7 @@ const checksum=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJson(v)).d
 const dayNow=()=>new Date().toISOString().slice(0,10);
 function sqlDay(day:string|Date){return day instanceof Date?day.toISOString().slice(0,10):day.slice(0,10);}
 function counters(r:ExecutionRow):BreakerCounters{return {steps:r.steps,spentMicros:Number(r.spent_micros),reservedMicros:Number(r.reserved_micros),usedTokens:Number(r.used_tokens),reservedTokens:Number(r.reserved_tokens)};}
-function dto(r:ExecutionRow){return {id:r.id,executionId:r.payload_json.executionId,status:r.status,version:r.version,deadlineAtMs:Number(r.deadline_at_ms),counters:counters(r),
+function dto(r:ExecutionRow){return {id:r.id,executionId:r.payload_json.executionId,status:r.status,version:r.version,deadlineAtMs:Number(r.deadline_at_ms),counters:{...counters(r)},
 	tripId:r.trip_id,haltReason:r.halt_reason,haltReceipt:r.halt_receipt_json?{...r.halt_receipt_json}:null};}
 async function find(db:SqlQueryExecutor,p:Principal,id:string,lock=false){
 	const res=await db.query<ExecutionRow>(`SELECT * FROM ${executions(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id]);
