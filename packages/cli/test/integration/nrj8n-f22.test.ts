@@ -31,16 +31,14 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 			owner = members[0];
 		const documentId = 'workflow-fixture';
 		const authorize: CrdtAuthorizer = async (p, doc, action) =>
-			Promise.resolve(
-				doc === documentId &&
-					members.some(
-						(m) =>
-							m.tenantId === p.tenantId && m.actorId === p.actorId && m.clientId === p.clientId,
-					) &&
-					(!['create', 'manage'].includes(action) || p.actorId === owner.actorId),
-			);
+			doc === documentId &&
+			members.some(
+				(m) =>
+					m.tenantId === p.tenantId && m.actorId === p.actorId && m.clientId === p.clientId,
+			) &&
+			(!['create', 'manage'].includes(action) || p.actorId === owner.actorId);
 		const content: CrdtContentValidator = async (_p, _doc, op) =>
-			Promise.resolve(!JSON.stringify(op.value).includes('SECRET'));
+			!JSON.stringify(op.value).includes('SECRET');
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
@@ -61,10 +59,7 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 		});
 		const service = new CrdtPresenceService(db, coordinator, authorize, content);
 		const created = await Promise.all(
-			Array.from(
-				{ length: 3 },
-				async () => await service.create(owner, 'create', { documentId }),
-			),
+			Array.from({ length: 3 }, async () => await service.create(owner, 'create', { documentId })),
 		);
 		expect(created.filter((r) => !r.deduplicated)).toHaveLength(1);
 		const id = created[0].result.id;
@@ -101,16 +96,14 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 		const page = await service.readOperations(owner, id, 1, 100);
 		expect(page?.operations).toHaveLength(25);
 		expect(new Set(page?.operations.map((op) => op.revision)).size).toBe(25);
-		expect((await service.apply(owner, id, 'edit', op(1, {}, 'value-0')))?.deduplicated).toBe(
-			true,
-		);
+		expect((await service.apply(owner, id, 'edit', op(1, {}, 'value-0')))?.deduplicated).toBe(true);
 		expect(
 			(await service.apply(owner, id, 'another-key', op(1, {}, 'value-0')))?.result
 				.operationDeduplicated,
 		).toBe(true);
-		await expect(
-			service.apply(owner, id, 'changed', op(1, {}, 'different')),
-		).rejects.toMatchObject({ code: 'CRDT_OPERATION_CONFLICT' });
+		await expect(service.apply(owner, id, 'changed', op(1, {}, 'different'))).rejects.toMatchObject(
+			{ code: 'CRDT_OPERATION_CONFLICT' },
+		);
 		await service.apply(owner, id, 'resolve', op(2, snapshot.vector, 'resolved'));
 		const resolved = await service.getById(owner, id);
 		if (!resolved) throw new Error('Missing resolved snapshot');
@@ -127,9 +120,7 @@ describe('F22 live PostgreSQL causal operation journal and presence', () => {
 			),
 		).rejects.toMatchObject({ code: 'CRDT_CAUSAL_CONFLICT' });
 		const heartbeats = await Promise.all(
-			members.map(
-				async (p, i) => await service.heartbeat(p, id, { x: i, y: i, nodeId: 'node-a' }),
-			),
+			members.map(async (p, i) => await service.heartbeat(p, id, { x: i, y: i, nodeId: 'node-a' })),
 		);
 		expect(heartbeats.every(Boolean)).toBe(true);
 		expect(await service.presence(owner, id)).toHaveLength(25);
