@@ -81,8 +81,23 @@ export function validateGroundedInference(
 	};
 }
 
-function escapeRegExp(literal: string): string {
-	return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Locate literal validated ASCII keys without constructing a dynamic regular expression.
+ * ASCII folding preserves UTF-16 source offsets even for non-ASCII prompt text. */
+function literalFieldMatch(prompt: string, folded: string, key: string) {
+	const needle = key.toLowerCase();
+	const suffix = /["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|((?!["'])[^\r\n,;}\]]+))/y;
+	let offset = 0;
+	while (offset < prompt.length) {
+		const index = folded.indexOf(needle, offset);
+		if (index < 0) return null;
+		offset = index + 1;
+		const start = index > 0 && /["']/.test(prompt[index - 1]) ? index - 1 : index;
+		if (start !== 0 && !/[\s,{;(\[]/.test(prompt[start - 1])) continue;
+		suffix.lastIndex = index + key.length;
+		const match = suffix.exec(prompt);
+		if (match) return match;
+	}
+	return null;
 }
 
 /** Bounded deterministic fallback. No score is invented for missing evidence. */
@@ -93,13 +108,9 @@ export function heuristicStructuredExtract(
 	validateExtractionScope(prompt, keys);
 	const fields: Record<string, string> = {};
 	const spans: AgentSourceSpan[] = [];
+	const folded = prompt.replace(/[A-Z]/g, (value) => value.toLowerCase());
 	for (const key of keys) {
-		const escaped = escapeRegExp(key);
-		const pattern = new RegExp(
-			`(?:^|[\\s,{;(\\[])(?:["']?${escaped}["']?[ \\t]*[:=][ \\t]*)(?:"([^"\\r\\n]*)"|'([^'\\r\\n]*)'|((?!["'])[^\\r\\n,;}\\]]+))`,
-			'i',
-		);
-		const match = pattern.exec(prompt);
+		const match = literalFieldMatch(prompt, folded, key);
 		if (!match) continue;
 		const quoted = match[1] ?? match[2];
 		const unquoted = match[3];

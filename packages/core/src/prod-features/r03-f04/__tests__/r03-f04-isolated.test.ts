@@ -63,6 +63,13 @@ describe('F04 exact grounding, encryption and strict request rules', () => {
 		expect(heuristicStructuredExtract('a: "unclosed', ['a']).fields).toEqual({});
 		expect(heuristicStructuredExtract('no evidence', ['city']).confidence).toBe(0);
 	});
+	it('matches literal punctuation and preserves offsets after non-ASCII text', () => {
+		const prompt = 'İ 🤖 fooXbar: fake, "Foo.Bar": "exact"; key-1= 7; key-10: 8';
+		const result = heuristicStructuredExtract(prompt, ['foo.bar', 'key-1', 'key-10']);
+		expect(result.fields).toEqual({ 'foo.bar': 'exact', 'key-1': '7', 'key-10': '8' });
+		for (const span of result.spans)
+			expect(prompt.slice(span.start, span.end)).toBe(result.fields[span.key]);
+	});
 	it('rejects hallucinations, output schema violations and prototype keys', () => {
 		expect(() =>
 			validateGroundedInference('city: Delhi', ['city'], {
