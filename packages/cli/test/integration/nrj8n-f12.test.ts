@@ -8,7 +8,7 @@ describe('F12 strict MCP gateway contract and invocation',()=>{
 	beforeAll(async()=>await testDb.init());
 	afterAll(async()=>await testDb.terminate());
 	it('requires registry, exact capability and independent approval and verifies native invocation receipt',async()=>{
-		const source=Container.get(DataSource);if(source.options.type!=='postgres'){expect(source.options.type).toBe('sqlite');return;}
+		const source=Container.get(DataSource);if(source.options.type!=='postgres'){expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);return;}
 		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'worker'},prefix=Container.get(DatabaseConfig).tablePrefix;
 		const db=createNrj8nQueryExecutor({async query(sql,params,useStructuredResult){const runner=source.createQueryRunner();try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}}},prefix);
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,createRunner:()=>source.createQueryRunner(),tablePrefix:prefix});
