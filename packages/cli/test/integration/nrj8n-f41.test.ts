@@ -9,7 +9,7 @@ describe('F41 actual durable execution journal',()=>{
 	beforeAll(async()=>await testDb.init());
 	afterAll(async()=>await testDb.terminate());
 	it('recovers fifteen steps after lost effect receipt and HITL pause without replaying prior mutations',async()=>{
-		const source=Container.get(DataSource);if(source.options.type!=='postgres'){expect(source.options.type).toBe('sqlite');return;}
+		const source=Container.get(DataSource);if(source.options.type!=='postgres'){expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);return;}
 		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'worker'},replacement={tenantId,actorId:'replacement'};
 		const prefix=Container.get(DatabaseConfig).tablePrefix;
 		const db=createNrj8nQueryExecutor({async query(sql,params,useStructuredResult){const runner=source.createQueryRunner();try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}}},prefix);
