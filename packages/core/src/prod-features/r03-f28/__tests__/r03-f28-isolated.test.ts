@@ -97,10 +97,15 @@ describe('F28 bounded graph fallback and real adapter contract', () => {
 		).toBe(false);
 		const scope = { namespace: 'graph', seedEntityId: 'a', entities, edges };
 		const principal = { tenantId: 'tenant', actorId: 'actor' };
-		const authorize = () => Promise.resolve(true);
+		const authorize = async () => true;
 		await expect(
-			FeatureModule.queryAuthorizedR42Graph(principal, scope, 2, 'key', authorize, () =>
-				Promise.resolve({
+			FeatureModule.queryAuthorizedR42Graph(
+				principal,
+				scope,
+				2,
+				'key',
+				authorize,
+				async () => ({
 					tenantId: 'other',
 					graphNamespace: 'graph',
 					seedEntityId: 'a',
@@ -115,14 +120,13 @@ describe('F28 bounded graph fallback and real adapter contract', () => {
 			2,
 			'key',
 			authorize,
-			() =>
-				Promise.resolve({
-					tenantId: 'tenant',
-					graphNamespace: 'graph',
-					seedEntityId: 'a',
-					entities,
-					edges,
-				}),
+			async () => ({
+				tenantId: 'tenant',
+				graphNamespace: 'graph',
+				seedEntityId: 'a',
+				entities,
+				edges,
+			}),
 		);
 		expect(value).toMatchObject({
 			queryMode: 'hybrid-multi-hop',
