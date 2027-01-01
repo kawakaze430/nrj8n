@@ -751,7 +751,10 @@ export class FairShareQueueService {
 			queued: counts.rows[0]?.queued_count ?? 0,
 			inFlight: counts.rows[0]?.inflight_count ?? 0,
 			sampleCount: Number(metrics.rows[0]?.sample_count ?? 0),
-			p99QueueWaitMs: (metrics.rows[0]?.p99_ms === null || metrics.rows[0]?.p99_ms === undefined) ? null : Number(metrics.rows[0].p99_ms),
+			p99QueueWaitMs:
+				metrics.rows[0]?.p99_ms === null || metrics.rows[0]?.p99_ms === undefined
+					? null
+					: Number(metrics.rows[0].p99_ms),
 		};
 	}
 }

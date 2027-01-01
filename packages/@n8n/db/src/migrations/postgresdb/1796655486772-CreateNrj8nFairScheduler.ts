@@ -90,7 +90,7 @@ export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigratio
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${pools}) OR EXISTS(SELECT 1 FROM ${jobs}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Fair scheduler rollback blocked: preserve job and lease history.');
 		await runQuery(`ALTER TABLE ${jobs} DROP CONSTRAINT nrj8n_f72_job_current_lease_fk`);
 		await runQuery(`DROP TABLE ${leases}`);

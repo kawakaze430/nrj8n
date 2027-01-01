@@ -106,33 +106,43 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 						}
 					: null,
 			);
-		const receipt: FairReceiptProvider = async (_p, job, receiptId) =>
-			Promise.resolve({
+		const receipts = new Map<string, NonNullable<Awaited<ReturnType<FairReceiptProvider>>>>();
+		let changedReceipt = false;
+		const receipt: FairReceiptProvider = async (_p, job, receiptId) => {
+			const previous = receipts.get(receiptId);
+			if (previous) return changedReceipt ? { ...previous, outcome: 'failed' as const } : previous;
+			const created = {
 				tenantId: job.tenantId,
 				jobId: job.jobId,
 				executionId: job.executionId,
 				poolId: job.poolId,
 				leaseId: job.leaseId,
 				receiptId,
-				outcome: 'completed',
+				outcome: 'completed' as const,
 				finishedAtMs: Date.now(),
-			});
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
-				const queryRunner = source.createQueryRunner();
-				try {
-					return await queryRunner.query(sql, params, useStructuredResult);
-				} finally {
-					await queryRunner.release();
-				}
+			};
+			receipts.set(receiptId, created);
+			return created;
+		};
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
 			},
-		}, prefix);
+			prefix,
+		);
 		{
 			const coordinator = new Nrj8nMutationCoordinator({
-					databaseType: source.options.type,
-					createRunner: () => source.createQueryRunner(),
-					tablePrefix: prefix,
-				});
+				databaseType: source.options.type,
+				createRunner: () => source.createQueryRunner(),
+				tablePrefix: prefix,
+			});
 			const service = new FairShareQueueService(
 				db,
 				coordinator,
@@ -261,6 +271,9 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 					)
 				)?.deduplicated,
 			).toBe(true);
+			changedReceipt = true;
+			await expect(service.complete(platform, interactive.poolId, interactiveLease.leaseId, 'receipt', 'complete')).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+			changedReceipt = false;
 			expect(await service.observedQueueStats(b, interactiveJob.result.id)).toMatchObject({
 				queued: 0,
 				inFlight: 0,
