@@ -84,14 +84,16 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 					tags: ['project:one', 'team:reader'],
 				})),
 		};
-		const loader: CdcSourceLoader = async (_actor, requested) =>
-			({
-				...requested,
-				flushReason: 'idle',
-				records: requested.fromCursor === '0/1' ? [upsert] : [upsert, deletion],
-			});
-		const fullButSmall: CdcSourceLoader = async (_actor, requested) =>
-			({ ...requested, flushReason: 'full', records: [upsert] });
+		const loader: CdcSourceLoader = async (_actor, requested) => ({
+			...requested,
+			flushReason: 'idle',
+			records: requested.fromCursor === '0/1' ? [upsert] : [upsert, deletion],
+		});
+		const fullButSmall: CdcSourceLoader = async (_actor, requested) => ({
+			...requested,
+			flushReason: 'full',
+			records: [upsert],
+		});
 		await expect(
 			captureCdcBatchTransaction(
 				coordinator,
@@ -348,8 +350,11 @@ describe('F52 actual durable CDC capture, ACL and receipt-based indexing', () =>
 					tags: ['team:bulk'],
 				})),
 		};
-		const loader: CdcSourceLoader = async (_actor, request) =>
-			({ ...request, flushReason: 'full', records });
+		const loader: CdcSourceLoader = async (_actor, request) => ({
+			...request,
+			flushReason: 'full',
+			records,
+		});
 		const captured = await captureCdcBatchTransaction(
 			coordinator,
 			principal,
