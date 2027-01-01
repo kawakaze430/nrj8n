@@ -183,7 +183,10 @@ describe('F11 canonical signed usage and receipt-bound export', () => {
 		]);
 		const table = '"' + (prefix + 'nrj8n_telemetry_metering_f11').replace(/"/g, '""') + '"';
 		await expect(
-			db.query(`UPDATE ${table} SET payload_json=jsonb_set(payload_json,'{units}','999'::jsonb),version=version+1 WHERE tenant_id=$1 AND id=$2`, [tenantId, id]),
+			db.query(
+				`UPDATE ${table} SET payload_json=jsonb_set(payload_json,'{units}','999'::jsonb),version=version+1 WHERE tenant_id=$1 AND id=$2`,
+				[tenantId, id],
+			),
 		).rejects.toThrow('Invalid usage evidence transition');
 		await expect(
 			db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`, [tenantId, id]),
