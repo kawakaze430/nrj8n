@@ -19,18 +19,28 @@ describe('F07 encrypted credential lifecycle and tenant isolation',()=>{
 		if(source.options.type!=='postgres'){expect(source.options.type).toBe('sqlite');return;}
 		const prefix=Container.get(DatabaseConfig).tablePrefix;
 		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'worker'};
-		const authorize:VaultAuthorizer=(p,provider,_id,action)=>Promise.resolve(p.tenantId===tenantId&&provider==='oauth'&&
+		const authorize:VaultAuthorizer=async(p,provider,_id,action)=>Promise.resolve(p.tenantId===tenantId&&provider==='oauth'&&
 			(p.actorId==='owner'?action!=='use':p.actorId==='worker'&&action==='use'));
 		const firstKey={id:'key-v1',key:randomBytes(32)},secondKey={id:'key-v2',key:randomBytes(32)};
 		let activeKey=firstKey,available=true;
 		const keys:VaultKeyProvider={
-			activeKey:(tenant)=>tenant===tenantId&&available?Promise.resolve(activeKey):Promise.reject(new Error('key provider unavailable')),
-			resolveKey:(tenant,id)=>Promise.resolve(tenant===tenantId&&available?(id===firstKey.id?firstKey:id===secondKey.id?secondKey:null):null),
+			activeKey:async(tenant)=>tenant===tenantId&&available?Promise.resolve(activeKey):Promise.reject(new Error('key provider unavailable')),
+			resolveKey:async(tenant,id)=>Promise.resolve(tenant===tenantId&&available?(id===firstKey.id?firstKey:id===secondKey.id?secondKey:null):null),
 		};
-		const runner=source.createQueryRunner();
-		await runner.connect();
-		try{
-			const db=createNrj8nQueryExecutor(runner,prefix);
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params, useStructuredResult) {
+					const queryRunner = source.createQueryRunner();
+					try {
+						return await queryRunner.query(sql, params, useStructuredResult);
+					} finally {
+						await queryRunner.release();
+					}
+				},
+			},
+			prefix,
+		);
+		{
 			const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,createRunner:()=>source.createQueryRunner(),tablePrefix:prefix});
 			const service=new CredentialVaultService(db,coordinator,authorize,keys,randomBytes(32));
 			const input={credentialName:'test OAuth',provider:'oauth',secretValue:'private-credential-fixture-1',oauthScopes:['read']};
@@ -74,6 +84,6 @@ describe('F07 encrypted credential lifecycle and tenant isolation',()=>{
 			await expect(service.resolveSecretForWorker(worker,id)).rejects.toMatchObject({code:'VAULT_UNAVAILABLE'});
 			await expect(service.update(owner,id,'resurrect',{...rotation,version:3})).rejects.toMatchObject({code:'VAULT_REVOKED'});
 			await expect(db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`,[tenantId,id])).rejects.toThrow('Credential revocation history cannot be deleted');
-		}finally{await runner.release();}
+		}
 	});
 });

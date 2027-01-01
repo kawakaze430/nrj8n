@@ -35,7 +35,7 @@ export class CreateNrj8nVaultCredentials1796655486707 implements ReversibleMigra
 	async down({escape,runQuery}:MigrationContext){
 		const table=escape.tableName('nrj8n_core_f07_state_f07');
 		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Vault rollback blocked: preserve credential revocation history.');
+		if(!Object.is(rows[0]?.has_data,false))throw new Error('Vault rollback blocked: preserve credential revocation history.');
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f07_credential_guard')}()`);
 	}
