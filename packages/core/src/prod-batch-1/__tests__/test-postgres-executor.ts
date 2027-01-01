@@ -7,6 +7,52 @@ import type { SqlQueryExecutor, SqlQueryResult } from '../db/postgres-repository
  * so integration tests exercise real repository SQL paths without needing a live pg daemon.
  */
 
+/** Test-double behavior only; live PostgreSQL tests verify the actual CAS statement. */
+export function queryTestUsageLedger<TRow extends Record<string, unknown>>(
+	ledger: Array<Record<string, unknown>>,
+	compact: string,
+	params: readonly unknown[],
+): SqlQueryResult<TRow> | undefined {
+	if (compact.includes('FROM nrj8n_usage_audit_heads')) {
+		const latest = ledger.findLast((row) => row.tenant_id === params[0]);
+		const rows = latest ? [{ entry_checksum: latest.entry_checksum } as unknown as TRow] : [];
+		return { rows, rowCount: rows.length };
+	}
+	if (compact.includes('INSERT INTO nrj8n_usage_audit_ledger')) {
+		const latest = ledger.findLast((row) => row.tenant_id === params[1]);
+		if ((latest?.entry_checksum ?? '0'.repeat(64)) !== params[7]) {
+			return { rows: [], rowCount: 0 };
+		}
+		const row = {
+			id: params[0],
+			tenant_id: params[1],
+			actor_id: params[2],
+			feature_id: params[3],
+			entity_id: params[4],
+			action: params[5],
+			latency_ms: params[6],
+			prev_checksum: params[7],
+			entry_checksum: params[8],
+			created_at: params[9],
+		};
+		ledger.push(row);
+		return { rows: [row as unknown as TRow], rowCount: 1 };
+	}
+	if (compact.includes('FROM nrj8n_usage_audit_ledger')) {
+		const tenantId = String(params[0]);
+		const matching = ledger
+			.filter((row) => row.tenant_id === tenantId)
+			.sort(
+				(a, b) =>
+					String(b.created_at).localeCompare(String(a.created_at)) ||
+					String(b.id).localeCompare(String(a.id)),
+			);
+		const rows = matching.slice(0, Number(params[1] ?? 1));
+		return { rows: rows as TRow[], rowCount: rows.length };
+	}
+	return undefined;
+}
+
 interface TableRow extends Record<string, unknown> {
 	id: string;
 	tenant_id: string;
@@ -20,18 +66,18 @@ interface TableRow extends Record<string, unknown> {
 }
 
 export class TestPostgresSqlExecutor implements SqlQueryExecutor {
-	public readonly tables: Record<string, TableRow[]> = {
+	readonly tables: Record<string, TableRow[]> = {
 		nrj8n_core_f01_state_f01: [],
 		nrj8n_core_f02_state_f02: [],
 		nrj8n_core_f03_state_f03: [],
 		nrj8n_core_f04_state_f04: [],
 		nrj8n_core_f05_state_f05: [],
 	};
-	public readonly ledger: Record<string, unknown>[] = [];
-	public readonly apiKeys: Record<string, unknown>[] = [];
-	public readonly memberships: Record<string, unknown>[] = [];
+	readonly ledger: Array<Record<string, unknown>> = [];
+	readonly apiKeys: Array<Record<string, unknown>> = [];
+	readonly memberships: Array<Record<string, unknown>> = [];
 
-	public async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+	async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<TRow>> {
@@ -55,31 +101,8 @@ export class TestPostgresSqlExecutor implements SqlQueryExecutor {
 		}
 
 		// Usage audit ledger
-		if (compact.includes('INSERT INTO nrj8n_usage_audit_ledger')) {
-			const row = {
-				id: params[0],
-				tenant_id: params[1],
-				actor_id: params[2],
-				feature_id: params[3],
-				entity_id: params[4],
-				action: params[5],
-				latency_ms: params[6],
-				prev_checksum: params[7],
-				entry_checksum: params[8],
-				created_at: params[9],
-			};
-			this.ledger.push(row);
-			return { rows: [row as unknown as TRow], rowCount: 1 };
-		}
-		if (compact.includes('FROM nrj8n_usage_audit_ledger')) {
-			const tenantId = String(params[0]);
-			const matching = this.ledger
-				.filter((l) => l.tenant_id === tenantId)
-				.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-			const limit = params[1] ? Number(params[1]) : 1;
-			const sliced = matching.slice(0, limit);
-			return { rows: sliced as TRow[], rowCount: sliced.length };
-		}
+		const ledgerResult = queryTestUsageLedger<TRow>(this.ledger, compact, params);
+		if (ledgerResult) return ledgerResult;
 
 		// Feature state tables
 		const tableMatch = compact.match(/nrj8n_core_f0[1-5]_state_f0[1-5]/);
