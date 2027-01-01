@@ -121,7 +121,7 @@ export class McpToolContractService{
 		const signer=await this.authority.resolveSigner(actor,request,result.receipt.keyId);
 		if(!signer)throw fail('MCP_SIGNER_UNAVAILABLE','Tool receipt signer unavailable.',503);
 		const expected={tenantId:request.tenantId,toolName:request.toolName,schemaVersion:request.schemaVersion,contractDigest:request.contractDigest,invocationId:request.invocationId,operationId:request.operationId,inputDigest:request.inputDigest};
-		const receipt=verifyToolReceipt(result.receipt,expected,row.contract_json.outputSchema,result.output),digest=mcpContractDigest(receipt);
+		const receipt=verifyToolReceipt(result.receipt,expected,row.contract_json.outputSchema,result.output,signer),digest=mcpContractDigest(receipt);
 		return (await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f12.complete',idempotencyKey:id,request:{id,receiptDigest:digest}},async db=>{
 			const current=await read(db,p,row.id,true);if(!current)throw fail('MCP_NOT_FOUND','Tool contract missing.',404);
 			const result=await db.query(`UPDATE ${invocations(db)} SET status='completed',receipt_json=$3::jsonb WHERE tenant_id=$1 AND id=$2 AND status='pending' RETURNING id`,[p.tenantId,id,JSON.stringify(receipt)]);
