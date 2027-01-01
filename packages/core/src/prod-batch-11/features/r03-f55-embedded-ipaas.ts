@@ -16,8 +16,8 @@ export const EMBEDDED_IPAAS_EVENT_TYPE = 'com.kestrel.r03.embedded_white_label_i
 
 export class EmbeddedIpaasError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -83,7 +83,7 @@ interface ScopedEmbedJwtClaims {
 
 function assertAcyclicDag(
 	nodes: readonly string[],
-	edges: readonly { from: string; to: string }[],
+	edges: ReadonlyArray<{ from: string; to: string }>,
 ): void {
 	const nodeSet = new Set<string>(nodes);
 	for (const edge of edges) {
@@ -369,7 +369,7 @@ export class EmbeddedIpaasService {
 					cloudEvent,
 				};
 
-				return this.repo.createIdempotent({
+				return await this.repo.createIdempotent({
 					tenantId: principal.tenantId,
 					idempotencyKey,
 					payload,
@@ -411,15 +411,15 @@ export class EmbeddedIpaasService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<EmbeddedIpaasPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<EmbeddedIpaasPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<EmbeddedIpaasPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
@@ -474,7 +474,7 @@ export class EmbeddedIpaasService {
 					}),
 				};
 
-				return this.repo.updateWithOptimisticLock({
+				return await this.repo.updateWithOptimisticLock({
 					tenantId: principal.tenantId,
 					id,
 					expectedVersion: input.version,
@@ -527,7 +527,7 @@ export class EmbeddedIpaasService {
 		return { deleted, latencyMs };
 	}
 
-	formatSseSnapshot(records: readonly FeatureStateRow<EmbeddedIpaasPayload>[]): string {
+	formatSseSnapshot(records: ReadonlyArray<FeatureStateRow<EmbeddedIpaasPayload>>): string {
 		const snapshot = {
 			count: records.length,
 			items: records.map((row) => ({
