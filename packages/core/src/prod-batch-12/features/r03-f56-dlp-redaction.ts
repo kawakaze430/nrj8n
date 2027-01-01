@@ -17,8 +17,8 @@ export const DLP_REDACTION_EVENT_TYPE =
 
 export class DlpRedactionError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -59,7 +59,7 @@ export interface DlpRedactionPayload {
 	sanitizedPayloadText: string;
 	redactedEntityCount: number;
 	entityTypes: readonly string[];
-	vaultTokens: readonly EncryptedVaultTokenEntry[];
+	vaultTokens: ReadonlyArray<EncryptedVaultTokenEntry>;
 	overheadMs: number;
 	overheadSlaMet: boolean;
 	auditStatus: 'logged' | 'reviewed' | 'archived';
@@ -267,15 +267,15 @@ export class DlpRedactionService {
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<DlpRedactionPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<DlpRedactionPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
 	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<DlpRedactionPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
 	async update(
