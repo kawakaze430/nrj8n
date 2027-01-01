@@ -41,4 +41,8 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export * from './prod-batch-3/features/r03-f14-hybrid-search';
-export {fuseAuthorizedRanks,type RankedCandidate,type FusedCandidate} from './prod-batch-3/features/r03-f14-rank-fusion';
+export {
+	fuseAuthorizedRanks,
+	type RankedCandidate,
+	type FusedCandidate,
+} from './prod-batch-3/features/r03-f14-rank-fusion';
