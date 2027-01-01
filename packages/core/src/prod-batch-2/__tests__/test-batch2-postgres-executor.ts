@@ -1,3 +1,4 @@
+import { queryTestUsageLedger } from '../../prod-batch-1/__tests__/test-postgres-executor';
 import type { SqlQueryExecutor, SqlQueryResult } from '../../prod-batch-1/db/postgres-repository';
 
 /**
@@ -23,18 +24,18 @@ const BATCH2_TABLE_REGEX =
 	/nrj8n_core_f0[6-8]_state_f0[6-8]|nrj8n_reliability_incidents_f09|nrj8n_ai_routing_traces_f10/;
 
 export class TestBatch2PostgresSqlExecutor implements SqlQueryExecutor {
-	public readonly tables: Record<string, TableRow[]> = {
+	readonly tables: Record<string, TableRow[]> = {
 		nrj8n_core_f06_state_f06: [],
 		nrj8n_core_f07_state_f07: [],
 		nrj8n_core_f08_state_f08: [],
 		nrj8n_reliability_incidents_f09: [],
 		nrj8n_ai_routing_traces_f10: [],
 	};
-	public readonly ledger: Record<string, unknown>[] = [];
-	public readonly apiKeys: Record<string, unknown>[] = [];
-	public readonly memberships: Record<string, unknown>[] = [];
+	readonly ledger: Array<Record<string, unknown>> = [];
+	readonly apiKeys: Array<Record<string, unknown>> = [];
+	readonly memberships: Array<Record<string, unknown>> = [];
 
-	public async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
+	async query<TRow extends Record<string, unknown> = Record<string, unknown>>(
 		sql: string,
 		params: readonly unknown[] = [],
 	): Promise<SqlQueryResult<TRow>> {
@@ -58,31 +59,8 @@ export class TestBatch2PostgresSqlExecutor implements SqlQueryExecutor {
 		}
 
 		// Usage audit ledger
-		if (compact.includes('INSERT INTO nrj8n_usage_audit_ledger')) {
-			const row = {
-				id: params[0],
-				tenant_id: params[1],
-				actor_id: params[2],
-				feature_id: params[3],
-				entity_id: params[4],
-				action: params[5],
-				latency_ms: params[6],
-				prev_checksum: params[7],
-				entry_checksum: params[8],
-				created_at: params[9],
-			};
-			this.ledger.push(row);
-			return { rows: [row as unknown as TRow], rowCount: 1 };
-		}
-		if (compact.includes('FROM nrj8n_usage_audit_ledger')) {
-			const tenantId = String(params[0]);
-			const matching = this.ledger
-				.filter((l) => l.tenant_id === tenantId)
-				.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-			const limit = params[1] ? Number(params[1]) : 1;
-			const sliced = matching.slice(0, limit);
-			return { rows: sliced as TRow[], rowCount: sliced.length };
-		}
+		const ledgerResult = queryTestUsageLedger<TRow>(this.ledger, compact, params);
+		if (ledgerResult) return ledgerResult;
 
 		// Feature state tables
 		const tableMatch = compact.match(BATCH2_TABLE_REGEX);
