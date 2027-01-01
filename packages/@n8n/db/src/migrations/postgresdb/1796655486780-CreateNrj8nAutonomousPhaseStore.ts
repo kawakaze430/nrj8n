@@ -1,8 +1,9 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nAutonomousPhaseStore1796655486780 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const jobs=escape.tableName('nrj8n_autonomous_nl_exec_f80'),receipts=escape.tableName('nrj8n_autonomous_phase_receipts_f80');
+export class CreateNrj8nAutonomousPhaseStore1796655486780 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const jobs = escape.tableName('nrj8n_autonomous_nl_exec_f80'),
+			receipts = escape.tableName('nrj8n_autonomous_phase_receipts_f80');
 		await runQuery(`CREATE TABLE ${jobs}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
 			payload JSONB NOT NULL,created_by TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -24,7 +25,9 @@ export class CreateNrj8nAutonomousPhaseStore1796655486780 implements ReversibleM
 				(payload->>'executionStatus' NOT IN('promoted','rolled_back') OR (payload ?& ARRAY['deploymentReceiptDigest','shadowEvidenceDigest','planDigest'] AND
 					(payload->'requiresApproval'='false'::jsonb OR payload ? 'approvalEvidenceDigest'))))
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f80_job_recent')} ON ${jobs}(tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f80_job_recent')} ON ${jobs}(tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${receipts}(
 			tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,phase_version INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase IN('plan','shadow','promote','rollback')),
 			receipt_digest CHAR(64) NOT NULL CHECK(receipt_digest~'^[a-f0-9]{64}$'),status TEXT NOT NULL CHECK(status IN('verified','budget_review')),
@@ -32,12 +35,14 @@ export class CreateNrj8nAutonomousPhaseStore1796655486780 implements ReversibleM
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(tenant_id,job_id,phase_version),
 			FOREIGN KEY(tenant_id,job_id) REFERENCES ${jobs}(tenant_id,id) ON DELETE RESTRICT
 		)`);
-		const receiptGuard=escape.functionName('nrj8n_f80_receipt_guard');
+		const receiptGuard = escape.functionName('nrj8n_f80_receipt_guard');
 		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'Autonomous phase receipt is immutable'; END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f80_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipts} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
-		const jobGuard=escape.functionName('nrj8n_f80_job_guard');
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f80_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipts} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`,
+		);
+		const jobGuard = escape.functionName('nrj8n_f80_job_guard');
 		await runQuery(`CREATE FUNCTION ${jobGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			DECLARE old_status TEXT;new_status TEXT;
 			BEGIN
@@ -73,13 +78,21 @@ export class CreateNrj8nAutonomousPhaseStore1796655486780 implements ReversibleM
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f80_job_immutable')} BEFORE UPDATE OR DELETE ON ${jobs} FOR EACH ROW EXECUTE FUNCTION ${jobGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f80_job_immutable')} BEFORE UPDATE OR DELETE ON ${jobs} FOR EACH ROW EXECUTE FUNCTION ${jobGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const jobs=escape.tableName('nrj8n_autonomous_nl_exec_f80'),receipts=escape.tableName('nrj8n_autonomous_phase_receipts_f80');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${jobs}) OR EXISTS(SELECT 1 FROM ${receipts}) AS has_data`);
-		const data:unknown=rows[0]?.has_data;if(typeof data!=='boolean'||data)throw new Error('Autonomous rollback blocked: preserve phase and budget evidence.');
-		await runQuery(`DROP TABLE ${receipts}`);await runQuery(`DROP TABLE ${jobs}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const jobs = escape.tableName('nrj8n_autonomous_nl_exec_f80'),
+			receipts = escape.tableName('nrj8n_autonomous_phase_receipts_f80');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${jobs}) OR EXISTS(SELECT 1 FROM ${receipts}) AS has_data`,
+		);
+		const data: unknown = rows[0]?.has_data;
+		if (typeof data !== 'boolean' || data)
+			throw new Error('Autonomous rollback blocked: preserve phase and budget evidence.');
+		await runQuery(`DROP TABLE ${receipts}`);
+		await runQuery(`DROP TABLE ${jobs}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f80_receipt_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f80_job_guard')}()`);
 	}
