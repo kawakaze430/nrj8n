@@ -103,7 +103,7 @@ function assertReplayMatches(
 		old.protocol !== input.protocol ||
 		old.semver !== input.semver ||
 		old.specDigestSha256 !== specDigestSha256 ||
-		old.frozen !== true ||
+		!Object.is(old.frozen, true) ||
 		old.targetLanguages.length !== input.targetLanguages.length ||
 		!input.targetLanguages.every((language) => old.targetLanguages.includes(language))
 	) {

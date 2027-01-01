@@ -61,13 +61,13 @@ function createService(publishSdkFn?: (name: string, version: string) => Promise
 	const rows = new Map<string, Row>();
 	const key = (tenantId: string, idempotencyKey: string) =>
 		JSON.stringify([tenantId, idempotencyKey]);
-	repo.findByIdempotencyKey.mockImplementation((tenantId, idempotencyKey) =>
-		Promise.resolve(rows.get(key(tenantId, idempotencyKey)) ?? null),
+	repo.findByIdempotencyKey.mockImplementation(async (tenantId, idempotencyKey) =>
+		rows.get(key(tenantId, idempotencyKey)) ?? null,
 	);
-	repo.createIdempotent.mockImplementation((params) => {
+	repo.createIdempotent.mockImplementation(async (params) => {
 		const id = key(params.tenantId, params.idempotencyKey);
 		const previous = rows.get(id);
-		if (previous) return Promise.resolve({ record: previous, deduplicated: true });
+		if (previous) return { record: previous, deduplicated: true };
 		const record: Row = {
 			...params,
 			id,
@@ -76,7 +76,7 @@ function createService(publishSdkFn?: (name: string, version: string) => Promise
 			updatedAt: '2027-01-01T00:00:00.000Z',
 		};
 		rows.set(id, record);
-		return Promise.resolve({ record, deduplicated: false });
+		return { record, deduplicated: false };
 	});
 	repo.updateWithOptimisticLock.mockImplementation((params) => {
 		const current = rows.get(params.id);
@@ -85,15 +85,15 @@ function createService(publishSdkFn?: (name: string, version: string) => Promise
 			current.tenantId !== params.tenantId ||
 			current.version !== params.expectedVersion
 		) {
-			return Promise.reject(new Error('optimistic lock conflict'));
+			throw new Error('optimistic lock conflict');
 		}
 		const updated = { ...current, ...params, version: current.version + 1 };
 		rows.set(params.id, updated);
-		return Promise.resolve(updated);
+		return updated;
 	});
-	repo.findById.mockImplementation((tenantId, id) => {
+	repo.findById.mockImplementation(async (tenantId, id) => {
 		const row = rows.get(id);
-		return Promise.resolve(row?.tenantId === tenantId ? row : null);
+		return row?.tenantId === tenantId ? row : null;
 	});
 	return {
 		service: new FeatureModule.FrozenSdkContractService({ repo, ledger, publishSdkFn }),
