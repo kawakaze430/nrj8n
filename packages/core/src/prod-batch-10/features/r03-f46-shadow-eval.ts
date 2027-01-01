@@ -1,307 +1,203 @@
+import { createHash,randomUUID,type KeyObject } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch10FeatureRepository } from '../db/batch10-postgres-repository';
 
-export const SHADOW_EVAL_EVENT_TYPE =
-	'com.kestrel.r03.shadow_mode_production_replay_prompt_model_eval_diff.v1';
+import { type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
+import { PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { SHADOW_SAMPLE_SIZE,aggregateShadowPairs,shadowOperationId,verifyShadowReceipt,
+	type ShadowCase,type ShadowContext,type ShadowPair,type ShadowReceipt } from './r03-f46-shadow-evidence';
 
+export const SHADOW_EVAL_EVENT_TYPE='com.kestrel.r03.shadow_mode_production_replay_prompt_model_eval_diff.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Hex=z.string().regex(/^[a-f0-9]{64}$/),Id=z.string().uuid();
+const Metrics=z.object({
+	latencyMs:z.number().int().min(0).max(3600000),costMicros:z.number().int().min(0).max(1000000000000),
+	tokens:z.number().int().min(0).max(100000000),jsonValid:z.boolean(),qualityBps:z.number().int().min(0).max(10000),
+}).strict();
+const Capture=z.object({eventId:Ref,captureDigest:Hex,inputRef:Ref,baseline:Metrics}).strict();
+export const CreateShadowEvalSchema=z.object({
+	workflowId:Ref,candidateRevision:Ref,passThresholdBps:z.number().int().min(5000).max(10000).default(9500),
+}).strict();
+export const UpdateShadowEvalSchema=z.object({
+	version:z.number().int().positive(),action:z.enum(['promote','reject']),
+}).strict();
+const Snapshot=z.object({
+	tenantId:Ref,workflowId:Ref,baselineRevision:Ref,candidateRevision:Ref,snapshotId:Ref,cases:z.array(Capture).length(SHADOW_SAMPLE_SIZE),
+}).strict();
+export type ShadowSnapshot=z.infer<typeof Snapshot>;
+export type CreateShadowEvalInput=z.input<typeof CreateShadowEvalSchema>;
+export type UpdateShadowEvalInput=z.infer<typeof UpdateShadowEvalSchema>;
+type Principal={tenantId:string;actorId:string};
+type Summary=ReturnType<typeof aggregateShadowPairs>;
+type RunRow=Record<string,unknown>&{
+	id:string;workflow_id:string;baseline_revision:string;candidate_revision:string;snapshot_digest:string;pass_threshold_bps:number;
+	status:'running'|'evaluated'|'promoted'|'rejected';version:number;summary_json:Summary|null;promotion_digest:string|null;
+};
+type CaseRow=Record<string,unknown>&{
+	event_id:string;capture_json:ShadowCase;receipt_json:ShadowReceipt|null;receipt_signature:string|null;receipt_digest:string|null;
+};
+type SignedReceipt={receipt:ShadowReceipt;signature:string};
+type Lookup={state:'absent'|'unknown'}|({state:'complete'}&SignedReceipt);
+export interface ShadowEvalAuthority {
+	authorize(p:Principal,workflowId:string,action:'create'|'read'|'replay'|'promote'|'reject'):Promise<boolean>;
+	/** R38/F41 source adapter: exactly the latest 1,000 distinct real production
+	 * captures, tenant/workflow/revision scoped, DLP-filtered opaque input refs
+	 * and independently recorded baseline metrics. No caller-selected samples. */
+	readSnapshot(p:Principal,workflowId:string,candidateRevision:string):Promise<ShadowSnapshot|null>;
+	/** Runtime must guarantee stable operation-key idempotency. Unknown state
+	 * cannot be blindly retried. Never supply production credentials/network
+	 * write access; authenticate signed sandbox and R38 metric receipts. */
+	lookup(p:Principal,c:ShadowContext):Promise<Lookup>;
+	execute(p:Principal,c:ShadowContext,inputRef:string,policy:{mode:'shadow';network:'deny-external-writes';credentials:'stub-only'}):Promise<SignedReceipt>;
+	resolveSigner(p:Principal,keyId:string):Promise<KeyObject|null>;
+	/** Native F05 adapter only: DB-only CAS against active baseline and exact
+	 * immutable candidate, same transaction as promotion evidence. */
+	promote(db:SqlQueryExecutor,p:Principal,request:{workflowId:string;baselineRevision:string;candidateRevision:string;evidenceDigest:string}):Promise<{previousRevision:string;activeRevision:string;evidenceDigest:string}>;
+}
 export class ShadowEvalError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'ShadowEvalError';
+	constructor(readonly statusCode:number,readonly code:string,message:string){
+		super(message);this.name='ShadowEvalError';
 	}
 }
-
-export const CreateShadowEvalSchema = z.object({
-	workflowId: z.string().min(3).max(128),
-	baselineModel: z.string().min(2).max(128),
-	candidateModel: z.string().min(2).max(128),
-	triggerCount: z.number().int().min(1).max(5000).default(1000),
-	allowExternalWrites: z.boolean().default(false),
-	passRateThreshold: z.number().min(0.5).max(1).default(0.95),
-	observedPassRate: z.number().min(0).max(1).default(0.98),
-	baselineCostUsd: z.number().min(0).max(10000).default(12.5),
-	candidateCostUsd: z.number().min(0).max(10000).default(4.2),
-	baselineP95Ms: z.number().positive().max(60000).default(850),
-	candidateP95Ms: z.number().positive().max(60000).default(420),
-	jsonValidityRate: z.number().min(0).max(1).default(0.995),
-});
-
-export const UpdateShadowEvalSchema = z.object({
-	version: z.number().int().min(1),
-	promotionStatus: z.enum(['shadow-pending', 'promoted', 'rejected']),
-	observedPassRate: z.number().min(0).max(1).optional(),
-});
-
-export type CreateShadowEvalInput = z.infer<typeof CreateShadowEvalSchema>;
-export type UpdateShadowEvalInput = z.infer<typeof UpdateShadowEvalSchema>;
-
-export interface ShadowEvalPayload {
-	workflowId: string;
-	baselineModel: string;
-	candidateModel: string;
-	triggerCount: number;
-	externalSideEffects: 0;
-	passRateThreshold: number;
-	observedPassRate: number;
-	costDeltaPercent: number;
-	latencyDeltaMs: number;
-	jsonValidityRate: number;
-	promotionEligible: boolean;
-	promotionStatus: 'shadow-pending' | 'promoted' | 'rejected';
-	evalDigestSha256: string;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+const fail=(code:string,message:string,status=409)=>new ShadowEvalError(status,code,message);
+const runTable=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_shadow_runs_f46');
+const caseTable=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_shadow_cases_f46');
+const hash=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJson(v)).digest('hex');
+async function readRun(db:SqlQueryExecutor,p:Principal,id:string,lock=false){
+	const row=(await db.query<RunRow>(`SELECT * FROM ${runTable(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0];
+	if(!row)throw fail('SHADOW_NOT_FOUND','Shadow run not found.',404);return row;
 }
-
-export type EvalJudgeFn = (params: {
-	workflowId: string;
-	candidateModel: string;
-	triggerCount: number;
-}) => Promise<{ observedPassRate: number; jsonValidityRate: number }>;
-
+function dto(row:RunRow){return {id:row.id,workflowId:row.workflow_id,baselineRevision:row.baseline_revision,candidateRevision:row.candidate_revision,
+	status:row.status,version:row.version,summary:row.summary_json,promotionDigest:row.promotion_digest,snapshotDigest:row.snapshot_digest};}
 export class ShadowEvalService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch10FeatureRepository<ShadowEvalPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly evalJudgeFn?: EvalJudgeFn,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateShadowEvalInput,
-	): Promise<{
-		record: FeatureStateRow<ShadowEvalPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateShadowEvalSchema.parse(rawInput);
-
-		if (input.allowExternalWrites) {
-			throw new ShadowEvalError(
-				403,
-				'SHADOW_EXTERNAL_WRITES_FORBIDDEN',
-				'Shadow-mode replay must stub external write sinks (allowExternalWrites must be false).',
-			);
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:ShadowEvalAuthority){}
+	private async authorize(p:Principal,workflowId:string,action:'create'|'read'|'replay'|'promote'|'reject'){
+		Ref.parse(p.tenantId);Ref.parse(p.actorId);
+		if(!Object.is(await this.authority.authorize(p,workflowId,action),true))throw fail('SHADOW_ACCESS_DENIED','Shadow workflow access denied.',403);
+	}
+	async create(p:Principal,key:string,raw:unknown){
+		const input=CreateShadowEvalSchema.parse(raw);
+		await this.authorize(p,input.workflowId,'create');
+		const snapshot=Snapshot.parse(await this.authority.readSnapshot(p,input.workflowId,input.candidateRevision));
+		if(snapshot.tenantId!==p.tenantId||snapshot.workflowId!==input.workflowId||snapshot.candidateRevision!==input.candidateRevision||
+			snapshot.baselineRevision===snapshot.candidateRevision||new Set(snapshot.cases.map(c=>c.eventId)).size!==SHADOW_SAMPLE_SIZE){
+			throw fail('SHADOW_SNAPSHOT_INVALID','Production capture scope, revision or sample invalid.');
 		}
-
-		const { result: judged, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			observedPassRate: number;
-			jsonValidityRate: number;
-		}>(
-			async () => {
-				if (this.evalJudgeFn) {
-					return await this.evalJudgeFn({
-						workflowId: input.workflowId,
-						candidateModel: input.candidateModel,
-						triggerCount: input.triggerCount,
-					});
-				}
-				return {
-					observedPassRate: input.observedPassRate,
-					jsonValidityRate: input.jsonValidityRate,
-				};
-			},
-			() => ({
-				observedPassRate: input.observedPassRate,
-				jsonValidityRate: input.jsonValidityRate,
-			}),
+		const sorted=[...snapshot.cases].sort((a,b)=>a.eventId<b.eventId?-1:a.eventId>b.eventId?1:0);
+		const snapshotDigest=hash({...snapshot,cases:sorted});
+		return await this.coordinator.execute({
+			...p,operation:'f46.create',idempotencyKey:key,request:{...input,snapshotDigest},
+		},async(db)=>{
+			const id=randomUUID();
+			await db.query(`INSERT INTO ${runTable(db)}(id,tenant_id,workflow_id,baseline_revision,candidate_revision,snapshot_digest,pass_threshold_bps,status)
+			 VALUES($1,$2,$3,$4,$5,$6,$7,'running')`,[id,p.tenantId,input.workflowId,snapshot.baselineRevision,snapshot.candidateRevision,snapshotDigest,input.passThresholdBps]);
+			const created=await db.query(`INSERT INTO ${caseTable(db)}(tenant_id,run_id,event_id,capture_json)
+			 SELECT $1,$2,entry->>'eventId',entry FROM jsonb_array_elements($3::jsonb) AS entry RETURNING event_id`,[p.tenantId,id,canonicalNrj8nJson(sorted)]);
+			if(created.rowCount!==SHADOW_SAMPLE_SIZE)throw fail('SHADOW_SNAPSHOT_INVALID','Incomplete durable sample.');
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F46',entityId:id,action:'capture',latencyMs:0});
+			return {id,snapshotDigest,cases:SHADOW_SAMPLE_SIZE};
+		});
+	}
+	async getById(p:Principal,id:string){
+		Id.parse(id);const row=await readRun(this.db,p,id);await this.authorize(p,row.workflow_id,'read');
+		const count=(await this.db.query<{completed:string}>(`SELECT count(*) FILTER (WHERE receipt_json IS NOT NULL)::text AS completed FROM ${caseTable(this.db)} WHERE tenant_id=$1 AND run_id=$2`,[p.tenantId,id])).rows[0];
+		return {...dto(row),completed:Number(count?.completed??0)};
+	}
+	/** Bounded, durable leases are separate from remote execution. Receipt lookup
+	 * recovers worker loss; the idempotent execution provider must never replay
+	 * an uncertain operation with production write privileges. */
+	async processBatch(p:Principal,id:string,limit=25){
+		Id.parse(id);if(!Number.isInteger(limit)||limit<1||limit>100)throw fail('SHADOW_BATCH_INVALID','Invalid replay batch size.',400);
+		const run=await readRun(this.db,p,id);await this.authorize(p,run.workflow_id,'replay');
+		if(run.status!=='running')return {processed:0,unresolved:0};
+		const lease=randomUUID();
+		const claimed=await this.db.query<CaseRow>(
+			`WITH next AS (SELECT event_id FROM ${caseTable(this.db)} WHERE tenant_id=$1 AND run_id=$2 AND receipt_json IS NULL
+				AND (lease_until IS NULL OR lease_until<=clock_timestamp()) ORDER BY event_id LIMIT $3 FOR UPDATE SKIP LOCKED)
+			 UPDATE ${caseTable(this.db)} AS item SET lease_id=$4,lease_until=clock_timestamp()+interval '5 minutes'
+			 FROM next WHERE item.tenant_id=$1 AND item.run_id=$2 AND item.event_id=next.event_id RETURNING item.*`,
+			[p.tenantId,id,limit,lease],
 		);
-
-		const costDeltaPercent =
-			input.baselineCostUsd > 0
-				? Number(
-						(
-							((input.candidateCostUsd - input.baselineCostUsd) / input.baselineCostUsd) *
-							100
-						).toFixed(2),
-					)
-				: 0;
-		const latencyDeltaMs = Number((input.candidateP95Ms - input.baselineP95Ms).toFixed(2));
-		const promotionEligible = judged.observedPassRate >= input.passRateThreshold;
-
-		const evalDigestSha256 = sha256Canonical({
-			tenantId: principal.tenantId,
-			workflowId: input.workflowId,
-			baselineModel: input.baselineModel,
-			candidateModel: input.candidateModel,
-			triggerCount: input.triggerCount,
-			observedPassRate: judged.observedPassRate,
-			costDeltaPercent,
-		});
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: SHADOW_EVAL_EVENT_TYPE,
-			source: '/nrj8n/workflow-runner/shadow-eval',
-			subject: input.workflowId,
-			tenantId: principal.tenantId,
-			data: {
-				workflowId: input.workflowId,
-				triggerCount: input.triggerCount,
-				externalSideEffects: 0,
-				promotionEligible,
-				costDeltaPercent,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: ShadowEvalPayload = {
-			workflowId: input.workflowId,
-			baselineModel: input.baselineModel,
-			candidateModel: input.candidateModel,
-			triggerCount: input.triggerCount,
-			externalSideEffects: 0,
-			passRateThreshold: input.passRateThreshold,
-			observedPassRate: judged.observedPassRate,
-			costDeltaPercent,
-			latencyDeltaMs,
-			jsonValidityRate: judged.jsonValidityRate,
-			promotionEligible,
-			promotionStatus: 'shadow-pending',
-			evalDigestSha256,
-			degradedFallbackUsed,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F46',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
+		const tally={processed:0,unresolved:0};
+		for(const item of claimed.rows){
+			const seed={tenantId:p.tenantId,workflowId:run.workflow_id,baselineRevision:run.baseline_revision,candidateRevision:run.candidate_revision,runId:id,eventId:item.event_id,captureDigest:item.capture_json.captureDigest};
+			const context:ShadowContext={...seed,operationId:shadowOperationId(seed)};
+			try{
+				const lookup=await this.authority.lookup(p,context);
+				if(lookup.state!=='absent'&&lookup.state!=='complete'){tally.unresolved++;continue;}
+				const measured=lookup.state==='complete'?lookup:await this.authority.execute(p,context,item.capture_json.inputRef,{mode:'shadow',network:'deny-external-writes',credentials:'stub-only'});
+				const signer=await this.authority.resolveSigner(p,measured.receipt.signerKeyId);
+				if(!signer)throw fail('SHADOW_SIGNER_UNAVAILABLE','Sandbox evidence signer unavailable.',503);
+				verifyShadowReceipt(measured.receipt,context,measured.signature,signer);
+				const receiptDigest=hash({receipt:measured.receipt,signature:measured.signature});
+				const stored=await this.db.query(`UPDATE ${caseTable(this.db)} SET receipt_json=$5::jsonb,receipt_signature=$6,receipt_digest=$7,lease_id=NULL,lease_until=NULL
+				 WHERE tenant_id=$1 AND run_id=$2 AND event_id=$3 AND lease_id=$4 AND lease_until>clock_timestamp() AND receipt_json IS NULL RETURNING event_id`,
+					[p.tenantId,id,item.event_id,lease,canonicalNrj8nJson(measured.receipt),measured.signature,receiptDigest]);
+				if(stored.rowCount===1)tally.processed++;else tally.unresolved++;
+			}catch{tally.unresolved++;}
 		}
-
-		return { record: row, deduplicated, latencyMs };
+		return tally;
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<ShadowEvalPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
+	async listCases(p:Principal,id:string,after='',limit=50){
+		Id.parse(id);if(after)Ref.parse(after);
+		if(!Number.isInteger(limit)||limit<1||limit>100)throw fail('SHADOW_PAGE_INVALID','Invalid case page.',400);
+		const run=await readRun(this.db,p,id);await this.authorize(p,run.workflow_id,'read');
+		const rows=await this.db.query<CaseRow>(`SELECT event_id,capture_json,receipt_json,receipt_digest FROM ${caseTable(this.db)} WHERE tenant_id=$1 AND run_id=$2 AND event_id>$3 ORDER BY event_id LIMIT $4`,[p.tenantId,id,after,limit]);
+		return rows.rows.map(r=>({eventId:r.event_id,baseline:r.capture_json.baseline,candidate:r.receipt_json?.metrics??null,
+			externalWrites:r.receipt_json?.externalWrites??null,blockedWrites:r.receipt_json?.blockedWrites??null,receiptDigest:r.receipt_digest}));
 	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<ShadowEvalPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateShadowEvalInput,
-	): Promise<{ record: FeatureStateRow<ShadowEvalPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateShadowEvalSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
+	async finalize(p:Principal,id:string){
+		Id.parse(id);const run=await readRun(this.db,p,id);await this.authorize(p,run.workflow_id,'replay');
+		if(run.status!=='running')return dto(run);
+		const rows=await this.db.query<CaseRow>(`SELECT event_id,capture_json,receipt_json,receipt_signature,receipt_digest FROM ${caseTable(this.db)} WHERE tenant_id=$1 AND run_id=$2 ORDER BY event_id`,[p.tenantId,id]);
+		const pairs:ShadowPair[]=[],keys=new Map<string,KeyObject>();
+		for(const r of rows.rows){
+			if(!r.receipt_json||!r.receipt_signature||!r.receipt_digest)throw fail('SHADOW_INCOMPLETE','All 1,000 measured receipts are required.');
+			const receipt=r.receipt_json,seed={tenantId:p.tenantId,workflowId:run.workflow_id,baselineRevision:run.baseline_revision,candidateRevision:run.candidate_revision,runId:id,eventId:r.event_id,captureDigest:r.capture_json.captureDigest};
+			let signer=keys.get(receipt.signerKeyId);
+			if(!signer){
+				const resolved=await this.authority.resolveSigner(p,receipt.signerKeyId);
+				if(!resolved)throw fail('SHADOW_SIGNER_UNAVAILABLE','Sandbox evidence signer unavailable.',503);
+				keys.set(receipt.signerKeyId,resolved);signer=resolved;
+			}
+			verifyShadowReceipt(receipt,{...seed,operationId:shadowOperationId(seed)},r.receipt_signature,signer);
+			if(hash({receipt,signature:r.receipt_signature})!==r.receipt_digest)throw fail('SHADOW_RECEIPT_CHANGED','Stored receipt evidence changed.');
+			pairs.push({eventId:r.event_id,baseline:r.capture_json.baseline,candidate:receipt.metrics,externalWrites:receipt.externalWrites,blockedWrites:receipt.blockedWrites,receiptDigest:r.receipt_digest});
 		}
-
-		const nextPassRate = input.observedPassRate ?? existing.payload.observedPassRate;
-		const eligible = nextPassRate >= existing.payload.passRateThreshold;
-		if (input.promotionStatus === 'promoted' && !eligible) {
-			throw new ShadowEvalError(
-				409,
-				'PROMOTION_THRESHOLD_NOT_MET',
-				`Cannot promote workflow: observedPassRate (${nextPassRate}) is below threshold (${existing.payload.passRateThreshold}).`,
-			);
-		}
-
-		const nextPayload: ShadowEvalPayload = {
-			...existing.payload,
-			observedPassRate: nextPassRate,
-			promotionEligible: eligible,
-			promotionStatus: input.promotionStatus,
-			evalDigestSha256: sha256Canonical({
-				prev: existing.payload.evalDigestSha256,
-				promotionStatus: input.promotionStatus,
-				observedPassRate: nextPassRate,
-			}),
-			cloudEvent: buildCloudEventEnvelope({
-				type: SHADOW_EVAL_EVENT_TYPE,
-				source: '/nrj8n/workflow-runner/shadow-eval',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					promotionStatus: input.promotionStatus,
-					promotionEligible: eligible,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
+		const summary=aggregateShadowPairs(pairs,run.pass_threshold_bps);
+		await this.coordinator.execute({
+			...p,operation:'f46.finalize',idempotencyKey:id,request:{id,snapshotDigest:run.snapshot_digest,evidenceDigest:summary.evidenceDigest},
+		},async(db)=>{
+			const current=await readRun(db,p,id,true);
+			if(current.status!=='running')return {id};
+			// Completed cases are immutable in PostgreSQL. Recheck the exact
+			// receipt digest inventory before committing the signed aggregate.
+			const latest=await db.query<{event_id:string;receipt_digest:string}>(`SELECT event_id,receipt_digest FROM ${caseTable(db)} WHERE tenant_id=$1 AND run_id=$2 ORDER BY event_id`,[p.tenantId,id]);
+			if(hash(latest.rows.map(r=>[r.event_id,r.receipt_digest]))!==hash(rows.rows.map(r=>[r.event_id,r.receipt_digest])))throw fail('SHADOW_RECEIPT_CHANGED','Receipt inventory changed.');
+			await db.query(`UPDATE ${runTable(db)} SET status='evaluated',version=version+1,summary_json=$3::jsonb WHERE tenant_id=$1 AND id=$2 AND status='running'`,[p.tenantId,id,canonicalNrj8nJson(summary)]);
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F46',entityId:id,action:'evaluate',latencyMs:0});
+			return {id};
 		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F46',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
+		return dto(await readRun(this.db,p,id));
 	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F46',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
+	async update(p:Principal,id:string,key:string,raw:unknown){
+		Id.parse(id);const input=UpdateShadowEvalSchema.parse(raw),run=await readRun(this.db,p,id);await this.authorize(p,run.workflow_id,input.action);
+		return await this.coordinator.execute({
+			...p,operation:'f46.resolve',idempotencyKey:key,request:{id,...input},
+		},async(db)=>{
+			const current=await readRun(db,p,id,true);
+			if(current.status!=='evaluated'||current.version!==input.version||!current.summary_json)throw fail('SHADOW_VERSION_CONFLICT','Evaluation is incomplete, terminal or changed.');
+			const evidenceDigest=hash({snapshotDigest:current.snapshot_digest,summary:current.summary_json,baseline:current.baseline_revision,candidate:current.candidate_revision});
+			let promotionDigest:string|null=null;
+			if(input.action==='promote'){
+				if(!current.summary_json.promotionEligible||current.summary_json.externalWrites!==0)throw fail('SHADOW_PROMOTION_DENIED','Complete side-effect-free evaluation threshold not met.');
+				const receipt=await this.authority.promote(db,p,{workflowId:current.workflow_id,baselineRevision:current.baseline_revision,candidateRevision:current.candidate_revision,evidenceDigest});
+				if(receipt.previousRevision!==current.baseline_revision||receipt.activeRevision!==current.candidate_revision||receipt.evidenceDigest!==evidenceDigest)throw fail('SHADOW_PROMOTION_RECEIPT_INVALID','Canonical revision CAS receipt mismatch.');
+				promotionDigest=hash(receipt);
+			}
+			const status=input.action==='promote'?'promoted':'rejected';
+			await db.query(`UPDATE ${runTable(db)} SET status=$3,version=version+1,promotion_digest=$4 WHERE tenant_id=$1 AND id=$2 AND status='evaluated' AND version=$5`,[p.tenantId,id,status,promotionDigest,input.version]);
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F46',entityId:id,action:input.action,latencyMs:0});
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f46:'+id+':'+status,topic:SHADOW_EVAL_EVENT_TYPE,payload:{id,workflowId:current.workflow_id,status,evidenceDigest,promotionDigest}});
+			return {id,status,evidenceDigest,promotionDigest};
+		});
 	}
 }

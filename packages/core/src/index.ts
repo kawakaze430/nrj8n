@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { ShadowEvalService,ShadowEvalError,type ShadowEvalAuthority,type ShadowSnapshot } from './prod-batch-10/features/r03-f46-shadow-eval';
+export { ShadowWriteSink,signShadowReceipt,verifyShadowReceipt,aggregateShadowPairs,type ShadowReceipt,type ShadowContext } from './prod-batch-10/features/r03-f46-shadow-evidence';
