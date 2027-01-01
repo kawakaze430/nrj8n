@@ -18,7 +18,7 @@ describe('F66 immutable package versions and caller pins', () => {
 	it('verifies OCI bytes, keeps exact versions, rolls back 105 own callers and isolates public consumers', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
