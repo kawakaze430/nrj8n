@@ -39,3 +39,13 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	EmbeddedAnalyticsService,
+	EmbeddedAnalyticsError,
+	CreateEmbeddedAnalyticsSchema,
+	UpdateEmbeddedAnalyticsSchema,
+	createEmbeddedAnalyticsTransaction,
+	type EmbeddedAnalyticsPayload,
+} from './prod-batch-5/features/r03-f23-embedded-analytics';
+export { PostgresBatch5FeatureRepository } from './prod-batch-5/db/batch5-postgres-repository';
