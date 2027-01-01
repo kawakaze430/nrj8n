@@ -1,8 +1,10 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const sessions=escape.tableName('nrj8n_live_canvas_crdt_f77'),locks=escape.tableName('nrj8n_canvas_locks_f77'),comments=escape.tableName('nrj8n_canvas_comments_f77');
+export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const sessions = escape.tableName('nrj8n_live_canvas_crdt_f77'),
+			locks = escape.tableName('nrj8n_canvas_locks_f77'),
+			comments = escape.tableName('nrj8n_canvas_comments_f77');
 		await runQuery(`CREATE TABLE ${sessions}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('active','archived')),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -26,8 +28,10 @@ export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration
 			CHECK((parent_id IS NULL AND root_id=id) OR(parent_id IS NOT NULL AND root_id<>id AND parent_id<>id)),
 			CHECK((resolved_at IS NULL)=(resolved_by IS NULL)),CHECK(resolved_at IS NULL OR root_id=id)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f77_thread_recent')} ON ${comments}(tenant_id,session_id,root_id,created_at)`);
-		const guard=escape.functionName('nrj8n_f77_comment_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f77_thread_recent')} ON ${comments}(tenant_id,session_id,root_id,created_at)`,
+		);
+		const guard = escape.functionName('nrj8n_f77_comment_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Review comments are immutable'; END IF;
@@ -39,7 +43,7 @@ export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f77_comment_immutable')} BEFORE UPDATE OR DELETE ON ${comments}
 			FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
-		const sessionGuard=escape.functionName('nrj8n_f77_session_guard');
+		const sessionGuard = escape.functionName('nrj8n_f77_session_guard');
 		await runQuery(`CREATE FUNCTION ${sessionGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Review session history cannot be deleted'; END IF;
@@ -51,11 +55,18 @@ export class CreateNrj8nCanvasReview1796655486777 implements ReversibleMigration
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f77_session_transition')} BEFORE UPDATE OR DELETE ON ${sessions}
 			FOR EACH ROW EXECUTE FUNCTION ${sessionGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const sessions=escape.tableName('nrj8n_live_canvas_crdt_f77'),locks=escape.tableName('nrj8n_canvas_locks_f77'),comments=escape.tableName('nrj8n_canvas_comments_f77');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${sessions}) OR EXISTS(SELECT 1 FROM ${comments}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Review rollback blocked: preserve workflow reviews.');
-		await runQuery(`DROP TABLE ${comments}`);await runQuery(`DROP TABLE ${locks}`);await runQuery(`DROP TABLE ${sessions}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const sessions = escape.tableName('nrj8n_live_canvas_crdt_f77'),
+			locks = escape.tableName('nrj8n_canvas_locks_f77'),
+			comments = escape.tableName('nrj8n_canvas_comments_f77');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${sessions}) OR EXISTS(SELECT 1 FROM ${comments}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Review rollback blocked: preserve workflow reviews.');
+		await runQuery(`DROP TABLE ${comments}`);
+		await runQuery(`DROP TABLE ${locks}`);
+		await runQuery(`DROP TABLE ${sessions}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f77_comment_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f77_session_guard')}()`);
 	}
