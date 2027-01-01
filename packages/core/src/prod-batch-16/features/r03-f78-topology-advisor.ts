@@ -220,7 +220,10 @@ export class TopologyAdvisorService {
 		return { record: row, deduplicated, latencyMs: Math.max(1, Date.now() - startedAt) };
 	}
 
-	async list(tenantId: string, limit = 50): Promise<Array<FeatureStateRow<TopologyAdvisorPayload>>> {
+	async list(
+		tenantId: string,
+		limit = 50,
+	): Promise<Array<FeatureStateRow<TopologyAdvisorPayload>>> {
 		return await this.repo.listByTenant(tenantId, limit);
 	}
 
