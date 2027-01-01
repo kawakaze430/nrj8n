@@ -46,8 +46,8 @@ export const UpdateImporterTemplateSchema = z.object({
 });
 
 export class ImporterTemplateError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -58,8 +58,8 @@ export class ImporterTemplateError extends Error {
 }
 
 export function validateDagAcyclicKahn(
-	nodes: readonly { id: string }[],
-	edges: readonly { from: string; to: string }[],
+	nodes: ReadonlyArray<{ id: string }>,
+	edges: ReadonlyArray<{ from: string; to: string }>,
 ): string[] {
 	const nodeIds = new Set<string>();
 	const inDegree = new Map<string, number>();
@@ -163,7 +163,7 @@ export class ImporterTemplateService {
 		this.catalogSyncFn = options?.catalogSyncFn;
 	}
 
-	public async create(
+	async create(
 		principal: { tenantId: string; actorId: string },
 		idempotencyKey: string,
 		rawInput: unknown,
@@ -257,15 +257,15 @@ export class ImporterTemplateService {
 		return created;
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<ImporterTemplatePayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<ImporterTemplatePayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<ImporterTemplatePayload>> {
@@ -276,7 +276,7 @@ export class ImporterTemplateService {
 		return record;
 	}
 
-	public async update(
+	async update(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 		rawInput: unknown,
@@ -341,7 +341,7 @@ export class ImporterTemplateService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: { tenantId: string; actorId: string },
 		id: string,
 	): Promise<boolean> {
