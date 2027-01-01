@@ -39,3 +39,14 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	FairShareQueueService,
+	type FairShareAuthorizer,
+	type FairJobProvider,
+	type FairWorkerProvider,
+	type FairStartGate,
+	type FairReceiptProvider,
+	type PoolPolicy,
+	type TenantFairPolicy,
+} from './prod-batch-15/features/r03-f72-fair-share-queue';
