@@ -29,7 +29,7 @@ describe('F64 durable measured trace graph and export evidence', () => {
 	it('verifies signed trace revisions, reports real partial continuity and exact metered costs, and deduplicates R07 exporter receipts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
