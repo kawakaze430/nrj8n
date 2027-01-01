@@ -17,8 +17,8 @@ export const EDGE_WEBHOOK_RESPONDER_EVENT_TYPE =
 
 export class EdgeWebhookResponderError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -165,7 +165,7 @@ export class EdgeWebhookResponderService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<EdgeWebhookResponderPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<EdgeWebhookResponderPayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
