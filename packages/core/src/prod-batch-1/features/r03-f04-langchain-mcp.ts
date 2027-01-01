@@ -72,8 +72,8 @@ export interface AgentOrchestrationPayload {
 	readonly modelRoute: ModelRoute;
 	readonly extractedFields: Record<string, string>;
 	readonly confidenceScore: number;
-	readonly sourceSpans: readonly AgentSourceSpan[];
-	readonly toolTrace: readonly ToolTraceEntry[];
+	readonly sourceSpans: ReadonlyArray<AgentSourceSpan>;
+	readonly toolTrace: ReadonlyArray<ToolTraceEntry>;
 	readonly cloudEvent: CloudEventEnvelope<AgentCloudEventData>;
 	readonly degradedFallbackUsed: boolean;
 }
@@ -102,9 +102,9 @@ export interface CreateAgentRunResult {
 }
 
 export class DisallowedToolError extends Error {
-	public readonly statusCode = 403 as const;
-	public readonly code = 'DISALLOWED_TOOL' as const;
-	public readonly tool: string;
+	readonly statusCode = 403 as const;
+	readonly code = 'DISALLOWED_TOOL' as const;
+	readonly tool: string;
 
 	constructor(tool: string) {
 		super(`Tool "${tool}" is not permitted by the run allowlist.`);
@@ -114,8 +114,8 @@ export class DisallowedToolError extends Error {
 }
 
 export class AgentRunNotFoundError extends Error {
-	public readonly statusCode = 404 as const;
-	public readonly code = 'AGENT_RUN_NOT_FOUND' as const;
+	readonly statusCode = 404 as const;
+	readonly code = 'AGENT_RUN_NOT_FOUND' as const;
 
 	constructor(id: string) {
 		super(`Agent run "${id}" was not found for this tenant.`);
@@ -138,7 +138,7 @@ function sha256Hex(value: string): string {
 
 function enforceToolAllowlist(
 	allowedTools: readonly string[],
-	entries: readonly ToolTraceEntry[],
+	entries: ReadonlyArray<ToolTraceEntry>,
 ): void {
 	for (const entry of entries) {
 		if (!entry.allowed || !allowedTools.includes(entry.tool)) {
@@ -150,7 +150,7 @@ function enforceToolAllowlist(
 function computeSpansFromPrompt(
 	prompt: string,
 	fields: Record<string, string>,
-): readonly AgentSourceSpan[] {
+): ReadonlyArray<AgentSourceSpan> {
 	const spans: AgentSourceSpan[] = [];
 	for (const [key, value] of Object.entries(fields)) {
 		if (value.length === 0) continue;
@@ -173,7 +173,7 @@ function heuristicStructuredExtract(
 ): {
 	fields: Record<string, string>;
 	confidence: number;
-	spans: readonly AgentSourceSpan[];
+	spans: ReadonlyArray<AgentSourceSpan>;
 } {
 	const fields: Record<string, string> = {};
 	const spans: AgentSourceSpan[] = [];
@@ -239,7 +239,7 @@ export class LangChainMcpService {
 		this.r38InferenceFn = deps.r38InferenceFn;
 	}
 
-	public async create(
+	async create(
 		principal: AgentPrincipal,
 		idempotencyKey: string,
 		input: z.infer<typeof CreateAgentRunSchema>,
@@ -248,14 +248,14 @@ export class LangChainMcpService {
 		const parsed = CreateAgentRunSchema.parse(input);
 		const allowedTools = Array.from(new Set(parsed.allowedTools));
 		const promptDigest = sha256Hex(parsed.prompt);
-		const initialToolTrace: readonly ToolTraceEntry[] = [];
+		const initialToolTrace: ReadonlyArray<ToolTraceEntry> = [];
 
 		// Fail-closed allowlist verification prior to persistence
 		enforceToolAllowlist(allowedTools, initialToolTrace);
 
 		let extractedFields: Record<string, string>;
 		let confidenceScore: number;
-		let sourceSpans: readonly AgentSourceSpan[];
+		let sourceSpans: ReadonlyArray<AgentSourceSpan>;
 		let degradedFallbackUsed: boolean;
 
 		if (parsed.modelRoute !== 'local-heuristic' && this.r38InferenceFn) {
@@ -349,22 +349,22 @@ export class LangChainMcpService {
 		};
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit?: number,
 		offset?: number,
-	): Promise<readonly FeatureStateRow<AgentOrchestrationPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<AgentOrchestrationPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<AgentOrchestrationPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async update(
+	async update(
 		principal: AgentPrincipal,
 		id: string,
 		input: z.infer<typeof UpdateAgentRunSchema>,
@@ -379,7 +379,7 @@ export class LangChainMcpService {
 		const incomingTrace = parsed.toolTrace ?? [];
 		enforceToolAllowlist(existing.payload.allowedTools, incomingTrace);
 
-		const mergedToolTrace: readonly ToolTraceEntry[] = [
+		const mergedToolTrace: ReadonlyArray<ToolTraceEntry> = [
 			...existing.payload.toolTrace,
 			...incomingTrace,
 		];
@@ -437,7 +437,7 @@ export class LangChainMcpService {
 		return updated;
 	}
 
-	public async remove(principal: AgentPrincipal, id: string): Promise<boolean> {
+	async remove(principal: AgentPrincipal, id: string): Promise<boolean> {
 		const startedAt = Date.now();
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 		if (deleted) {
