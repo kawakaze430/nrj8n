@@ -1,8 +1,8 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nSchemaDriftEvidence1796655486765 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const table=escape.tableName('nrj8n_schema_drift_mapper_f65');
+	async up({ escape, runQuery }: MigrationContext) {
+		const table = escape.tableName('nrj8n_schema_drift_mapper_f65');
 		await runQuery(`CREATE TABLE ${table}(
 			id CHAR(64) PRIMARY KEY CHECK(id~'^[a-f0-9]{64}$'),tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,
 			trigger_source TEXT NOT NULL,observation_id TEXT NOT NULL,revision TEXT NOT NULL,observer_id TEXT NOT NULL,payload_ref TEXT NOT NULL,
@@ -19,8 +19,10 @@ export class CreateNrj8nSchemaDriftEvidence1796655486765 implements ReversibleMi
 			CHECK((status='healed')=(apply_receipt IS NOT NULL AND new_revision IS NOT NULL)),
 			CHECK(new_revision IS NULL OR new_revision<>revision)
 		)`);
-		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f65_unique_approval')} ON ${table}(tenant_id,approval_id) WHERE approval_id IS NOT NULL`);
-		const guard=escape.functionName('nrj8n_f65_evidence_guard');
+		await runQuery(
+			`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f65_unique_approval')} ON ${table}(tenant_id,approval_id) WHERE approval_id IS NOT NULL`,
+		);
+		const guard = escape.functionName('nrj8n_f65_evidence_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Schema drift observation evidence is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.workflow_id,NEW.trigger_source,NEW.observation_id,NEW.revision,NEW.observer_id,NEW.payload_ref,
@@ -34,12 +36,17 @@ export class CreateNrj8nSchemaDriftEvidence1796655486765 implements ReversibleMi
 				IS NOT DISTINCT FROM ROW(OLD.pause_receipt,OLD.approval_id,OLD.reviewer_id) THEN RETURN NEW; END IF;
 			RAISE EXCEPTION 'Invalid drift evidence transition';
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f65_evidence_immutable')} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f65_evidence_immutable')} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const table=escape.tableName('nrj8n_schema_drift_mapper_f65');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Schema drift rollback blocked: preserve observation and approval evidence.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const table = escape.tableName('nrj8n_schema_drift_mapper_f65');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Schema drift rollback blocked: preserve observation and approval evidence.');
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f65_evidence_guard')}()`);
 	}
