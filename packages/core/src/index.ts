@@ -40,5 +40,16 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { SsoScimAuditService,SsoScimAuditError,type SsoScimAuthority,type VerifiedNativeScimSnapshot } from './prod-batch-6/features/r03-f27-sso-scim-audit';
-export { signScimSyncReceipt,verifyScimSyncReceipt,verifyAuditChainIntegrity,mapScimGroupsToRebacTuples,type ScimSyncReceipt } from './prod-batch-6/features/r03-f27-scim-protocol';
+export {
+	SsoScimAuditService,
+	SsoScimAuditError,
+	type SsoScimAuthority,
+	type VerifiedNativeScimSnapshot,
+} from './prod-batch-6/features/r03-f27-sso-scim-audit';
+export {
+	signScimSyncReceipt,
+	verifyScimSyncReceipt,
+	verifyAuditChainIntegrity,
+	mapScimGroupsToRebacTuples,
+	type ScimSyncReceipt,
+} from './prod-batch-6/features/r03-f27-scim-protocol';
