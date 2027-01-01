@@ -46,6 +46,7 @@ type EndpointGroup =
 	| 'debug'
 	| 'project'
 	| 'nrj8n-foundation'
+	| 'nrj8n-pdf-export'
 	| 'role'
 	| 'roleMappingRule'
 	| 'provisioning'

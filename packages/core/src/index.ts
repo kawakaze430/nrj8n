@@ -39,3 +39,12 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	PdfExportService,
+	PdfExportError,
+	CreatePdfExportJobSchema,
+	createPdfExportTransaction,
+	type PdfExportJobPayload,
+} from './prod-batch-5/features/r03-f24-pdf-export';
+export { PostgresBatch5FeatureRepository } from './prod-batch-5/db/batch5-postgres-repository';
