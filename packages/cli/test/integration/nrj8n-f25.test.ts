@@ -26,13 +26,11 @@ describe('F25 versioned feature flags and kill-safe SDK evaluation', () => {
 			actor = { tenantId, actorId: 'subject' },
 			operator = { tenantId, actorId: 'operator' };
 		const authorize: FeatureFlagAuthorizer = async (p, key, action) =>
-			Promise.resolve(
-				p.tenantId === tenantId &&
-					key === 'feature.beta' &&
-					(p.actorId === 'owner' ||
-						(p.actorId === 'operator' && action === 'kill') ||
-						(p.actorId === 'subject' && action === 'evaluate')),
-			);
+			p.tenantId === tenantId &&
+			key === 'feature.beta' &&
+			(p.actorId === 'owner' ||
+				(p.actorId === 'operator' && action === 'kill') ||
+				(p.actorId === 'subject' && action === 'evaluate'));
 		const db = createNrj8nQueryExecutor(
 			{
 				async query(sql, params, useStructuredResult) {
@@ -100,8 +98,7 @@ describe('F25 versioned feature flags and kill-safe SDK evaluation', () => {
 			service.update(operator, id, 'resume', { action: 'resume', version: 1 }),
 		).rejects.toMatchObject({ code: 'FLAG_ACCESS_DENIED' });
 		expect(
-			(await service.update(owner, id, 'resume', { action: 'resume', version: 1 }))?.result
-				.status,
+			(await service.update(owner, id, 'resume', { action: 'resume', version: 1 }))?.result.status,
 		).toBe('active');
 		const first = await service.evaluateForSubject(actor, input.flagKey);
 		expect(first).toMatchObject({ enabled: true, version: 2 });
