@@ -56,7 +56,7 @@ export interface HitlApprovalPayload {
 	readonly title: string;
 	readonly requiredQuorum: number;
 	readonly approvers: readonly string[];
-	readonly decisions: readonly HitlApprovalDecision[];
+	readonly decisions: ReadonlyArray<HitlApprovalDecision>;
 	readonly lamportClock: number;
 	readonly quorumMet: boolean;
 	readonly rejected: boolean;
@@ -85,8 +85,8 @@ export interface CreateHitlApprovalResult {
 }
 
 export class HitlApprovalError extends Error {
-	public readonly code: string;
-	public readonly statusCode: number;
+	readonly code: string;
+	readonly statusCode: number;
 
 	constructor(code: string, message: string, statusCode: number) {
 		super(message);
@@ -109,7 +109,7 @@ export class HitlApprovalService {
 		this.downstreamNotifier = options.downstreamNotifier;
 	}
 
-	public async create(
+	async create(
 		principal: HitlPrincipal,
 		idempotencyKey: string,
 		input: z.infer<typeof CreateHitlApprovalSchema>,
@@ -222,22 +222,22 @@ export class HitlApprovalService {
 		};
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<HitlApprovalPayload>[]> {
-		return this.repo.listByTenant(tenantId, limit, offset);
+	): Promise<ReadonlyArray<FeatureStateRow<HitlApprovalPayload>>> {
+		return await this.repo.listByTenant(tenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<HitlApprovalPayload> | null> {
-		return this.repo.findById(tenantId, id);
+		return await this.repo.findById(tenantId, id);
 	}
 
-	public async decide(
+	async decide(
 		principal: HitlPrincipal,
 		id: string,
 		input: z.infer<typeof UpdateHitlApprovalSchema>,
@@ -277,7 +277,7 @@ export class HitlApprovalService {
 			decidedAt,
 		};
 
-		const updatedDecisions: readonly HitlApprovalDecision[] = [
+		const updatedDecisions: ReadonlyArray<HitlApprovalDecision> = [
 			...existing.payload.decisions,
 			newDecision,
 		];
@@ -337,7 +337,7 @@ export class HitlApprovalService {
 		return updatedRecord;
 	}
 
-	public async remove(principal: HitlPrincipal, id: string): Promise<boolean> {
+	async remove(principal: HitlPrincipal, id: string): Promise<boolean> {
 		const startedAt = performance.now();
 		const deleted = await this.repo.deleteById(principal.tenantId, id);
 
