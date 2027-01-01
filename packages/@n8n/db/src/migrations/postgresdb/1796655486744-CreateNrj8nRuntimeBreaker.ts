@@ -80,7 +80,7 @@ export class CreateNrj8nRuntimeBreaker1796655486744 implements ReversibleMigrati
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${executions}) OR EXISTS(SELECT 1 FROM ${steps}) OR EXISTS(SELECT 1 FROM ${budgets}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Runtime breaker rollback blocked: preserve spend and execution history.');
 		await runQuery(`DROP TABLE ${steps}`);
 		await runQuery(`DROP TABLE ${executions}`);
