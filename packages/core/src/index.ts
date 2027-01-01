@@ -39,3 +39,14 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export {
+	AiRouterDlpService,
+	type AiRouteAuthorizer,
+	type AiQuoteProvider,
+	type AiBudgetProvider,
+	type AiDlpProvider,
+	type R38Gateway,
+	type AiRouteQuote,
+	type ModelExecutionReceipt,
+} from './prod-batch-2/features/r03-f10-ai-router-dlp';
