@@ -72,8 +72,8 @@ export interface CiRegressionServiceOptions {
 }
 
 export class CiRegressionError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -144,7 +144,7 @@ function assertNonEmpty(value: string, code: string, fieldName: string): string 
 	return trimmed;
 }
 
-function formatZodIssues(issues: readonly z.ZodIssue[]): string {
+function formatZodIssues(issues: ReadonlyArray<z.ZodIssue>): string {
 	return issues
 		.map((issue) => {
 			const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
@@ -175,7 +175,7 @@ export class CiRegressionService {
 		}
 	}
 
-	public async create(
+	async create(
 		principal: CiRegressionPrincipal,
 		idempotencyKey: string,
 		rawInput: unknown,
@@ -277,16 +277,16 @@ export class CiRegressionService {
 		};
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<CiRegressionPayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<CiRegressionPayload>>> {
 		const validTenantId = assertNonEmpty(tenantId, 'INVALID_TENANT', 'tenantId');
-		return this.repository.listByTenant(validTenantId, limit, offset);
+		return await this.repository.listByTenant(validTenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<CiRegressionPayload>> {
@@ -299,7 +299,7 @@ export class CiRegressionService {
 		return record;
 	}
 
-	public async update(
+	async update(
 		principal: CiRegressionPrincipal,
 		id: string,
 		rawInput: unknown,
@@ -380,7 +380,7 @@ export class CiRegressionService {
 		return updated;
 	}
 
-	public async remove(
+	async remove(
 		principal: CiRegressionPrincipal,
 		id: string,
 	): Promise<{ readonly deleted: true; readonly id: string }> {
