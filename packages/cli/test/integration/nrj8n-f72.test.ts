@@ -149,21 +149,25 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				receipt,
 			);
 			const bulk = await Promise.all(
-				Array.from({ length: 40 }, async (_, i) =>
-					await service.create(a, 'a-' + i, {
-						jobId: 'batch-a-' + i,
-						executionId: 'exec-a-' + i,
-						requestedLane: 'batch',
-					}),
+				Array.from(
+					{ length: 40 },
+					async (_, i) =>
+						await service.create(a, 'a-' + i, {
+							jobId: 'batch-a-' + i,
+							executionId: 'exec-a-' + i,
+							requestedLane: 'batch',
+						}),
 				),
 			);
 			await Promise.all(
-				Array.from({ length: 12 }, async (_, i) =>
-					await service.create(b, 'b-' + i, {
-						jobId: 'batch-b-' + i,
-						executionId: 'exec-b-' + i,
-						requestedLane: 'batch',
-					}),
+				Array.from(
+					{ length: 12 },
+					async (_, i) =>
+						await service.create(b, 'b-' + i, {
+							jobId: 'batch-b-' + i,
+							executionId: 'exec-b-' + i,
+							requestedLane: 'batch',
+						}),
 				),
 			);
 			await expect(
@@ -207,8 +211,9 @@ describe('F72 real PostgreSQL weighted shared queues and dedicated lanes', () =>
 				code: 'FAIR_WORKER_DENIED',
 			});
 			const claimed = await Promise.all(
-				Array.from({ length: 20 }, async (_, i) =>
-					await service.claim(platform, batch.poolId, 'batch-claim-' + i),
+				Array.from(
+					{ length: 20 },
+					async (_, i) => await service.claim(platform, batch.poolId, 'batch-claim-' + i),
 				),
 			);
 			const leased = claimed.map((r) => r.result.job).filter((job) => job !== null);
