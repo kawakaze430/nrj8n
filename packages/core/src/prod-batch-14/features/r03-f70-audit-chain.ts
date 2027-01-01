@@ -58,7 +58,7 @@ export interface SignedAuditPacket {
 const uid = (v: unknown, max = 128): v is string =>
 	typeof v === 'string' && v.length <= max && /^[A-Za-z0-9_.:/-]+$/.test(v);
 const hex = (v: unknown, n = 64): v is string =>
-	typeof v === 'string' && new RegExp('^[a-f0-9]{' + n + '}$').test(v);
+	typeof v === 'string' && v.length === n && /^[a-f0-9]+$/.test(v);
 const seq = (v: unknown): v is string =>
 	typeof v === 'string' && /^[1-9][0-9]{0,18}$/.test(v) && BigInt(v) <= 9223372036854775807n;
 const int = (v: unknown, min: number, max: number): v is number =>
