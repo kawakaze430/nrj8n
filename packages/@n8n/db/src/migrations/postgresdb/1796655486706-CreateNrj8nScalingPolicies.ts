@@ -51,7 +51,7 @@ export class CreateNrj8nScalingPolicies1796655486706 implements ReversibleMigrat
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${policies}) OR EXISTS(SELECT 1 FROM ${intents}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Scaling rollback blocked: retain policy and receipt history.');
 		await runQuery(`DROP TABLE ${intents}`);
 		await runQuery(`DROP TABLE ${policies}`);

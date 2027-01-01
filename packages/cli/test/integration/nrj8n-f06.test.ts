@@ -166,9 +166,7 @@ describe('F06 migrated policies and receipt-bound autoscaling', () => {
 		expect(paused?.result.status).toBe('paused');
 		expect((await service.reconcile(owner, id, 'paused', 6))?.result.reason).toBe('paused');
 		expect(
-			await db.query(`SELECT id FROM ${table} WHERE tenant_id=$1 AND status='applied'`, [
-				tenantId,
-			]),
+			await db.query(`SELECT id FROM ${table} WHERE tenant_id=$1 AND status='applied'`, [tenantId]),
 		).toMatchObject({ rowCount: 1 });
 		await expect(
 			db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`, [tenantId, intentId]),
