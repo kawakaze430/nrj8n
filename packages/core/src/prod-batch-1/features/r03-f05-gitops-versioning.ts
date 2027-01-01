@@ -182,32 +182,10 @@ function requireScope(principal: GitOpsPrincipal, key: string) {
 		}
 }
 
-function definitionJson(definition: Record<string, unknown>) {
-	let json: string;
-	try {
-		json = canonicalNrj8nJson(definition);
-	} catch {
-		throw new GitOpsVersioningError(400, 'INVALID_WORKFLOW', 'Workflow must be finite JSON.');
-	}
-	if (Buffer.byteLength(json, 'utf8') > 256 * 1024)
-		throw new GitOpsVersioningError(400, 'INVALID_WORKFLOW', 'Workflow exceeds 256 KiB.');
-	if (
-		!Array.isArray(definition.nodes) ||
-		definition.nodes.length < 1 ||
-		definition.nodes.length > 500 ||
-		!definition.connections ||
-		typeof definition.connections !== 'object' ||
-		Array.isArray(definition.connections)
-	) {
-		throw new GitOpsVersioningError(
-			400,
-			'INVALID_WORKFLOW',
-			'Workflow nodes and connections are required.',
-		);
-	}
+function collectWorkflowIdentities(nodes: unknown[]) {
 	const ids = new Set<string>(),
 		names = new Set<string>();
-	for (const node of definition.nodes as unknown[]) {
+	for (const node of nodes) {
 		if (!node || typeof node !== 'object' || Array.isArray(node))
 			throw new GitOpsVersioningError(400, 'INVALID_WORKFLOW', 'Invalid workflow node.');
 		const n = node as Record<string, unknown>;
@@ -229,7 +207,11 @@ function definitionJson(definition: Record<string, unknown>) {
 		ids.add(n.id);
 		names.add(n.name);
 	}
-	for (const [source, outputs] of Object.entries(definition.connections)) {
+	return names;
+}
+
+function validateWorkflowConnections(connections: object, names: Set<string>) {
+	for (const [source, outputs] of Object.entries(connections)) {
 		if (!names.has(source) || !outputs || typeof outputs !== 'object' || Array.isArray(outputs))
 			throw new GitOpsVersioningError(
 				400,
@@ -261,6 +243,33 @@ function definitionJson(definition: Record<string, unknown>) {
 			}
 		}
 	}
+}
+
+function definitionJson(definition: Record<string, unknown>) {
+	let json: string;
+	try {
+		json = canonicalNrj8nJson(definition);
+	} catch {
+		throw new GitOpsVersioningError(400, 'INVALID_WORKFLOW', 'Workflow must be finite JSON.');
+	}
+	if (Buffer.byteLength(json, 'utf8') > 256 * 1024)
+		throw new GitOpsVersioningError(400, 'INVALID_WORKFLOW', 'Workflow exceeds 256 KiB.');
+	if (
+		!Array.isArray(definition.nodes) ||
+		definition.nodes.length < 1 ||
+		definition.nodes.length > 500 ||
+		!definition.connections ||
+		typeof definition.connections !== 'object' ||
+		Array.isArray(definition.connections)
+	) {
+		throw new GitOpsVersioningError(
+			400,
+			'INVALID_WORKFLOW',
+			'Workflow nodes and connections are required.',
+		);
+	}
+	const names = collectWorkflowIdentities(definition.nodes as unknown[]);
+	validateWorkflowConnections(definition.connections, names);
 	return json;
 }
 

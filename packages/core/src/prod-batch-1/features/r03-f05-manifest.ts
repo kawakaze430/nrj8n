@@ -51,7 +51,7 @@ export function evaluatePolicyDag(
 		if (!rule || !check) throw new Error('Missing policy dependency or evidence.');
 		visiting.add(name);
 		for (const dependency of [...rule.requires].sort()) visit(dependency);
-		if (check.passed !== true || !HEX64.test(check.artifactDigest))
+		if (!Object.is(check.passed, true) || !HEX64.test(check.artifactDigest))
 			throw new Error('Policy gate failed.');
 		visiting.delete(name);
 		completed.add(name);

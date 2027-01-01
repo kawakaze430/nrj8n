@@ -156,9 +156,9 @@ describe('F05 immutable signed GitOps revisions and receipt-bound promotion', ()
 			prefix,
 		);
 		const repo = new PostgresFeatureStateRepository<GitOpsVersionPayload>(
-				db,
-				'nrj8n_core_f05_state_f05',
-			);
+			db,
+			'nrj8n_core_f05_state_f05',
+		);
 		const stored = await repo.findById(tenantId, v1.revisionId);
 		expect(stored?.payload.commitSignatureHex).toHaveLength(128);
 		expect(JSON.stringify(stored)).not.toContain('private-snapshot');
