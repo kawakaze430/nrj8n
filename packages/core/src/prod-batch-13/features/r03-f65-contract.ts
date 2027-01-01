@@ -23,7 +23,10 @@ function record(v: unknown): v is Record<string, unknown> {
 }
 function field(k: string) {
 	return (
-		k.length > 0 && k.length <= 128 && !unsafe.has(k) && ![...k].some((char) => char.charCodeAt(0) < 32)
+		k.length > 0 &&
+		k.length <= 128 &&
+		!unsafe.has(k) &&
+		![...k].some((char) => char.charCodeAt(0) < 32)
 	);
 }
 function bound(v: unknown, depth = 0, count = { value: 0, bytes: 0 }): asserts v is Json {
