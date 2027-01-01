@@ -37,7 +37,7 @@ const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_experiment_assign
 const checksum=(value:unknown)=>createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
 function dto(row:FlagRow){
 	const {flagKey: key,rolloutPercent,variants,requiredAudiences}=row.payload_json;
-	return {id:row.id,status:row.status,version:row.version,flagKey:key,rolloutPercent,variants,requiredAudiences};
+	return {id:row.id,status:row.status,version:row.version,flagKey:key,rolloutPercent,variants:variants.map(({key,weightPercent})=>({key,weightPercent})),requiredAudiences};
 }
 async function findId(db:SqlQueryExecutor,tenantId:string,id:string,lock=false){
 	const result=await db.query<FlagRow>(`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[tenantId,id]);
