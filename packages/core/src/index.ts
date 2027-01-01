@@ -39,3 +39,6 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { BrandedEmailService, BrandedEmailError, CreateBrandedEmailSchema, UpdateBrandedEmailSchema, type BrandedEmailAuthority, type VerifiedMailProfile, type CreateBrandedEmailInput, type UpdateBrandedEmailInput } from './prod-batch-6/features/r03-f26-branded-email';
+export { emailDigest, replyAlias, verifyReplyAlias, signInboundMail, verifyInboundMail, signRelayReceipt, verifyRelayReceipt, type RelayBinding, type RelayReceipt } from './prod-batch-6/features/r03-f26-mail-protocol';
