@@ -1,344 +1,196 @@
+import { createHmac } from 'node:crypto';
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
+
+import { type Nrj8nMutationCoordinator,PostgresNrj8nOutbox } from '../../prod-batch-1/db/nrj8n-mutation';
+import { type FeatureStateRow,PostgresUsageLedgerRepository,qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { buildCloudEventEnvelope,type CloudEventEnvelope,sha256Canonical } from '../../prod-batch-1/shared/resilience-and-crypto';
+import { PostgresBatch2FeatureRepository } from '../db/batch2-postgres-repository';
 import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch2FeatureRepository } from '../db/batch2-postgres-repository';
+	type EncryptedPreviewPlan,type ReplayOperation,REPLAY_PREVIEW_ABI,canonicalReplayJson,replayDigest,
+	parseReplayPlan,sealPreviewPlan,openPreviewPlan,executeReplayPreview,
+} from './r03-f08-preview-engine';
 
-const FEATURE_CODE = 'R03-F08';
-const CLOUD_EVENT_TYPE = 'com.kestrel.r03.replay_dead_letter_debugger.v1';
+const FEATURE_CODE='R03-F08';
+const CLOUD_EVENT_TYPE='com.kestrel.r03.replay_dead_letter_debugger.v1';
+const TOPIC='nrj8n.replay.preview';
+const Ref=z.string().min(1).max(255).regex(/^[A-Za-z0-9_.:-]+$/);
+const Digest=z.string().regex(/^[a-f0-9]{64}$/);
+export type DeadLetterState='quarantined'|'preview_queued'|'previewed';
+export type ReplayJobAction='preview';
+export const CreateReplayJobSchema=z.object({
+	workflowId:Ref,executionId:Ref,failureCode:Ref,originalPayloadRef:Ref,originalPayloadDigest:Digest,
+	maxReplayAttempts:z.number().int().min(1).max(10).default(3),
+	sandboxMemoryLimitMb:z.number().int().min(32).max(256).default(64),
+	sandboxCpuTimeoutMs:z.number().int().min(50).max(5000).default(2000),
+}).strict();
+export const UpdateReplayJobSchema=z.object({
+	version:z.number().int().positive(),action:z.literal('preview'),abi:z.literal(REPLAY_PREVIEW_ABI),
+	operations:z.array(z.unknown()).max(32),
+}).strict();
+export type CreateReplayJobInput=z.input<typeof CreateReplayJobSchema>;
+export type ParsedCreateReplayJobInput=z.output<typeof CreateReplayJobSchema>;
+export type UpdateReplayJobInput=z.input<typeof UpdateReplayJobSchema>;
+export type ParsedUpdateReplayJobInput=z.output<typeof UpdateReplayJobSchema>;
+export interface ReplayDebuggerPrincipal{tenantId:string;actorId:string}
+export interface ReplayDebuggerPayload extends ParsedCreateReplayJobInput{
+	createdBy:string;requestDigest:string;replayAttempts:number;deadLetterState:DeadLetterState;
+	planDigest?:string;encryptedPlan?:EncryptedPreviewPlan;planVersion?:number;
+	previewResult?:{abi:typeof REPLAY_PREVIEW_ABI;outputDigest:string;stepCount:number;changedPaths:readonly string[]};
+	degradedFallbackUsed:boolean;cloudEvent:CloudEventEnvelope<Record<string,unknown>>;
+}
+export interface ReplayDebuggerServiceOptions{
+	repo:PostgresBatch2FeatureRepository<ReplayDebuggerPayload>;ledger:PostgresUsageLedgerRepository;
+}
+export class ReplayDebuggerError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='ReplayDebuggerError';}
+}
+type Job=FeatureStateRow<ReplayDebuggerPayload>;
+export type ReplayAuthorizer=(principal:ReplayDebuggerPrincipal,source:{workflowId:string;executionId:string;originalPayloadRef:string;originalPayloadDigest:string},action:'capture'|'preview'|'run')=>Promise<boolean>;
+export type ReplayPayloadLoader=(scope:{tenantId:string;workflowId:string;executionId:string;ref:string;digest:string;signal:AbortSignal})=>Promise<unknown>;
+export type ReplayPreviewRunner=(request:{input:unknown;operations:readonly ReplayOperation[];memoryLimitMb:number;timeoutMs:number;signal:AbortSignal})=>Promise<unknown>;
 
-export type DeadLetterState = 'quarantined' | 'replaying' | 'resolved' | 'discarded';
-
-export type ReplayJobAction = 'replay' | 'resolve' | 'discard' | 'quarantine';
-
-export const CreateReplayJobSchema = z.object({
-	executionId: z.string().min(1),
-	failureReason: z.string().min(1).max(500),
-	originalPayload: z.record(z.string(), z.unknown()),
-	maxReplayAttempts: z.number().int().min(1).max(10).default(3),
-	sandboxMemoryLimitMb: z.number().int().min(32).max(1024).default(256),
-	sandboxCpuTimeoutMs: z.number().int().min(50).max(30000).default(5000),
-});
-
-export type CreateReplayJobInput = z.input<typeof CreateReplayJobSchema>;
-export type ParsedCreateReplayJobInput = z.output<typeof CreateReplayJobSchema>;
-
-export const UpdateReplayJobSchema = z.object({
-	version: z.number().int().min(1),
-	action: z.enum(['replay', 'resolve', 'discard', 'quarantine']),
-	patchPayload: z.record(z.string(), z.unknown()).optional(),
-});
-
-export type UpdateReplayJobInput = z.input<typeof UpdateReplayJobSchema>;
-export type ParsedUpdateReplayJobInput = z.output<typeof UpdateReplayJobSchema>;
-
-export interface ReplayDebuggerPayload {
-	executionId: string;
-	failureReason: string;
-	originalPayloadDigest: string;
-	patchPayloadDigest?: string;
-	replayAttempts: number;
-	maxReplayAttempts: number;
-	sandboxMemoryLimitMb: number;
-	sandboxCpuTimeoutMs: number;
-	deadLetterState: DeadLetterState;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
-	degradedFallbackUsed: boolean;
+function repoFor(db:SqlQueryExecutor){return new PostgresBatch2FeatureRepository<ReplayDebuggerPayload>(db,'nrj8n_core_f08_state_f08');}
+function requirePrincipal(principal:ReplayDebuggerPrincipal){
+	for(const value of [principal.tenantId,principal.actorId])if(typeof value!=='string'||!value.trim()||Buffer.byteLength(value,'utf8')>255||value.includes('\0'))throw new ReplayDebuggerError(400,'INVALID_SCOPE','Invalid replay scope.');
+}
+function sourceFor(payload:ParsedCreateReplayJobInput){
+	return {workflowId:payload.workflowId,executionId:payload.executionId,originalPayloadRef:payload.originalPayloadRef,originalPayloadDigest:payload.originalPayloadDigest};
+}
+function event(tenantId:string,payload:Omit<ReplayDebuggerPayload,'cloudEvent'>){
+	return buildCloudEventEnvelope({type:CLOUD_EVENT_TYPE,source:'/nrj8n/replay/preview',tenantId,subject:payload.executionId,
+		data:{workflowId:payload.workflowId,executionId:payload.executionId,deadLetterState:payload.deadLetterState,
+			replayAttempts:payload.replayAttempts,maxReplayAttempts:payload.maxReplayAttempts,degradedFallbackUsed:payload.degradedFallbackUsed}});
+}
+async function lockJob(db:SqlQueryExecutor,tenantId:string,id:string){
+	const r=await db.query(`SELECT id FROM ${qualifyNrj8nTable(db,'nrj8n_core_f08_state_f08')} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[tenantId,id]);
+	const row=await repoFor(db).findById(tenantId,id);
+	if(r.rowCount!==1||!row)throw new ReplayDebuggerError(404,'REPLAY_JOB_NOT_FOUND','Replay job not found.');
+	return row;
 }
 
-export interface ReplayDebuggerPrincipal {
-	tenantId: string;
-	actorId: string;
-}
-
-export interface ReplayDebuggerServiceOptions {
-	repo: PostgresBatch2FeatureRepository<ReplayDebuggerPayload>;
-	ledger: PostgresUsageLedgerRepository;
-	circuitBreaker?: SlidingWindowCircuitBreaker;
-	isolateReplayFn?: (executionId: string, timeoutMs: number) => Promise<void>;
-}
-
-export interface CreateReplayJobResult {
-	record: FeatureStateRow<ReplayDebuggerPayload>;
-	deduplicated: boolean;
-	degradedFallbackUsed: boolean;
-}
-
-export class ReplayDebuggerError extends Error {
-	readonly statusCode: number;
-	readonly code: string;
-
-	constructor(statusCode: number, code: string, message?: string) {
-		super(message ?? code);
-		this.name = 'ReplayDebuggerError';
-		this.statusCode = statusCode;
-		this.code = code;
+export class ReplayDebuggerService{
+	constructor(private readonly options:ReplayDebuggerServiceOptions){}
+	async list(tenantId:string,limit=50,offset=0){return await this.options.repo.listByTenant(tenantId,limit,offset);}
+	async getById(tenantId:string,id:string){return await this.options.repo.findById(tenantId,id);}
+	async remove(principal:ReplayDebuggerPrincipal,id:string):Promise<boolean>{
+		const row=await this.options.repo.findById(principal.tenantId,id);
+		if(!row||row.payload.createdBy!==principal.actorId)return false;
+		throw new ReplayDebuggerError(409,'REPLAY_HISTORY_IMMUTABLE','Captured failure cannot be deleted.');
 	}
 }
 
-function actionToDeadLetterState(action: ReplayJobAction): DeadLetterState {
-	switch (action) {
-		case 'replay':
-			return 'replaying';
-		case 'resolve':
-			return 'resolved';
-		case 'discard':
-			return 'discarded';
-		case 'quarantine':
-			return 'quarantined';
-	}
-}
-
-export class ReplayDebuggerService {
-	private readonly repo: PostgresBatch2FeatureRepository<ReplayDebuggerPayload>;
-	private readonly ledger: PostgresUsageLedgerRepository;
-	private readonly circuitBreaker: SlidingWindowCircuitBreaker;
-	private readonly isolateReplayFn: (executionId: string, timeoutMs: number) => Promise<void>;
-
-	constructor(options: ReplayDebuggerServiceOptions) {
-		this.repo = options.repo;
-		this.ledger = options.ledger;
-		this.circuitBreaker = options.circuitBreaker ?? new SlidingWindowCircuitBreaker();
-		this.isolateReplayFn = options.isolateReplayFn ?? (async () => undefined);
-	}
-
-	async create(
-		principal: ReplayDebuggerPrincipal,
-		idempotencyKey: string,
-		input: CreateReplayJobInput,
-	): Promise<CreateReplayJobResult> {
-		const normalizedKey = idempotencyKey.trim();
-		if (normalizedKey.length === 0) {
-			throw new ReplayDebuggerError(
-				400,
-				'INVALID_IDEMPOTENCY_KEY',
-				'Idempotency key must be a non-empty string.',
-			);
-		}
-
-		const parsedResult = CreateReplayJobSchema.safeParse(input);
-		if (!parsedResult.success) {
-			throw new ReplayDebuggerError(
-				400,
-				'INVALID_REPLAY_JOB_INPUT',
-				parsedResult.error.issues.map((issue) => issue.message).join('; '),
-			);
-		}
-		const parsed = parsedResult.data;
-
-		const originalPayloadDigest = sha256Canonical(parsed.originalPayload);
-
-		const { degradedFallbackUsed } = await this.circuitBreaker.execute(
-			async () => {
-				await this.isolateReplayFn(parsed.executionId, parsed.sandboxCpuTimeoutMs);
-				return true;
-			},
-			() => false,
-		);
-
-		const deadLetterState: DeadLetterState = 'quarantined';
-		const cloudEvent = buildCloudEventEnvelope({
-			type: CLOUD_EVENT_TYPE,
-			source: `/kestrel/tenants/${principal.tenantId}/features/r03-f08`,
-			tenantId: principal.tenantId,
-			subject: parsed.executionId,
-			data: {
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				executionId: parsed.executionId,
-				originalPayloadDigest,
-				maxReplayAttempts: parsed.maxReplayAttempts,
-				sandboxMemoryLimitMb: parsed.sandboxMemoryLimitMb,
-				sandboxCpuTimeoutMs: parsed.sandboxCpuTimeoutMs,
-				deadLetterState,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: ReplayDebuggerPayload = {
-			executionId: parsed.executionId,
-			failureReason: parsed.failureReason,
-			originalPayloadDigest,
-			replayAttempts: 0,
-			maxReplayAttempts: parsed.maxReplayAttempts,
-			sandboxMemoryLimitMb: parsed.sandboxMemoryLimitMb,
-			sandboxCpuTimeoutMs: parsed.sandboxCpuTimeoutMs,
-			deadLetterState,
-			cloudEvent,
-			degradedFallbackUsed,
+/** Reuses trusted failure-journal references (F41/F57); never accepts raw
+ * execution payload as proof that a failed execution actually exists. */
+export async function captureReplayJobTransaction(coordinator:Nrj8nMutationCoordinator,principal:ReplayDebuggerPrincipal,key:string,raw:CreateReplayJobInput,authorize:ReplayAuthorizer){
+	requirePrincipal(principal);const input=CreateReplayJobSchema.parse(raw);
+	if(!(await authorize(principal,sourceFor(input),'capture')))throw new ReplayDebuggerError(403,'REPLAY_SOURCE_FORBIDDEN','Failed execution not authorized.');
+	const digest=sha256Canonical({actorId:principal.actorId,input});
+	return await coordinator.execute({...principal,operation:'nrj8n.replay.capture',idempotencyKey:key,request:{digest}},async(db)=>{
+		const repo=repoFor(db),prior=await repo.findByIdempotencyKey(principal.tenantId,key);
+		const replay=(record:Job)=>{
+			if(record.payload.requestDigest!==digest||record.payload.createdBy!==principal.actorId)throw new ReplayDebuggerError(409,'IDEMPOTENCY_PAYLOAD_CONFLICT','Replay key belongs to another request.');
+			return {jobId:record.id,version:record.version,state:record.status};
 		};
+		if(prior)return replay(prior);
+		const data:Omit<ReplayDebuggerPayload,'cloudEvent'>={...input,createdBy:principal.actorId,requestDigest:digest,replayAttempts:0,deadLetterState:'quarantined',degradedFallbackUsed:false};
+		const payload:ReplayDebuggerPayload={...data,cloudEvent:event(principal.tenantId,data)};
+		const created=await repo.createIdempotent({tenantId:principal.tenantId,idempotencyKey:key,status:'quarantined',payload,auditChecksum:sha256Canonical(payload)});
+		if(created.deduplicated)return replay(created.record);
+		await new PostgresUsageLedgerRepository(db).append({tenantId:principal.tenantId,actorId:principal.actorId,featureId:FEATURE_CODE,entityId:created.record.id,action:'capture',latencyMs:0});
+		return {jobId:created.record.id,version:created.record.version,state:created.record.status};
+	});
+}
 
-		const auditChecksum = sha256Canonical(payload);
-		const { record, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey: normalizedKey,
-			status: deadLetterState,
-			payload,
-			auditChecksum,
-		});
+export async function queueReplayPreviewTransaction(db:SqlQueryExecutor,coordinator:Nrj8nMutationCoordinator,principal:ReplayDebuggerPrincipal,id:string,key:string,
+	raw:UpdateReplayJobInput,encryptionKey:string,authorize:ReplayAuthorizer){
+	requirePrincipal(principal);const input=UpdateReplayJobSchema.parse(raw),operations=parseReplayPlan(input.operations);
+	const prior=await repoFor(db).findById(principal.tenantId,id);
+	if(!prior||prior.payload.createdBy!==principal.actorId||!(await authorize(principal,sourceFor(prior.payload),'preview')))throw new ReplayDebuggerError(404,'REPLAY_JOB_NOT_FOUND','Replay job not found.');
+	if(!/^[a-f0-9]{64}$/i.test(encryptionKey))throw new Error('Invalid preview key.');
+	const planDigest=createHmac('sha256',Buffer.from(encryptionKey,'hex')).update('nrj8n-f08-plan:').update(canonicalReplayJson(operations)).digest('hex');
+	return await coordinator.execute({...principal,operation:'nrj8n.replay.queue-preview',idempotencyKey:key,request:{id,version:input.version,planDigest}},async(transaction)=>{
+		const row=await lockJob(transaction,principal.tenantId,id);
+		if(row.payload.createdBy!==principal.actorId||!(await authorize(principal,sourceFor(row.payload),'preview')))throw new ReplayDebuggerError(404,'REPLAY_JOB_NOT_FOUND','Replay job not found.');
+		if(row.version!==input.version||row.status==='preview_queued'||row.payload.replayAttempts>=row.payload.maxReplayAttempts)throw new ReplayDebuggerError(409,'REPLAY_STATE_CONFLICT','Replay preview is pending, stale or attempts exhausted.');
+		const planVersion=row.version+1;
+		const data:Omit<ReplayDebuggerPayload,'cloudEvent'>={...row.payload,planVersion,planDigest,
+			encryptedPlan:sealPreviewPlan(encryptionKey,row.tenantId,id,planVersion,operations),deadLetterState:'preview_queued',degradedFallbackUsed:false};
+		delete data.previewResult;
+		const payload:ReplayDebuggerPayload={...data,cloudEvent:event(row.tenantId,data)};
+		const updated=await repoFor(transaction).updateWithOptimisticLock({tenantId:row.tenantId,id,expectedVersion:row.version,status:'preview_queued',payload,auditChecksum:sha256Canonical(payload)});
+		await new PostgresNrj8nOutbox(transaction).enqueue({tenantId:row.tenantId,eventKey:`replay-preview:${id}:v${updated.version}`,topic:TOPIC,payload:{jobId:id,version:updated.version}});
+		await new PostgresUsageLedgerRepository(transaction).append({tenantId:row.tenantId,actorId:principal.actorId,featureId:FEATURE_CODE,entityId:id,action:'queue_preview',latencyMs:0});
+		return {jobId:id,version:updated.version,state:updated.status,replayAttempts:payload.replayAttempts};
+	});
+}
 
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: FEATURE_CODE,
-			entityId: record.id,
-			action: deduplicated ? 'create_deduplicated' : 'create',
-			latencyMs: 0,
-		});
-
-		return {
-			record,
-			deduplicated,
-			degradedFallbackUsed,
-		};
-	}
-
-	async list(
-		tenantId: string,
-		limit?: number,
-		offset?: number,
-	): Promise<ReadonlyArray<FeatureStateRow<ReplayDebuggerPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<ReplayDebuggerPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: ReplayDebuggerPrincipal,
-		id: string,
-		input: UpdateReplayJobInput,
-	): Promise<FeatureStateRow<ReplayDebuggerPayload>> {
-		const parsedResult = UpdateReplayJobSchema.safeParse(input);
-		if (!parsedResult.success) {
-			throw new ReplayDebuggerError(
-				400,
-				'INVALID_REPLAY_UPDATE_INPUT',
-				parsedResult.error.issues.map((issue) => issue.message).join('; '),
-			);
+type PreviewResult=ReturnType<typeof executeReplayPreview>;
+type Lease={id:string;leaseId:string;jobId:string;version:number};
+async function finishPreview(coordinator:Nrj8nMutationCoordinator,worker:ReplayDebuggerPrincipal,lease:Lease,result:PreviewResult|null,attempted:boolean){
+	return await coordinator.execute({...worker,operation:'nrj8n.replay.preview-outcome',
+		idempotencyKey:sha256Canonical({id:lease.id,leaseId:lease.leaseId}),request:{...lease,attempted,resultDigest:result?replayDigest(result):null}},async(db)=>{
+		const active=await db.query(`SELECT id FROM ${qualifyNrj8nTable(db,'nrj8n_mutation_outbox')} WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND topic=$4
+			AND delivered_at IS NULL AND lease_until>clock_timestamp() AND payload_json->>'jobId'=$5 AND (payload_json->>'version')::integer=$6 FOR UPDATE`,
+			[worker.tenantId,lease.id,lease.leaseId,TOPIC,lease.jobId,lease.version]);
+		if(active.rowCount!==1)throw new ReplayDebuggerError(409,'REPLAY_LEASE_LOST','Preview lease expired.');
+		const row=await lockJob(db,worker.tenantId,lease.jobId);
+		if(row.version!==lease.version||row.status!=='preview_queued')throw new ReplayDebuggerError(409,'REPLAY_STATE_CONFLICT','Preview is stale.');
+		const outbox=new PostgresNrj8nOutbox(db);
+		if(!attempted){
+			if(!(await outbox.retry(worker.tenantId,lease.id,lease.leaseId,5)))throw new ReplayDebuggerError(409,'REPLAY_LEASE_LOST','Preview lease expired.');
+			return {jobId:row.id,state:'preview_queued',replayAttempts:row.payload.replayAttempts};
 		}
-		const parsed = parsedResult.data;
+		if(!(await outbox.complete(worker.tenantId,lease.id,lease.leaseId)))throw new ReplayDebuggerError(409,'REPLAY_LEASE_LOST','Preview lease expired.');
+		const data:Omit<ReplayDebuggerPayload,'cloudEvent'>={...row.payload,replayAttempts:row.payload.replayAttempts+1,
+			deadLetterState:result?'previewed':'quarantined',degradedFallbackUsed:!result};
+		if(result)data.previewResult=result;
+		const payload:ReplayDebuggerPayload={...data,cloudEvent:event(row.tenantId,data)};
+		const saved=await repoFor(db).updateWithOptimisticLock({tenantId:row.tenantId,id:row.id,expectedVersion:row.version,status:data.deadLetterState,payload,auditChecksum:sha256Canonical(payload)});
+		await db.query(`INSERT INTO ${qualifyNrj8nTable(db,'nrj8n_replay_attempts_f08')}(tenant_id,job_id,attempt,plan_digest,status,output_digest) VALUES($1,$2,$3,$4,$5,$6)`,
+			[row.tenantId,row.id,payload.replayAttempts,payload.planDigest,result?'verified':'failed',result?.outputDigest??null]);
+		await new PostgresUsageLedgerRepository(db).append({tenantId:row.tenantId,actorId:worker.actorId,featureId:FEATURE_CODE,entityId:row.id,action:result?'preview_verified':'preview_failed',latencyMs:0});
+		return {jobId:row.id,state:saved.status,replayAttempts:payload.replayAttempts};
+	});
+}
 
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			throw new ReplayDebuggerError(
-				404,
-				'REPLAY_JOB_NOT_FOUND',
-				`Replay debugger job '${id}' was not found.`,
-			);
-		}
-
-		let nextReplayAttempts = existing.payload.replayAttempts;
-		let degradedFallbackUsed = existing.payload.degradedFallbackUsed;
-		let nextState = actionToDeadLetterState(parsed.action);
-
-		if (parsed.action === 'replay') {
-			if (existing.payload.replayAttempts >= existing.payload.maxReplayAttempts) {
-				throw new ReplayDebuggerError(
-					409,
-					'MAX_REPLAY_ATTEMPTS_EXCEEDED',
-					`Replay job '${id}' exceeded maximum replay attempts (${existing.payload.maxReplayAttempts}).`,
-				);
-			}
-			nextReplayAttempts = existing.payload.replayAttempts + 1;
-			const cb = await this.circuitBreaker.execute(
-				async () => {
-					await this.isolateReplayFn(
-						existing.payload.executionId,
-						existing.payload.sandboxCpuTimeoutMs,
-					);
-					return true;
-				},
-				() => false,
-			);
-			degradedFallbackUsed = cb.degradedFallbackUsed;
-			if (degradedFallbackUsed) {
-				nextState = 'quarantined';
-			}
-		}
-
-		const patchPayloadDigest =
-			parsed.patchPayload !== undefined
-				? sha256Canonical(parsed.patchPayload)
-				: existing.payload.patchPayloadDigest;
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: CLOUD_EVENT_TYPE,
-			source: `/kestrel/tenants/${principal.tenantId}/features/r03-f08`,
-			tenantId: principal.tenantId,
-			subject: existing.payload.executionId,
-			data: {
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				executionId: existing.payload.executionId,
-				action: parsed.action,
-				replayAttempts: nextReplayAttempts,
-				maxReplayAttempts: existing.payload.maxReplayAttempts,
-				deadLetterState: nextState,
-				degradedFallbackUsed,
-				...(patchPayloadDigest !== undefined ? { patchPayloadDigest } : {}),
-			},
-		});
-
-		const nextPayload: ReplayDebuggerPayload = {
-			executionId: existing.payload.executionId,
-			failureReason: existing.payload.failureReason,
-			originalPayloadDigest: existing.payload.originalPayloadDigest,
-			...(patchPayloadDigest !== undefined ? { patchPayloadDigest } : {}),
-			replayAttempts: nextReplayAttempts,
-			maxReplayAttempts: existing.payload.maxReplayAttempts,
-			sandboxMemoryLimitMb: existing.payload.sandboxMemoryLimitMb,
-			sandboxCpuTimeoutMs: existing.payload.sandboxCpuTimeoutMs,
-			deadLetterState: nextState,
-			cloudEvent,
-			degradedFallbackUsed,
-		};
-
-		const auditChecksum = sha256Canonical(nextPayload);
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: parsed.version,
-			status: nextState,
-			payload: nextPayload,
-			auditChecksum,
-		});
-
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: FEATURE_CODE,
-			entityId: updated.id,
-			action: `update_${parsed.action}`,
-			latencyMs: 0,
-		});
-
-		return updated;
+/** Executes only deterministic preview, never live workflow side effects. The
+ * provider must run actual fixed interpreter under its resource limits. */
+export async function dispatchReplayPreview(db:SqlQueryExecutor,coordinator:Nrj8nMutationCoordinator,worker:ReplayDebuggerPrincipal,encryptionKey:string,
+	authorize:ReplayAuthorizer,loadPayload:ReplayPayloadLoader,runner?:ReplayPreviewRunner){
+	requirePrincipal(worker);
+	const claims=await new PostgresNrj8nOutbox(db).claim(worker.tenantId,1,60,TOPIC);
+	for(const claim of claims){
+		const data=claim.payload;
+		if(!data||typeof data!=='object'||Array.isArray(data)||typeof data.jobId!=='string'||typeof data.version!=='number')throw new ReplayDebuggerError(409,'INVALID_PREVIEW_INTENT','Invalid preview intent.');
+		const row=await repoFor(db).findById(worker.tenantId,data.jobId);
+		if(!row||row.status!=='preview_queued'||row.version!==data.version||!row.payload.encryptedPlan||row.payload.planVersion!==row.version)throw new ReplayDebuggerError(409,'REPLAY_STATE_CONFLICT','Preview is stale.');
+		const source=sourceFor(row.payload),requester={tenantId:row.tenantId,actorId:row.payload.createdBy};
+		const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
+		let result:PreviewResult|null=null,attempted=false;
+		try{
+			await Promise.race([
+				(async()=>{
+					if(!runner||!(await authorize(requester,source,'preview'))||!(await authorize(worker,source,'run'))||controller.signal.aborted)return;
+					const input=await loadPayload({tenantId:worker.tenantId,workflowId:source.workflowId,executionId:source.executionId,ref:source.originalPayloadRef,digest:source.originalPayloadDigest,signal:controller.signal});
+					if(controller.signal.aborted||Buffer.byteLength(canonicalReplayJson(input),'utf8')>64*1024||replayDigest(input)!==source.originalPayloadDigest)return;
+					const encryptedPlan=row.payload.encryptedPlan;
+					if(!encryptedPlan)return;
+					const plan=openPreviewPlan(encryptionKey,row.tenantId,row.id,row.version,encryptedPlan);
+					const check=createHmac('sha256',Buffer.from(encryptionKey,'hex')).update('nrj8n-f08-plan:').update(canonicalReplayJson(plan)).digest('hex');
+					if(check!==row.payload.planDigest)return;
+					// Host deterministic result is verification only; an actual runner
+					// result is required before marking the preview successful.
+					attempted=true;
+					const actual=await runner({input,operations:plan,memoryLimitMb:row.payload.sandboxMemoryLimitMb,timeoutMs:row.payload.sandboxCpuTimeoutMs,signal:controller.signal});
+					if(controller.signal.aborted)return;
+					const expected=executeReplayPreview(input,plan);
+					if(canonicalReplayJson(actual)===canonicalReplayJson(expected))result=expected;
+				})(),
+				new Promise<void>((_resolve,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('Preview deadline exceeded.'));},10_000);}),
+			]);
+		}catch{ /* No verified runner result, no simulated success. */ }
+		finally{if(timer!==undefined)clearTimeout(timer);}
+		return await finishPreview(coordinator,worker,{id:claim.id,leaseId:claim.leaseId,jobId:row.id,version:row.version},result,attempted);
 	}
-
-	async remove(principal: ReplayDebuggerPrincipal, id: string): Promise<boolean> {
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: FEATURE_CODE,
-				entityId: id,
-				action: 'remove',
-				latencyMs: 0,
-			});
-		}
-		return deleted;
-	}
+	return null;
 }

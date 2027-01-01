@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
 	type FeatureStateRow,
 	OptimisticLockError,
+	qualifyNrj8nTable,
 	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 
@@ -58,7 +59,7 @@ function mapRow<TPayload>(row: RawFeatureStateDbRow): FeatureStateRow<TPayload> 
 }
 
 export class PostgresBatch2FeatureRepository<TPayload = Record<string, unknown>> {
-	private readonly tableName: Batch2TableName;
+	private readonly tableName: string;
 	private readonly db: SqlQueryExecutor;
 
 	constructor(db: SqlQueryExecutor, tableName: Batch2TableName) {
@@ -66,7 +67,7 @@ export class PostgresBatch2FeatureRepository<TPayload = Record<string, unknown>>
 			throw new Error(`Disallowed Batch 2 table name: ${String(tableName)}`);
 		}
 		this.db = db;
-		this.tableName = tableName;
+		this.tableName = qualifyNrj8nTable(db, tableName);
 	}
 
 	async createIdempotent(params: {
