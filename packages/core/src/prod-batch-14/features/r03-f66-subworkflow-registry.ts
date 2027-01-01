@@ -18,8 +18,8 @@ const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export class SubworkflowRegistryError extends Error {
 	constructor(
-		public readonly statusCode: number,
-		public readonly code: string,
+		readonly statusCode: number,
+		readonly code: string,
 		message: string,
 	) {
 		super(message);
@@ -155,7 +155,7 @@ export class SubworkflowRegistryService {
 		principal: { tenantId: string },
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<SubworkflowPackagePayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<SubworkflowPackagePayload>>> {
 		return await this.repo.listByTenant(principal.tenantId, limit, offset);
 	}
 
