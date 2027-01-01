@@ -23,7 +23,7 @@ describe('F76 actual durable per-client rollout receipts', () => {
 	it('enforces tenant grants, real receipt identity, idempotency and receipt-linked billing intent', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
@@ -202,7 +202,7 @@ describe('F76 actual durable per-client rollout receipts', () => {
 	it('reserves 100 actual isolated target intents with zero fabricated sync count', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
-			expect(source.options.type).toBe('sqlite');
+			expect(['sqlite', 'sqlite-pooled']).toContain(source.options.type);
 			return;
 		}
 		const tenantId = randomUUID(),
