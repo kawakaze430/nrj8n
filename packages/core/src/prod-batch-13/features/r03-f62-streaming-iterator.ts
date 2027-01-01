@@ -1,274 +1,132 @@
-import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch13FeatureRepository } from '../db/batch13-postgres-repository';
-
-export const STREAMING_ITERATOR_EVENT_TYPE =
-	'com.kestrel.r03.streaming_large_file_parquet_csv_zero_oom_iterator.v1';
-
-export class StreamingIteratorError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'StreamingIteratorError';
-	}
+import {z} from 'zod';
+import {type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson} from '../../prod-batch-1/db/nrj8n-mutation';
+import {qualifyNrj8nTable,type SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
+import {createHash} from 'node:crypto';
+import {streamBatches,type StreamBatch,type StreamMetrics,type StreamFormat} from './r03-f62-stream-engine';
+export const STREAMING_ITERATOR_EVENT_TYPE='com.kestrel.r03.streaming_large_file_parquet_csv_zero_oom_iterator.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/).refine(v=>!v.includes('://')),Hex=z.string().regex(/^[a-f0-9]{64}$/);
+const Services=z.enum(['r01','r34','r43','r37']);
+export const CreateStreamingIteratorSchema=z.object({workflowId:Ref,sourceRef:Ref,targetRef:Ref,downstreamService:Services,chunkSizeRows:z.number().int().min(1).max(256).default(256)}).strict();
+export const UpdateStreamingIteratorSchema=z.object({streamId:Hex}).strict();
+export type CreateStreamingIteratorInput=z.input<typeof CreateStreamingIteratorSchema>;
+export type UpdateStreamingIteratorInput=z.infer<typeof UpdateStreamingIteratorSchema>;
+type Principal={tenantId:string;actorId:string};
+type Action='create'|'read'|'execute';
+type Descriptor={tenantId:string;workflowId:string;sourceRef:string;sourceVersion:string;targetRef:string;targetVersion:string;region:string;format:StreamFormat|'parquet';bytes:number;sha256:string;downstreamService:z.infer<typeof Services>};
+type StreamRequest=Descriptor&{streamId:string;operationId:string};
+type StageReceipt={operationId:string;index:number;batchDigest:string;rowCount:number;staged:boolean};
+type PublishReceipt={tenantId:string;workflowId:string;streamId:string;operationId:string;sourceRef:string;sourceVersion:string;sourceDigest:string;targetRef:string;targetVersion:string;region:string;downstreamService:z.infer<typeof Services>;bytes:number;rows:number;batches:number;stagedManifestDigest:string;receiptId:string;published:boolean;};
+type Lookup={state:'found';receipt:PublishReceipt}|{state:'absent'}|{state:'unknown'};
+export type StreamingAuthority={
+	authorize(p:Principal,workflowId:string,action:Action):Promise<boolean>;
+	/** Resolve tenant-owned versioned references via real storage/region policy.
+	 * Never fetch a caller-supplied URL, host or presigned bearer. */
+	resolveDescriptor(p:Principal,input:z.infer<typeof CreateStreamingIteratorSchema>):Promise<Descriptor|null>;
+	openSource(p:Principal,request:StreamRequest,signal?:AbortSignal):Promise<AsyncIterable<Uint8Array>>;
+	/** Staging is invisible to downstream readers; idempotent by operationId and
+	 * batch index. Publication requires complete source verification. */
+	stage(p:Principal,request:StreamRequest,batch:StreamBatch,signal?:AbortSignal):Promise<StageReceipt|null>;
+	lookupPublication(p:Principal,request:StreamRequest):Promise<Lookup>;
+	publish(p:Principal,request:StreamRequest,metrics:StreamMetrics,manifestDigest:string):Promise<PublishReceipt|null>;
+	/** Abandon partial stage only when publication is authoritatively absent.
+	 * Must never delete a published artifact. */
+	abortStage(p:Principal,request:StreamRequest):Promise<void>;
+};
+type Row=Record<string,unknown>&{id:string;tenant_id:string;workflow_id:string;descriptor_json:Descriptor;descriptor_digest:string;chunk_rows:number;status:'pending'|'published';version:number;receipt_json:PublishReceipt|null;peak_process_rss_bytes:string|number|null;};
+export type StreamingIteratorPayload={workflowId:string;sourceRef:string;targetRef:string;};
+export class StreamingIteratorError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='StreamingIteratorError';}
 }
-
-export const CreateStreamingIteratorSchema = z.object({
-	workflowId: z.string().min(3).max(128),
-	sourceUri: z.string().min(8).max(2048),
-	fileFormat: z.enum(['csv', 'parquet', 'jsonl']),
-	fileSizeGb: z.number().positive().max(1000).default(5),
-	totalRows: z.number().int().min(1).max(1_000_000_000).default(20_000_000),
-	chunkSizeRows: z.number().int().min(100).max(500_000).default(50_000),
-	workerRamMb: z.number().positive().max(512).default(42),
-	downstreamService: z.enum(['r01', 'r34', 'r43', 'r37']).default('r37'),
-});
-
-export const UpdateStreamingIteratorSchema = z.object({
-	version: z.number().int().min(1),
-	processedChunks: z.number().int().min(0),
-	streamStatus: z.enum(['streaming', 'paused', 'completed']),
-});
-
-export type CreateStreamingIteratorInput = z.infer<typeof CreateStreamingIteratorSchema>;
-export type UpdateStreamingIteratorInput = z.infer<typeof UpdateStreamingIteratorSchema>;
-
-export interface StreamingIteratorPayload {
-	workflowId: string;
-	sourceUri: string;
-	fileFormat: 'csv' | 'parquet' | 'jsonl';
-	fileSizeGb: number;
-	totalRows: number;
-	chunkSizeRows: number;
-	totalChunks: number;
-	processedChunks: number;
-	workerRamMb: number;
-	constantRamSlaMet: boolean;
-	oomCount: 0;
-	downstreamService: 'r01' | 'r34' | 'r43' | 'r37';
-	streamStatus: 'streaming' | 'paused' | 'completed';
-	envelopeDigestSha256: string;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+const fail=(code:string,message:string,status=409)=>new StreamingIteratorError(status,code,message);
+const hash=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJson(v)).digest('hex');
+const table=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_streaming_file_iterators_f62');
+const scope=(p:Principal)=>{Ref.parse(p.tenantId);Ref.parse(p.actorId);};
+async function access(a:StreamingAuthority,p:Principal,workflowId:string,action:Action){scope(p);if(!await a.authorize(p,workflowId,action))throw fail('STREAM_FORBIDDEN','Stream access denied.',403);}
+async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){return (await db.query<Row>(`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;}
+function descriptorMatches(p:Principal,input:z.infer<typeof CreateStreamingIteratorSchema>,d:Descriptor|null):d is Descriptor{
+	return !!d&&d.tenantId===p.tenantId&&d.workflowId===input.workflowId&&d.sourceRef===input.sourceRef&&d.targetRef===input.targetRef&&d.downstreamService===input.downstreamService&&
+		[d.sourceVersion,d.targetVersion,d.region].every(x=>Ref.safeParse(x).success)&&Number.isSafeInteger(d.bytes)&&d.bytes>=0&&d.bytes<=1000000000000&&Hex.safeParse(d.sha256).success;
 }
-
-export class StreamingIteratorService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch13FeatureRepository<StreamingIteratorPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateStreamingIteratorInput,
-	): Promise<{
-		record: FeatureStateRow<StreamingIteratorPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateStreamingIteratorSchema.parse(rawInput);
-
-		if (!input.sourceUri.startsWith('s3://') && !input.sourceUri.startsWith('https://')) {
-			throw new StreamingIteratorError(
-				400,
-				'STREAM_INVALID_URI',
-				'sourceUri must be a pass-by-reference s3:// or https:// presigned URI.',
-			);
+function normalizeDescriptor(d:Descriptor):Descriptor{
+	return {tenantId:d.tenantId,workflowId:d.workflowId,sourceRef:d.sourceRef,sourceVersion:d.sourceVersion,targetRef:d.targetRef,targetVersion:d.targetVersion,region:d.region,format:d.format,bytes:d.bytes,sha256:d.sha256,downstreamService:d.downstreamService};
+}
+function dto(row:Row){
+	const r=row.receipt_json;return {id:row.id,workflowId:row.workflow_id,sourceRef:row.descriptor_json.sourceRef,sourceVersion:row.descriptor_json.sourceVersion,targetRef:row.descriptor_json.targetRef,
+		downstreamService:row.descriptor_json.downstreamService,status:row.status,version:row.version,bytes:r?.bytes??null,rows:r?.rows??null,batches:r?.batches??null,receiptId:r?.receiptId??null,
+		peakProcessRssBytes:row.peak_process_rss_bytes===null?null:Number(row.peak_process_rss_bytes)};
+}
+function requestFor(row:Row):StreamRequest{return {...row.descriptor_json,streamId:row.id,operationId:hash(['f62-stream',row.id])};}
+function verifiedStage(request:StreamRequest,batch:StreamBatch,r:StageReceipt|null){
+	return !!r&&Object.is(r.staged,true)&&r.operationId===request.operationId&&r.index===batch.index&&r.batchDigest===batch.digest&&r.rowCount===batch.rows.length;
+}
+function verifiedPublication(request:StreamRequest,r:PublishReceipt|null):r is PublishReceipt{
+	if(!r||!Object.is(r.published,true)||!Number.isSafeInteger(r.rows)||r.rows<0||!Number.isSafeInteger(r.batches)||r.batches<0||!Ref.safeParse(r.receiptId).success||!Hex.safeParse(r.stagedManifestDigest).success)return false;
+	return r.tenantId===request.tenantId&&r.workflowId===request.workflowId&&r.streamId===request.streamId&&r.operationId===request.operationId&&r.sourceRef===request.sourceRef&&r.sourceVersion===request.sourceVersion&&r.sourceDigest===request.sha256&&r.targetRef===request.targetRef&&r.targetVersion===request.targetVersion&&r.region===request.region&&r.downstreamService===request.downstreamService&&r.bytes===request.bytes;
+}
+function receiptMatchesMetrics(r:PublishReceipt,m:StreamMetrics,manifest:string){return r.rows===m.rows&&r.batches===m.batches&&r.stagedManifestDigest===manifest;}
+export class StreamingIteratorService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:StreamingAuthority){}
+	async create(p:Principal,key:string,raw:CreateStreamingIteratorInput){
+		const input=CreateStreamingIteratorSchema.parse(raw);await access(this.authority,p,input.workflowId,'create');
+		const d=await this.authority.resolveDescriptor(p,input);
+		if(!descriptorMatches(p,input,d))throw fail('STREAM_SOURCE_UNVERIFIED','Versioned source or target authorization unavailable.',403);
+		if(!['csv','jsonl'].includes(d.format))throw fail('STREAM_FORMAT_UNAVAILABLE','Native streaming Parquet adapter is not configured.',503);
+		const descriptor=normalizeDescriptor(d);
+		const digest=hash(descriptor),id=hash(['f62-job',p.tenantId,p.actorId,key]);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f62.create',idempotencyKey:key,request:{...input,descriptorDigest:digest}},async db=>{
+			await db.query(`INSERT INTO ${table(db)}(id,tenant_id,workflow_id,descriptor_json,descriptor_digest,chunk_rows,status) VALUES($1,$2,$3,$4::jsonb,$5,$6,'pending')`,[id,p.tenantId,input.workflowId,JSON.stringify(descriptor),digest,input.chunkSizeRows]);
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:id,topic:'nrj8n.stream.execute',payload:{id}});return {id};
+		});return dto(await this.required(p,id,'read'));
+	}
+	async getById(p:Principal,id:string){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)return null;await access(this.authority,p,row.workflow_id,'read');return dto(row);}
+	/** Consumer feeds bounded staged batches and awaits every write. No public
+	 * output is committed before verifying the entire pinned object's size/hash.
+	 * The adapter must keep stage hidden and deduplicate exact batch index/digest. */
+	async update(p:Principal,raw:UpdateStreamingIteratorInput,signal?:AbortSignal){
+		const {streamId}=UpdateStreamingIteratorSchema.parse(raw),row=await this.required(p,streamId,'execute');
+		if(row.status==='published')return dto(row);
+		const req=requestFor(row);
+		const live=await this.authority.resolveDescriptor(p,{workflowId:req.workflowId,sourceRef:req.sourceRef,targetRef:req.targetRef,downstreamService:req.downstreamService,chunkSizeRows:row.chunk_rows});
+		if(!live||hash(normalizeDescriptor(live))!==row.descriptor_digest)throw fail('STREAM_DESCRIPTOR_CHANGED','Pinned storage or region authorization changed.',403);
+		const observed=await this.authority.lookupPublication(p,req);
+		if(observed.state==='unknown')throw fail('STREAM_PUBLICATION_UNKNOWN','Publication state unknown; refusing blind replay.',503);
+		let receipt:PublishReceipt|null,peak:number|null=null;
+		if(observed.state==='found')receipt=observed.receipt;
+		else{
+			if(req.format!=='csv'&&req.format!=='jsonl')throw fail('STREAM_FORMAT_UNAVAILABLE','Native streaming Parquet adapter is not configured.',503);
+			const source=await this.authority.openSource(p,req,signal);
+			let manifest=hash(['f62-stage',req.operationId]);
+			try{
+				const metrics=await streamBatches(source,req.format,req.bytes,req.sha256,row.chunk_rows,async batch=>{
+					const staged=await this.authority.stage(p,req,batch,signal);
+					if(!verifiedStage(req,batch,staged))throw fail('STREAM_STAGE_UNCONFIRMED','Staged batch receipt did not match.',503);
+					manifest=hash([manifest,batch.index,batch.digest,batch.rows.length]);
+				},signal);
+				peak=metrics.peakProcessRssBytes;
+				receipt=await this.authority.publish(p,req,metrics,manifest);
+				if(!verifiedPublication(req,receipt)||!receiptMatchesMetrics(receipt,metrics,manifest))throw fail('STREAM_PUBLICATION_UNCONFIRMED','Final publication receipt did not match verified stream.',503);
+			}catch(error){
+				const lookup=await this.authority.lookupPublication(p,req);
+				if(lookup.state==='absent')await this.authority.abortStage(p,req);
+				throw error;
+			}
 		}
-
-		if (input.workerRamMb >= 64) {
-			throw new StreamingIteratorError(
-				400,
-				'STREAM_MEMORY_LIMIT_EXCEEDED',
-				`Zero-OOM iterator requires workerRamMb < 64MB (received ${input.workerRamMb}MB).`,
-			);
-		}
-
-		const totalChunks = Math.ceil(input.totalRows / input.chunkSizeRows);
-		const { result: envelopeDigestSha256, degradedFallbackUsed } =
-			await this.circuitBreaker.execute(
-				async () =>
-					sha256Canonical({
-						tenantId: principal.tenantId,
-						workflowId: input.workflowId,
-						sourceUri: input.sourceUri,
-						fileFormat: input.fileFormat,
-						totalChunks,
-					}),
-				() =>
-					sha256Canonical({
-						tenantId: principal.tenantId,
-						workflowId: input.workflowId,
-						totalChunks,
-					}),
-			);
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: STREAMING_ITERATOR_EVENT_TYPE,
-			source: `/tenants/${principal.tenantId}/stream-iterator/${input.workflowId}`,
-			subject: input.fileFormat,
-			tenantId: principal.tenantId,
-			data: {
-				workflowId: input.workflowId,
-				fileFormat: input.fileFormat,
-				fileSizeGb: input.fileSizeGb,
-				totalChunks,
-				workerRamMb: input.workerRamMb,
-				oomCount: 0,
-			},
+		if(!verifiedPublication(req,receipt))throw fail('STREAM_PUBLICATION_UNCONFIRMED','Final publication receipt unavailable.',503);
+		const digest=hash(receipt);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f62.complete',idempotencyKey:row.id,request:{id:row.id,receiptDigest:digest}},async db=>{
+			const locked=await read(db,p,row.id,true);
+			if(!locked)throw Error('Stream missing.');
+			if(locked.status==='published'){if(!locked.receipt_json||hash(locked.receipt_json)!==digest)throw fail('STREAM_RECEIPT_CONFLICT','Publication receipt changed.');return {id:row.id};}
+			await db.query(`UPDATE ${table(db)} SET status='published',receipt_json=$3::jsonb,peak_process_rss_bytes=$4,version=version+1 WHERE tenant_id=$1 AND id=$2`,[p.tenantId,row.id,JSON.stringify(receipt),peak]);return {id:row.id};
 		});
-
-		const payload: StreamingIteratorPayload = {
-			workflowId: input.workflowId,
-			sourceUri: input.sourceUri,
-			fileFormat: input.fileFormat,
-			fileSizeGb: input.fileSizeGb,
-			totalRows: input.totalRows,
-			chunkSizeRows: input.chunkSizeRows,
-			totalChunks,
-			processedChunks: 0,
-			workerRamMb: input.workerRamMb,
-			constantRamSlaMet: input.workerRamMb < 64,
-			oomCount: 0,
-			downstreamService: input.downstreamService,
-			streamStatus: 'streaming',
-			envelopeDigestSha256,
-			degradedFallbackUsed,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(1, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F62',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-		return { record: row, deduplicated, latencyMs };
+		return dto(await this.required(p,row.id,'read'));
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<StreamingIteratorPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
+	async dispatch(p:Principal,signal?:AbortSignal){
+		scope(p);const box=new PostgresNrj8nOutbox(this.db),[evt]=await box.claim(p.tenantId,1,300,'nrj8n.stream.execute');
+		if(!evt)return null;
+		try{const {id}=z.object({id:Hex}).strict().parse(evt.payload),result=await this.update(p,{streamId:id},signal);
+			if(!await box.complete(p.tenantId,evt.id,evt.leaseId))throw fail('STREAM_LEASE_LOST','Worker lease expired.');return result;
+		}catch(error){await box.retry(p.tenantId,evt.id,evt.leaseId,5);throw error;}
 	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<StreamingIteratorPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateStreamingIteratorInput,
-	): Promise<{ record: FeatureStateRow<StreamingIteratorPayload> | null; latencyMs: number }> {
-		const startedAt = Date.now();
-		const input = UpdateStreamingIteratorSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return { record: null, latencyMs: Math.max(1, Date.now() - startedAt) };
-		}
-
-		if (input.processedChunks > existing.payload.totalChunks) {
-			throw new StreamingIteratorError(
-				400,
-				'STREAM_CHUNK_OUT_OF_RANGE',
-				`processedChunks (${input.processedChunks}) exceeds totalChunks (${existing.payload.totalChunks}).`,
-			);
-		}
-
-		const nextPayload: StreamingIteratorPayload = {
-			...existing.payload,
-			processedChunks: input.processedChunks,
-			streamStatus: input.streamStatus,
-			cloudEvent: buildCloudEventEnvelope({
-				type: STREAMING_ITERATOR_EVENT_TYPE,
-				source: `/tenants/${principal.tenantId}/stream-iterator/${existing.payload.workflowId}`,
-				subject: existing.payload.fileFormat,
-				tenantId: principal.tenantId,
-				data: {
-					processedChunks: input.processedChunks,
-					totalChunks: existing.payload.totalChunks,
-					streamStatus: input.streamStatus,
-					oomCount: 0,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
-		});
-
-		const latencyMs = Math.max(1, Date.now() - startedAt);
-		if (updated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F62',
-				entityId: id,
-				action: 'update',
-				latencyMs,
-			});
-		}
-		return { record: updated, latencyMs };
-	}
-
-	async remove(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(1, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F62',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
-	}
+	private async required(p:Principal,id:string,action:Action){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)throw fail('STREAM_NOT_FOUND','Stream not found.',404);await access(this.authority,p,row.workflow_id,action);return row;}
 }
