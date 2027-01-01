@@ -72,8 +72,8 @@ export interface AgentOrchestrationPayload {
 	readonly modelRoute: ModelRoute;
 	readonly extractedFields: Record<string, string>;
 	readonly confidenceScore: number;
-	readonly sourceSpans: ReadonlyArray<AgentSourceSpan>;
-	readonly toolTrace: ReadonlyArray<ToolTraceEntry>;
+	readonly sourceSpans: readonly AgentSourceSpan[];
+	readonly toolTrace: readonly ToolTraceEntry[];
 	readonly cloudEvent: CloudEventEnvelope<AgentCloudEventData>;
 	readonly degradedFallbackUsed: boolean;
 }
@@ -138,7 +138,7 @@ function sha256Hex(value: string): string {
 
 function enforceToolAllowlist(
 	allowedTools: readonly string[],
-	entries: ReadonlyArray<ToolTraceEntry>,
+	entries: readonly ToolTraceEntry[],
 ): void {
 	for (const entry of entries) {
 		if (!entry.allowed || !allowedTools.includes(entry.tool)) {
@@ -150,7 +150,7 @@ function enforceToolAllowlist(
 function computeSpansFromPrompt(
 	prompt: string,
 	fields: Record<string, string>,
-): ReadonlyArray<AgentSourceSpan> {
+): readonly AgentSourceSpan[] {
 	const spans: AgentSourceSpan[] = [];
 	for (const [key, value] of Object.entries(fields)) {
 		if (value.length === 0) continue;
@@ -173,7 +173,7 @@ function heuristicStructuredExtract(
 ): {
 	fields: Record<string, string>;
 	confidence: number;
-	spans: ReadonlyArray<AgentSourceSpan>;
+	spans: readonly AgentSourceSpan[];
 } {
 	const fields: Record<string, string> = {};
 	const spans: AgentSourceSpan[] = [];
@@ -248,14 +248,14 @@ export class LangChainMcpService {
 		const parsed = CreateAgentRunSchema.parse(input);
 		const allowedTools = Array.from(new Set(parsed.allowedTools));
 		const promptDigest = sha256Hex(parsed.prompt);
-		const initialToolTrace: ReadonlyArray<ToolTraceEntry> = [];
+		const initialToolTrace: readonly ToolTraceEntry[] = [];
 
 		// Fail-closed allowlist verification prior to persistence
 		enforceToolAllowlist(allowedTools, initialToolTrace);
 
 		let extractedFields: Record<string, string>;
 		let confidenceScore: number;
-		let sourceSpans: ReadonlyArray<AgentSourceSpan>;
+		let sourceSpans: readonly AgentSourceSpan[];
 		let degradedFallbackUsed: boolean;
 
 		if (parsed.modelRoute !== 'local-heuristic' && this.r38InferenceFn) {
@@ -379,7 +379,7 @@ export class LangChainMcpService {
 		const incomingTrace = parsed.toolTrace ?? [];
 		enforceToolAllowlist(existing.payload.allowedTools, incomingTrace);
 
-		const mergedToolTrace: ReadonlyArray<ToolTraceEntry> = [
+		const mergedToolTrace: readonly ToolTraceEntry[] = [
 			...existing.payload.toolTrace,
 			...incomingTrace,
 		];
