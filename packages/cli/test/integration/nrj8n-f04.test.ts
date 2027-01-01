@@ -42,11 +42,9 @@ describe('F04 durable grounded extraction worker', () => {
 		// Trusted test fixture: the production host must supply native tenant/model
 		// and actual read-only MCP registry authorization.
 		const authorize: AgentRunAuthorizer = async (actor, _route, tools) =>
-			Promise.resolve(
-				actor.tenantId === tenantId &&
-					actor.actorId === principal.actorId &&
-					tools.every((tool) => tool === 'lookup'),
-			);
+			actor.tenantId === tenantId &&
+			actor.actorId === principal.actorId &&
+			tools.every((tool) => tool === 'lookup');
 		const input = {
 			agentName: 'structured',
 			prompt: 'city: AlphanumericSecretDelhi',
@@ -128,22 +126,21 @@ describe('F04 durable grounded extraction worker', () => {
 			expect(context.principal).toEqual(principal);
 			expect(context.operationId).toContain(id);
 			if (!context.observations.length)
-				return Promise.resolve({ kind: 'tool', tool: 'lookup', args: { city: 'Delhi' } });
+				return { kind: 'tool', tool: 'lookup', args: { city: 'Delhi' } };
 			expect(context.observations).toEqual([{ tool: 'lookup', output: { found: true } }]);
-			return Promise.resolve({
+			return {
 				kind: 'result',
 				fields: { city: 'AlphanumericSecretDelhi' },
 				confidence: 0.91,
-			});
+			};
 		};
 		const tools: McpReadOnlyToolAdapter = {
-			authorize: async (actor, tool) =>
-				Promise.resolve(actor.tenantId === tenantId && tool === 'lookup'),
+			authorize: async (actor, tool) => actor.tenantId === tenantId && tool === 'lookup',
 			invoke: async (context) => {
 				expect(context.operationId).toBe(`agent:${id}:step:0`);
 				expect(context.args).toEqual({ city: 'Delhi' });
 				toolCalls += 1;
-				return Promise.resolve({ found: true });
+				return { found: true };
 			},
 		};
 		await new PostgresNrj8nOutbox(db).enqueue({
@@ -217,7 +214,7 @@ describe('F04 durable grounded extraction worker', () => {
 			authorize,
 		);
 		const hallucination: R38InferenceFn = async () =>
-			Promise.resolve({ kind: 'result', fields: { city: 'invented' }, confidence: 0.99 });
+			({ kind: 'result', fields: { city: 'invented' }, confidence: 0.99 });
 		await dispatchAgentRunBatch(db, coordinator, worker, encryptionKey, authorize, hallucination);
 		const fallback = await repo.findById(tenantId, bad.result.runId);
 		expect(fallback).toMatchObject({
@@ -238,7 +235,7 @@ describe('F04 durable grounded extraction worker', () => {
 			authorize,
 		);
 		const disallowed: R38InferenceFn = async () =>
-			Promise.resolve({ kind: 'tool', tool: 'outside', args: {} });
+			({ kind: 'tool', tool: 'outside', args: {} });
 		await dispatchAgentRunBatch(
 			db,
 			coordinator,
