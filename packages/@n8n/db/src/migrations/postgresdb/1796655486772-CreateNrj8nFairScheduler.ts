@@ -1,9 +1,11 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const pools=escape.tableName('nrj8n_fair_pools_f72'),tenants=escape.tableName('nrj8n_fair_tenants_f72');
-		const jobs=escape.tableName('nrj8n_fair_share_queue_f72'),leases=escape.tableName('nrj8n_fair_leases_f72');
+export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const pools = escape.tableName('nrj8n_fair_pools_f72'),
+			tenants = escape.tableName('nrj8n_fair_tenants_f72');
+		const jobs = escape.tableName('nrj8n_fair_share_queue_f72'),
+			leases = escape.tableName('nrj8n_fair_leases_f72');
 		await runQuery(`CREATE TABLE ${pools}(
 			pool_id TEXT PRIMARY KEY,policy_json JSONB NOT NULL,queued_count INTEGER NOT NULL DEFAULT 0 CHECK(queued_count>=0),
 			inflight_count INTEGER NOT NULL DEFAULT 0 CHECK(inflight_count>=0),cursor_tenant TEXT,cursor_burst INTEGER NOT NULL DEFAULT 0 CHECK(cursor_burst BETWEEN 0 AND 64),
@@ -36,11 +38,19 @@ export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigratio
 				OR(status='started' AND started_at_ms IS NOT NULL AND permit_digest IS NOT NULL AND receipt_json IS NULL AND receipt_digest IS NULL)
 				OR(status IN('completed','failed') AND started_at_ms IS NOT NULL AND permit_digest IS NOT NULL AND receipt_json IS NOT NULL AND receipt_digest IS NOT NULL))
 		)`);
-		await runQuery(`ALTER TABLE ${jobs} ADD CONSTRAINT nrj8n_f72_job_current_lease_fk FOREIGN KEY(id,lease_id) REFERENCES ${leases}(job_id,lease_id) DEFERRABLE INITIALLY DEFERRED`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f72_queued_head')} ON ${jobs}(pool_id,tenant_id,queue_order) WHERE status='queued'`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f72_unstarted_expiry')} ON ${jobs}(pool_id,lease_until_ms) WHERE status='leased'`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f72_queue_latency')} ON ${jobs}(pool_id,tenant_id,started_at_ms DESC) WHERE started_at_ms IS NOT NULL`);
-		const jobGuard=escape.functionName('nrj8n_f72_job_guard');
+		await runQuery(
+			`ALTER TABLE ${jobs} ADD CONSTRAINT nrj8n_f72_job_current_lease_fk FOREIGN KEY(id,lease_id) REFERENCES ${leases}(job_id,lease_id) DEFERRABLE INITIALLY DEFERRED`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f72_queued_head')} ON ${jobs}(pool_id,tenant_id,queue_order) WHERE status='queued'`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f72_unstarted_expiry')} ON ${jobs}(pool_id,lease_until_ms) WHERE status='leased'`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f72_queue_latency')} ON ${jobs}(pool_id,tenant_id,started_at_ms DESC) WHERE started_at_ms IS NOT NULL`,
+		);
+		const jobGuard = escape.functionName('nrj8n_f72_job_guard');
 		await runQuery(`CREATE FUNCTION ${jobGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Fair scheduler job history cannot be deleted'; END IF;
@@ -53,8 +63,10 @@ export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigratio
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f72_job_immutable')} BEFORE UPDATE OR DELETE ON ${jobs} FOR EACH ROW EXECUTE FUNCTION ${jobGuard}()`);
-		const leaseGuard=escape.functionName('nrj8n_f72_lease_guard');
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f72_job_immutable')} BEFORE UPDATE OR DELETE ON ${jobs} FOR EACH ROW EXECUTE FUNCTION ${jobGuard}()`,
+		);
+		const leaseGuard = escape.functionName('nrj8n_f72_lease_guard');
 		await runQuery(`CREATE FUNCTION ${leaseGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Fair scheduler lease history is immutable'; END IF;
@@ -66,14 +78,25 @@ export class CreateNrj8nFairScheduler1796655486772 implements ReversibleMigratio
 				RETURN NEW;
 			END;
 		$$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f72_lease_immutable')} BEFORE UPDATE OR DELETE ON ${leases} FOR EACH ROW EXECUTE FUNCTION ${leaseGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f72_lease_immutable')} BEFORE UPDATE OR DELETE ON ${leases} FOR EACH ROW EXECUTE FUNCTION ${leaseGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const pools=escape.tableName('nrj8n_fair_pools_f72'),tenants=escape.tableName('nrj8n_fair_tenants_f72'),jobs=escape.tableName('nrj8n_fair_share_queue_f72'),leases=escape.tableName('nrj8n_fair_leases_f72');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${pools}) OR EXISTS(SELECT 1 FROM ${jobs}) AS has_data`);
-		if(rows[0]?.has_data!==false)throw new Error('Fair scheduler rollback blocked: preserve job and lease history.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const pools = escape.tableName('nrj8n_fair_pools_f72'),
+			tenants = escape.tableName('nrj8n_fair_tenants_f72'),
+			jobs = escape.tableName('nrj8n_fair_share_queue_f72'),
+			leases = escape.tableName('nrj8n_fair_leases_f72');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${pools}) OR EXISTS(SELECT 1 FROM ${jobs}) AS has_data`,
+		);
+		if (rows[0]?.has_data !== false)
+			throw new Error('Fair scheduler rollback blocked: preserve job and lease history.');
 		await runQuery(`ALTER TABLE ${jobs} DROP CONSTRAINT nrj8n_f72_job_current_lease_fk`);
-		await runQuery(`DROP TABLE ${leases}`);await runQuery(`DROP TABLE ${jobs}`);await runQuery(`DROP TABLE ${tenants}`);await runQuery(`DROP TABLE ${pools}`);
+		await runQuery(`DROP TABLE ${leases}`);
+		await runQuery(`DROP TABLE ${jobs}`);
+		await runQuery(`DROP TABLE ${tenants}`);
+		await runQuery(`DROP TABLE ${pools}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f72_lease_guard')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f72_job_guard')}()`);
 	}

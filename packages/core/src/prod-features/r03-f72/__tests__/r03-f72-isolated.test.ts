@@ -37,24 +37,74 @@ describe('R03-F72 (fair-share-queue) isolated branch verification', () => {
 	});
 });
 
-describe('F72 weighted deficit scheduling and backpressure',()=>{
-	it('apportions a saturated 1:3 queue without starving the smaller tenant',()=>{
-		let rows:FeatureModule.FairCandidate[]=[{tenantId:'a',weight:1,deficit:0,queued:1000,inFlight:0,maxInFlight:10,headCost:1},
-			{tenantId:'b',weight:3,deficit:0,queued:1000,inFlight:0,maxInFlight:10,headCost:1}];
-		let cursor:{tenantId:string|null;burst:number}={tenantId:null,burst:0};let a=0,b=0;
-		for(let i=0;i<400;i++){
-			const selected=FeatureModule.selectDeficitRoundRobin(rows,cursor,1);cursor=selected.cursor;
-			if(selected.tenantId==='a')a++;else if(selected.tenantId==='b')b++;
-			rows=rows.map(row=>({...row,deficit:selected.deficits.find(c=>c.tenantId===row.tenantId)?.deficit??0,queued:row.queued-(selected.tenantId===row.tenantId?1:0)}));
+describe('F72 weighted deficit scheduling and backpressure', () => {
+	it('apportions a saturated 1:3 queue without starving the smaller tenant', () => {
+		let rows: FeatureModule.FairCandidate[] = [
+			{
+				tenantId: 'a',
+				weight: 1,
+				deficit: 0,
+				queued: 1000,
+				inFlight: 0,
+				maxInFlight: 10,
+				headCost: 1,
+			},
+			{
+				tenantId: 'b',
+				weight: 3,
+				deficit: 0,
+				queued: 1000,
+				inFlight: 0,
+				maxInFlight: 10,
+				headCost: 1,
+			},
+		];
+		let cursor: { tenantId: string | null; burst: number } = { tenantId: null, burst: 0 };
+		let a = 0,
+			b = 0;
+		for (let i = 0; i < 400; i++) {
+			const selected = FeatureModule.selectDeficitRoundRobin(rows, cursor, 1);
+			cursor = selected.cursor;
+			if (selected.tenantId === 'a') a++;
+			else if (selected.tenantId === 'b') b++;
+			rows = rows.map((row) => ({
+				...row,
+				deficit: selected.deficits.find((c) => c.tenantId === row.tenantId)?.deficit ?? 0,
+				queued: row.queued - (selected.tenantId === row.tenantId ? 1 : 0),
+			}));
 		}
-		expect([a,b]).toEqual([100,300]);
+		expect([a, b]).toEqual([100, 300]);
 	});
-	it('does not assign a dedicated pool to another tenant or allow saturated tenant queue growth',()=>{
-		const pool:FeatureModule.PoolPolicy={poolId:'pool',lane:'interactive',dedicatedTenantId:null,revision:1,maxQueued:1000,maxInFlight:10,maxTenants:20,quantumUnits:1};
-		const tenant:FeatureModule.TenantFairPolicy={tenantId:'a',revision:1,weight:1,maxQueued:10,maxInFlight:2};
-		expect(FeatureModule.queueHasCapacity(20,9,pool,tenant)).toBe(true);
-		expect(FeatureModule.queueHasCapacity(20,10,pool,tenant)).toBe(false);
-		expect(()=>FeatureModule.validatePoolPolicy({...pool,dedicatedTenantId:'b',maxTenants:1},tenant)).toThrow();
-		expect(FeatureModule.CreateFairShareQueueSchema.safeParse({jobId:'job',executionId:'exec',requestedLane:'batch',tenantWeight:100}).success).toBe(false);
+	it('does not assign a dedicated pool to another tenant or allow saturated tenant queue growth', () => {
+		const pool: FeatureModule.PoolPolicy = {
+			poolId: 'pool',
+			lane: 'interactive',
+			dedicatedTenantId: null,
+			revision: 1,
+			maxQueued: 1000,
+			maxInFlight: 10,
+			maxTenants: 20,
+			quantumUnits: 1,
+		};
+		const tenant: FeatureModule.TenantFairPolicy = {
+			tenantId: 'a',
+			revision: 1,
+			weight: 1,
+			maxQueued: 10,
+			maxInFlight: 2,
+		};
+		expect(FeatureModule.queueHasCapacity(20, 9, pool, tenant)).toBe(true);
+		expect(FeatureModule.queueHasCapacity(20, 10, pool, tenant)).toBe(false);
+		expect(() =>
+			FeatureModule.validatePoolPolicy({ ...pool, dedicatedTenantId: 'b', maxTenants: 1 }, tenant),
+		).toThrow();
+		expect(
+			FeatureModule.CreateFairShareQueueSchema.safeParse({
+				jobId: 'job',
+				executionId: 'exec',
+				requestedLane: 'batch',
+				tenantWeight: 100,
+			}).success,
+		).toBe(false);
 	});
 });
