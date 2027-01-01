@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as FeatureModule from '../../../prod-batch-9/features/r03-f41-durable-execution';
 
+import {buildJournalEvent,verifyDurableJournal,validateStepDagOrder,JOURNAL_GENESIS} from '../../../prod-batch-9/features/r03-f41-journal';
+
 const repositoryRoot = resolve(__dirname, '../../../../../..');
 
 describe('R03-F41 (durable-execution) isolated branch verification', () => {
@@ -34,5 +36,22 @@ describe('R03-F41 (durable-execution) isolated branch verification', () => {
 		const source = readFileSync(featurePath, 'utf8');
 		expect(source).not.toMatch(/x-tenant-id|x-actor-id|x-actor-roles|x-actor-permissions/i);
 		expect(source).not.toMatch(/createHash\(['"]md5['"]\)|2166136261/);
+	});
+});
+
+describe('F41 deterministic journal and checkpoint graph',()=>{
+	it('topologically sorts deterministically and rejects duplicate/unknown/self/cyclic dependencies',()=>{
+		expect(validateStepDagOrder([{stepId:'b',dependsOn:['a']},{stepId:'a',dependsOn:[]}])).toEqual({topologicalOrder:['a','b'],isAcyclic:true});
+		expect(()=>validateStepDagOrder([{stepId:'a',dependsOn:['missing']}])).toThrow();
+		expect(()=>validateStepDagOrder([{stepId:'a',dependsOn:[]},{stepId:'a',dependsOn:[]}])).toThrow();
+		expect(validateStepDagOrder([{stepId:'a',dependsOn:['b']},{stepId:'b',dependsOn:['a']}]).isAcyclic).toBe(false);
+	});
+	it('detects tampering and sequence gaps',()=>{
+		const runId='a'.repeat(64),tenantId='tenant';
+		const first=buildJournalEvent({tenantId,runId,sequence:1,prevHash:JOURNAL_GENESIS,kind:'execution_created',stepId:null,data:{planDigest:'b'.repeat(64)}});
+		const second=buildJournalEvent({tenantId,runId,sequence:2,prevHash:first.eventHash,kind:'step_reserved',stepId:'a',data:{inputDigest:'c'.repeat(64)}});
+		expect(verifyDurableJournal(tenantId,runId,[first,second])).toEqual({sequence:2,tailHash:second.eventHash});
+		expect(()=>verifyDurableJournal(tenantId,runId,[first,{...second,data:{inputDigest:'d'.repeat(64)}}])).toThrow();
+		expect(()=>verifyDurableJournal(tenantId,runId,[second])).toThrow();
 	});
 });

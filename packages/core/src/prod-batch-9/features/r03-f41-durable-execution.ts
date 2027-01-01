@@ -1,333 +1,178 @@
 import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-	sha256Canonical,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch9FeatureRepository } from '../db/batch9-postgres-repository';
+import type { KeyObject } from 'node:crypto';
+import { type Nrj8nMutationCoordinator,PostgresNrj8nOutbox,type Nrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
+import { qualifyNrj8nTable,type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import { buildJournalEvent,verifyDurableJournal,verifyStepReceipt,journalHash,JOURNAL_GENESIS,validateStepDagOrder,normalizeDurablePlan,type DurablePlan,type DurableStep,type JournalEvent,type JournalKind,type StepReceipt } from './r03-f41-journal';
 
-export const DURABLE_EXECUTION_EVENT_TYPE =
-	'com.kestrel.r03.event_sourced_durable_execution_step_checkpointing.v1';
-
-export class DurableExecutionError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'DurableExecutionError';
-	}
+export const DURABLE_EXECUTION_EVENT_TYPE='com.kestrel.r03.event_sourced_durable_execution_step_checkpointing.v1';
+const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Hex=z.string().regex(/^[a-f0-9]{64}$/);
+export const CreateDurableExecutionSchema=z.object({workflowId:Ref,executionId:Ref}).strict();
+export const UpdateDurableExecutionSchema=z.object({runId:Hex}).strict();
+export type CreateDurableExecutionInput=z.infer<typeof CreateDurableExecutionSchema>;
+export type UpdateDurableExecutionInput=z.infer<typeof UpdateDurableExecutionSchema>;
+type Principal={tenantId:string;actorId:string};
+type Action='start'|'execute'|'read';
+type InputCheckpoint={inputRef:string;inputDigest:string};
+type DependencyCheckpoint={stepId:string;outputRef:string;outputDigest:string};
+type StepRequest=Pick<StepReceipt,'tenantId'|'workflowId'|'executionId'|'revision'|'runId'|'stepId'|'kind'|'operationId'|'inputDigest'>&{inputRef:string;adapterRef:string};
+type Lookup={state:'found';receipt:StepReceipt}|{state:'absent'}|{state:'unknown'};
+export type DurableAuthority={
+	authorize(p:Principal,workflowId:string,action:Action):Promise<boolean>;
+	/** F01/native workflow runner must resolve the actual immutable revision
+	 * and execution, not a client-supplied step list or completed status. */
+	readPlan(p:Principal,input:CreateDurableExecutionInput):Promise<DurablePlan|null>;
+	resolveInput(p:Principal,plan:DurablePlan,step:DurableStep,dependencies:DependencyCheckpoint[]):Promise<InputCheckpoint|null>;
+	/** External providers must support a durable idempotency namespace for this
+	 * operation. A negative capability or unknown receipt blocks invocation. */
+	canExecuteIdempotently(p:Principal,request:StepRequest):Promise<boolean>;
+	lookupStep(p:Principal,request:StepRequest):Promise<Lookup>;
+	executeStep(p:Principal,request:StepRequest):Promise<StepReceipt|null>;
+	resolveSigner(p:Principal,request:StepRequest,keyId:string):Promise<KeyObject|null>;
+};
+type Run=Record<string,unknown>&{id:string;tenant_id:string;workflow_id:string;execution_id:string;plan_json:DurablePlan;plan_digest:string;sequence:number;tail_hash:string;status:'running'|'paused_hitl'|'completed'|'failed';};
+type StepRow=Record<string,unknown>&{tenant_id:string;run_id:string;step_id:string;operation_id:string;input_ref:string;input_digest:string;state:'reserved'|'completed'|'failed';output_ref:string|null;output_digest:string|null;receipt_json:StepReceipt|null;};
+type EventRow=Record<string,unknown>&{tenant_id:string;run_id:string;sequence:number;prev_hash:string;event_hash:string;kind:JournalKind;step_id:string|null;data_json:Nrj8nJson;};
+export type DurableExecutionPayload={workflowId:string;executionId:string;revision:string};
+export class DurableExecutionError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='DurableExecutionError';}
 }
-
-const StepCheckpointSchema = z.object({
-	stepId: z.string().min(1).max(64),
-	dependsOn: z.array(z.string().min(1).max(64)).max(16).default([]),
-	sideEffectIdempotencyKey: z.string().min(4).max(128),
-	status: z.enum(['completed', 'paused_hitl', 'failed_resumable']).default('completed'),
-});
-
-export const CreateDurableExecutionSchema = z.object({
-	workflowId: z.string().min(3).max(128),
-	checkpointSeq: z.number().int().min(1).default(1),
-	pauseWindowDays: z.number().int().min(0).max(90).default(30),
-	steps: z.array(StepCheckpointSchema).min(1).max(64),
-});
-
-export const UpdateDurableExecutionSchema = z.object({
-	version: z.number().int().min(1),
-	checkpointSeq: z.number().int().min(1),
-	resumeFromStepId: z.string().min(1).max(64).optional(),
-	executionState: z.enum(['running', 'paused_hitl', 'resumed', 'completed']).optional(),
-});
-
-export type CreateDurableExecutionInput = z.infer<typeof CreateDurableExecutionSchema>;
-export type UpdateDurableExecutionInput = z.infer<typeof UpdateDurableExecutionSchema>;
-
-export interface DurableExecutionPayload {
-	workflowId: string;
-	checkpointSeq: number;
-	pauseWindowDays: number;
-	executionState: 'running' | 'paused_hitl' | 'resumed' | 'completed' | 'wal-buffered';
-	topologicalOrder: readonly string[];
-	sideEffectDedupKeys: readonly string[];
-	duplicateSideEffectsPrevented: number;
-	journalChainSha256: string;
-	resumeFromStepId: string | null;
-	degradedFallbackUsed: boolean;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+const fail=(code:string,message:string,status=409)=>new DurableExecutionError(status,code,message);
+const runs=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_execution_journal_f41');
+const steps=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_execution_steps_f41');
+const events=(db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_execution_journal_events_f41');
+const scope=(p:Principal)=>{Ref.parse(p.tenantId);Ref.parse(p.actorId);};
+async function authorize(a:DurableAuthority,p:Principal,workflowId:string,action:Action){scope(p);if(!await a.authorize(p,workflowId,action))throw fail('DURABLE_FORBIDDEN','Execution access denied.',403);}
+async function read(db:SqlQueryExecutor,p:Principal,id:string,lock=false){return (await db.query<Run>(`SELECT * FROM ${runs(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id])).rows[0]??null;}
+async function readSteps(db:SqlQueryExecutor,p:Principal,id:string){return (await db.query<StepRow>(`SELECT * FROM ${steps(db)} WHERE tenant_id=$1 AND run_id=$2`,[p.tenantId,id])).rows;}
+function dto(row:Run,stepRows:StepRow[]){
+	const order=validateStepDagOrder(row.plan_json.steps).topologicalOrder;
+	return {id:row.id,workflowId:row.workflow_id,executionId:row.execution_id,revision:row.plan_json.revision,status:row.status,sequence:row.sequence,tailHash:row.tail_hash,completedSteps:stepRows.filter(s=>s.state==='completed').length,stepCount:order.length,
+		resumeFromStepId:row.status==='completed'?null:order.find(id=>!stepRows.some(s=>s.step_id===id&&s.state==='completed'))??null};
 }
-
-export type PersistJournalCheckpointFn = (params: {
-	workflowId: string;
-	checkpointSeq: number;
-}) => Promise<{ committed: boolean }>;
-
-export function validateStepDagOrder(
-	steps: ReadonlyArray<{ stepId: string; dependsOn: readonly string[] }>,
-): { topologicalOrder: string[]; isAcyclic: boolean } {
-	const ids = new Set(steps.map((s) => s.stepId));
-	const inDegree = new Map<string, number>();
-	const adj = new Map<string, string[]>();
-
-	for (const s of steps) {
-		inDegree.set(s.stepId, 0);
-		adj.set(s.stepId, []);
+async function append(db:SqlQueryExecutor,row:Run,kind:JournalKind,stepId:string|null,data:Nrj8nJson,status:Run['status']){
+	const event=buildJournalEvent({tenantId:row.tenant_id,runId:row.id,sequence:row.sequence+1,prevHash:row.tail_hash,kind,stepId,data});
+	await db.query(`INSERT INTO ${events(db)}(tenant_id,run_id,sequence,prev_hash,event_hash,kind,step_id,data_json) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)`,[row.tenant_id,row.id,event.sequence,event.prevHash,event.eventHash,kind,stepId,JSON.stringify(data)]);
+	const result=await db.query<Run>(`UPDATE ${runs(db)} SET sequence=$3,tail_hash=$4,status=$5 WHERE tenant_id=$1 AND id=$2 AND sequence=$6 RETURNING *`,[row.tenant_id,row.id,event.sequence,event.eventHash,status,row.sequence]);
+	if(!result.rows[0])throw fail('DURABLE_JOURNAL_CONFLICT','Execution journal advanced.');
+	return result.rows[0];
+}
+function dependencyCheckpoints(step:DurableStep,rows:StepRow[]):DependencyCheckpoint[]{
+	return step.dependsOn.map(id=>{const dep=rows.find(r=>r.step_id===id&&r.state==='completed');if(!dep?.output_ref||!dep.output_digest)throw fail('DURABLE_DEPENDENCY_PENDING','Dependency has no completed checkpoint.');return {stepId:id,outputRef:dep.output_ref,outputDigest:dep.output_digest};});
+}
+function requestFor(r:Run,step:DurableStep,state:StepRow):StepRequest{
+	return {tenantId:r.tenant_id,workflowId:r.workflow_id,executionId:r.execution_id,revision:r.plan_json.revision,runId:r.id,stepId:step.stepId,kind:step.kind,operationId:state.operation_id,inputDigest:state.input_digest,inputRef:state.input_ref,adapterRef:step.adapterRef};
+}
+async function obtainReceipt(a:DurableAuthority,p:Principal,request:StepRequest){
+	const lookup=await a.lookupStep(p,request);let receipt:StepReceipt|null;
+	if(lookup.state==='found')receipt=lookup.receipt;
+	else if(lookup.state==='unknown')return null;
+	else{
+		if(request.kind!=='pure'&&!await a.canExecuteIdempotently(p,request))throw fail('DURABLE_PROVIDER_UNSAFE','External adapter cannot guarantee durable idempotency.',503);
+		receipt=await a.executeStep(p,request);
 	}
-
-	for (const s of steps) {
-		for (const dep of s.dependsOn) {
-			if (!ids.has(dep)) {
-				throw new DurableExecutionError(
-					400,
-					'UNKNOWN_STEP_DEPENDENCY',
-					`Step '${s.stepId}' depends on unknown step '${dep}'.`,
-				);
+	if(!receipt)return null;
+	const signer=await a.resolveSigner(p,request,receipt.keyId);
+	if(!signer)throw fail('DURABLE_SIGNER_UNAVAILABLE','Step receipt signer unavailable.',503);
+	const expected={tenantId:request.tenantId,workflowId:request.workflowId,executionId:request.executionId,revision:request.revision,runId:request.runId,stepId:request.stepId,kind:request.kind,operationId:request.operationId,inputDigest:request.inputDigest};
+	try{return verifyStepReceipt(receipt,expected,signer);}catch{throw fail('DURABLE_RECEIPT_INVALID','Checkpoint receipt signature or scope invalid.');}
+}
+export class DurableExecutionService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly coordinator:Nrj8nMutationCoordinator,private readonly authority:DurableAuthority){}
+	async create(p:Principal,key:string,raw:CreateDurableExecutionInput){
+		const input=CreateDurableExecutionSchema.parse(raw);await authorize(this.authority,p,input.workflowId,'start');
+		const source=await this.authority.readPlan(p,input);
+		if(!source||source.tenantId!==p.tenantId||source.workflowId!==input.workflowId||source.executionId!==input.executionId)throw fail('DURABLE_PLAN_UNVERIFIED','Execution revision unavailable.',403);
+		const plan=normalizeDurablePlan(source),digest=journalHash(plan),id=journalHash(['f41-run',p.tenantId,input.workflowId,input.executionId]);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f41.create',idempotencyKey:key,request:{...input,planDigest:digest}},async db=>{
+			const inserted=await db.query(`INSERT INTO ${runs(db)}(id,tenant_id,workflow_id,execution_id,plan_json,plan_digest,sequence,tail_hash,status) VALUES($1,$2,$3,$4,$5::jsonb,$6,0,$7,'running') ON CONFLICT(id) DO NOTHING RETURNING id`,[id,p.tenantId,input.workflowId,input.executionId,JSON.stringify(plan),digest,JOURNAL_GENESIS]);
+			const row=await read(db,p,id,true);
+			if(!row||row.plan_digest!==digest)throw fail('DURABLE_PLAN_CONFLICT','Pinned execution plan changed.');
+			if(inserted.rowCount===1){
+				await append(db,row,'execution_created',null,{planDigest:digest,revision:plan.revision,initialInputDigest:plan.initialInputDigest},'running');
+				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:id,topic:'nrj8n.durable.advance',payload:{id}});
 			}
-			adj.get(dep)?.push(s.stepId);
-			inDegree.set(s.stepId, (inDegree.get(s.stepId) ?? 0) + 1);
-		}
+			return {id};
+		});
+		return await this.getById(p,id);
 	}
-
-	const queue: string[] = [];
-	for (const [id, deg] of inDegree.entries()) {
-		if (deg === 0) {
-			queue.push(id);
-		}
+	async getById(p:Principal,id:string){
+		Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)return null;await authorize(this.authority,p,row.workflow_id,'read');return dto(row,await readSteps(this.db,p,id));
 	}
-
-	const order: string[] = [];
-	while (queue.length > 0) {
-		const curr = queue.shift();
-		if (curr === undefined) {
-			break;
+	async journal(p:Principal,id:string){
+		const row=await this.required(p,id,'read');
+		const records=(await this.db.query<EventRow>(`SELECT * FROM ${events(this.db)} WHERE tenant_id=$1 AND run_id=$2 ORDER BY sequence`,[p.tenantId,id])).rows;
+		const evidence:JournalEvent[]=records.map(e=>({tenantId:e.tenant_id,runId:e.run_id,sequence:e.sequence,prevHash:e.prev_hash,eventHash:e.event_hash,kind:e.kind,stepId:e.step_id,data:e.data_json}));
+		const verified=verifyDurableJournal(p.tenantId,id,evidence);
+		if(verified.sequence!==row.sequence||verified.tailHash!==row.tail_hash)throw fail('DURABLE_JOURNAL_CHANGED','Journal head changed; retry a consistent snapshot.');
+		return {events:evidence,...verified};
+	}
+	/** Advances exactly one next step. A crash after a provider effect but before
+	 * checkpoint completion leaves a reserved stable operation; resume retrieves
+	 * that receipt, never recomputes the already reserved input or a prior step. */
+	async update(p:Principal,raw:UpdateDurableExecutionInput){
+		const {runId}=UpdateDurableExecutionSchema.parse(raw),row=await this.required(p,runId,'execute');
+		if(row.status==='completed'||row.status==='failed')return dto(row,await readSteps(this.db,p,runId));
+		const states=await readSteps(this.db,p,runId),order=validateStepDagOrder(row.plan_json.steps).topologicalOrder;
+		const next=order.find(id=>!states.some(s=>s.step_id===id&&s.state==='completed'));
+		const step=row.plan_json.steps.find(s=>s.stepId===next);
+		if(!step)throw fail('DURABLE_STATE_INVALID','No next checkpoint exists.');
+		let reserved=states.find(s=>s.step_id===step.stepId);
+		if(!reserved){const input=await this.authority.resolveInput(p,row.plan_json,step,dependencyCheckpoints(step,states));if(!input||!Ref.safeParse(input.inputRef).success||!Hex.safeParse(input.inputDigest).success)throw fail('DURABLE_INPUT_UNVERIFIED','Step input checkpoint unavailable.',503);
+			await this.reserve(p,row,step,input);
+			reserved=(await readSteps(this.db,p,runId)).find(s=>s.step_id===step.stepId);
 		}
-		order.push(curr);
-		for (const nxt of adj.get(curr) ?? []) {
-			const nextDeg = (inDegree.get(nxt) ?? 1) - 1;
-			inDegree.set(nxt, nextDeg);
-			if (nextDeg === 0) {
-				queue.push(nxt);
+		if(!reserved)throw Error('Step reservation missing.');
+		if(reserved.state!=='reserved')return await this.getById(p,runId);
+		const receipt=await obtainReceipt(this.authority,p,requestFor(row,step,reserved));
+		if(!receipt)return await this.getById(p,runId);
+		await this.complete(p,row,reserved,receipt,order.length);
+		return await this.getById(p,runId);
+	}
+	private async reserve(p:Principal,row:Run,step:DurableStep,input:InputCheckpoint){
+		const op=journalHash(['f41-step',row.id,step.stepId]);
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f41.reserve',idempotencyKey:op,request:{id:row.id,stepId:step.stepId,...input}},async db=>{
+			const current=await read(db,p,row.id,true);
+			if(!current||current.status==='failed'||current.status==='completed')throw fail('DURABLE_STATE_INVALID','Execution is terminal.');
+			const states=await readSteps(db,p,row.id),prior=states.find(s=>s.step_id===step.stepId);
+			if(prior){
+				if(prior.input_digest!==input.inputDigest||prior.input_ref!==input.inputRef)throw fail('DURABLE_INPUT_CONFLICT','Step input changed after reservation.');
+				return {id:row.id};
 			}
-		}
+			dependencyCheckpoints(step,states);
+			if(states.some(s=>s.state==='reserved'))throw fail('DURABLE_STEP_CONFLICT','Another checkpoint is reserved.');
+			await db.query(`INSERT INTO ${steps(db)}(tenant_id,run_id,step_id,operation_id,input_ref,input_digest,state) VALUES($1,$2,$3,$4,$5,$6,'reserved')`,[p.tenantId,row.id,step.stepId,op,input.inputRef,input.inputDigest]);
+			await append(db,current,'step_reserved',step.stepId,{operationId:op,inputRef:input.inputRef,inputDigest:input.inputDigest},step.kind==='approval'?'paused_hitl':'running');
+			return {id:row.id};
+		});
 	}
-
-	return { topologicalOrder: order, isAcyclic: order.length === steps.length };
+	private async complete(p:Principal,row:Run,reserved:StepRow,receipt:StepReceipt,total:number){
+		const digest=journalHash(receipt),completed=receipt.outcome==='completed';
+		await this.coordinator.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f41.complete',idempotencyKey:reserved.operation_id,request:{id:row.id,receiptDigest:digest}},async db=>{
+			const current=await read(db,p,row.id,true);
+			if(!current)throw Error('Execution missing.');
+			const prior=(await readSteps(db,p,row.id)).find(s=>s.step_id===reserved.step_id);
+			if(!prior||prior.operation_id!==receipt.operationId||prior.input_digest!==receipt.inputDigest)throw fail('DURABLE_RECEIPT_CONFLICT','Reservation changed.');
+			if(prior.state!=='reserved'){
+				if(!prior.receipt_json||journalHash(prior.receipt_json)!==digest)throw fail('DURABLE_RECEIPT_CONFLICT','Step receipt changed.');
+				return {id:row.id};
+			}
+			await db.query(`UPDATE ${steps(db)} SET state=$4,output_ref=$5,output_digest=$6,receipt_json=$7::jsonb WHERE tenant_id=$1 AND run_id=$2 AND step_id=$3`,[p.tenantId,row.id,prior.step_id,completed?'completed':'failed',receipt.outputRef,receipt.outputDigest,JSON.stringify(receipt)]);
+			const head=await append(db,current,completed?'step_completed':'step_failed',prior.step_id,{operationId:prior.operation_id,inputDigest:prior.input_digest,receiptDigest:digest,outputRef:receipt.outputRef,outputDigest:receipt.outputDigest,outcome:receipt.outcome},completed?'running':'failed');
+			const count=(await readSteps(db,p,row.id)).filter(s=>s.state==='completed').length;
+			if(completed&&count===total)await append(db,head,'execution_completed',null,{completedSteps:count},'completed');
+			return {id:row.id};
+		});
+	}
+	async dispatch(p:Principal){
+		scope(p);const box=new PostgresNrj8nOutbox(this.db),[event]=await box.claim(p.tenantId,1,300,'nrj8n.durable.advance');
+		if(!event)return null;
+		try{
+			const payload=z.object({id:Hex}).strict().parse(event.payload),result=await this.update(p,{runId:payload.id});
+			if(result?.status==='completed'||result?.status==='failed'){if(!await box.complete(p.tenantId,event.id,event.leaseId))throw fail('DURABLE_LEASE_LOST','Worker lease expired.');}
+			else await box.retry(p.tenantId,event.id,event.leaseId,result?.status==='paused_hitl'?60:1);
+			return result;
+		}catch(error){await box.retry(p.tenantId,event.id,event.leaseId,5);throw error;}
+	}
+	private async required(p:Principal,id:string,action:Action){Hex.parse(id);scope(p);const row=await read(this.db,p,id);if(!row)throw fail('DURABLE_NOT_FOUND','Execution not found.',404);await authorize(this.authority,p,row.workflow_id,action);return row;}
 }
-
-export class DurableExecutionService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch9FeatureRepository<DurableExecutionPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly persistCheckpointFn?: PersistJournalCheckpointFn,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateDurableExecutionInput,
-	): Promise<{
-		record: FeatureStateRow<DurableExecutionPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateDurableExecutionSchema.parse(rawInput);
-
-		const dag = validateStepDagOrder(input.steps);
-		if (!dag.isAcyclic) {
-			throw new DurableExecutionError(
-				400,
-				'CYCLIC_WORKFLOW_DAG',
-				'Durable execution step graph contains a cycle.',
-			);
-		}
-
-		const dedupKeys = Array.from(new Set(input.steps.map((s) => s.sideEffectIdempotencyKey)));
-		const duplicateSideEffectsPrevented = input.steps.length - dedupKeys.length;
-
-		const { result: commitOutcome, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			executionState: 'running' | 'paused_hitl' | 'wal-buffered';
-		}>(
-			async () => {
-				if (this.persistCheckpointFn) {
-					await this.persistCheckpointFn({
-						workflowId: input.workflowId,
-						checkpointSeq: input.checkpointSeq,
-					});
-				}
-				const hasPaused = input.steps.some((s) => s.status === 'paused_hitl');
-				return { executionState: hasPaused ? 'paused_hitl' : 'running' };
-			},
-			() => ({ executionState: 'wal-buffered' }),
-		);
-
-		const journalChainSha256 = sha256Canonical({
-			tenantId: principal.tenantId,
-			workflowId: input.workflowId,
-			checkpointSeq: input.checkpointSeq,
-			topologicalOrder: dag.topologicalOrder,
-			sideEffectDedupKeys: dedupKeys,
-		});
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: DURABLE_EXECUTION_EVENT_TYPE,
-			source: '/nrj8n/workflow-runner/durable-journal',
-			subject: input.workflowId,
-			tenantId: principal.tenantId,
-			data: {
-				workflowId: input.workflowId,
-				checkpointSeq: input.checkpointSeq,
-				stepCount: input.steps.length,
-				executionState: commitOutcome.executionState,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: DurableExecutionPayload = {
-			workflowId: input.workflowId,
-			checkpointSeq: input.checkpointSeq,
-			pauseWindowDays: input.pauseWindowDays,
-			executionState: commitOutcome.executionState,
-			topologicalOrder: dag.topologicalOrder,
-			sideEffectDedupKeys: dedupKeys,
-			duplicateSideEffectsPrevented,
-			journalChainSha256,
-			resumeFromStepId: null,
-			degradedFallbackUsed,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F41',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-
-		return { record: row, deduplicated, latencyMs };
-	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<DurableExecutionPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(
-		tenantId: string,
-		id: string,
-	): Promise<FeatureStateRow<DurableExecutionPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateDurableExecutionInput,
-	): Promise<{ record: FeatureStateRow<DurableExecutionPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateDurableExecutionSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		if (input.checkpointSeq < existing.payload.checkpointSeq) {
-			throw new DurableExecutionError(
-				409,
-				'CHECKPOINT_SEQ_REGRESSION',
-				`Checkpoint sequence ${input.checkpointSeq} cannot regress below ${existing.payload.checkpointSeq}.`,
-			);
-		}
-
-		const nextPayload: DurableExecutionPayload = {
-			...existing.payload,
-			checkpointSeq: input.checkpointSeq,
-			resumeFromStepId: input.resumeFromStepId ?? existing.payload.resumeFromStepId,
-			executionState: input.executionState ?? 'resumed',
-			journalChainSha256: sha256Canonical({
-				prev: existing.payload.journalChainSha256,
-				checkpointSeq: input.checkpointSeq,
-				resumeFromStepId: input.resumeFromStepId ?? existing.payload.resumeFromStepId,
-			}),
-			cloudEvent: buildCloudEventEnvelope({
-				type: DURABLE_EXECUTION_EVENT_TYPE,
-				source: '/nrj8n/workflow-runner/durable-journal',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					checkpointSeq: input.checkpointSeq,
-					executionState: input.executionState ?? 'resumed',
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
-		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F41',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
-	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F41',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
-	}
-}
+export {validateStepDagOrder};
