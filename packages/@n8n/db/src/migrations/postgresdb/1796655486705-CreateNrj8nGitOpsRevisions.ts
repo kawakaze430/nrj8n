@@ -1,11 +1,11 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const revisions=escape.tableName('nrj8n_core_f05_state_f05');
-		const branches=escape.tableName('nrj8n_gitops_branch_heads_f05');
-		const envs=escape.tableName('nrj8n_gitops_env_heads_f05');
-		const promotions=escape.tableName('nrj8n_gitops_promotions_f05');
+	async up({ escape, runQuery }: MigrationContext) {
+		const revisions = escape.tableName('nrj8n_core_f05_state_f05');
+		const branches = escape.tableName('nrj8n_gitops_branch_heads_f05');
+		const envs = escape.tableName('nrj8n_gitops_env_heads_f05');
+		const promotions = escape.tableName('nrj8n_gitops_promotions_f05');
 		await runQuery(`CREATE TABLE ${revisions}(
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,idempotency_key TEXT NOT NULL,status TEXT NOT NULL CHECK(status='draft'),
 			payload_json JSONB NOT NULL,audit_checksum CHAR(64) NOT NULL CHECK(audit_checksum~'^[a-f0-9]{64}$'),
@@ -26,7 +26,9 @@ export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigrat
 				payload_json->'manifest'->>'branch'=branch AND payload_json->'manifest'->>'semver'=semver AND
 				payload_json->'encryptedDefinition'->>'alg'='AES-256-GCM' AND payload_json->'policyVerified'='true'::jsonb)
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f05_revision_recent')} ON ${revisions}(tenant_id,updated_at DESC)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f05_revision_recent')} ON ${revisions}(tenant_id,updated_at DESC)`,
+		);
 		await runQuery(`CREATE TABLE ${branches} (
 			tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,branch TEXT NOT NULL,revision_digest TEXT,
 			PRIMARY KEY(tenant_id,workflow_id,branch),
@@ -44,20 +46,22 @@ export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigrat
 			CHECK((status='applied' AND receipt_digest IS NOT NULL AND applied_at IS NOT NULL) OR
 				(status='queued' AND receipt_digest IS NULL AND applied_at IS NULL))
 		)`);
-		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f05_pending_env')} ON ${promotions}(tenant_id,workflow_id,environment) WHERE status='queued'`);
+		await runQuery(
+			`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f05_pending_env')} ON ${promotions}(tenant_id,workflow_id,environment) WHERE status='queued'`,
+		);
 		await runQuery(`CREATE TABLE ${envs} (
 			tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,environment TEXT NOT NULL CHECK(environment IN('staging','production')),
 			revision_digest TEXT,pending_promotion_id TEXT,PRIMARY KEY(tenant_id,workflow_id,environment),
 			FOREIGN KEY(tenant_id,workflow_id,revision_digest) REFERENCES ${revisions}(tenant_id,workflow_id,revision_digest) ON DELETE RESTRICT,
 			FOREIGN KEY(tenant_id,workflow_id,environment,pending_promotion_id) REFERENCES ${promotions}(tenant_id,workflow_id,environment,id) ON DELETE RESTRICT
 		)`);
-		const revisionGuard=escape.functionName('nrj8n_f05_revision_guard');
+		const revisionGuard = escape.functionName('nrj8n_f05_revision_guard');
 		await runQuery(`CREATE FUNCTION ${revisionGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'Signed GitOps revision is immutable'; END;
 		$$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f05_revision_immutable')} BEFORE UPDATE OR DELETE ON ${revisions}
 			FOR EACH ROW EXECUTE FUNCTION ${revisionGuard}()`);
-		const promotionGuard=escape.functionName('nrj8n_f05_promotion_guard');
+		const promotionGuard = escape.functionName('nrj8n_f05_promotion_guard');
 		await runQuery(`CREATE FUNCTION ${promotionGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'GitOps promotion history is immutable'; END IF;
@@ -71,7 +75,7 @@ export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigrat
 			FOR EACH ROW EXECUTE FUNCTION ${promotionGuard}()`);
 		// Environment head may advance only from an applied promotion receipt
 		// matching its exact previous revision. Mark promotion applied before CAS.
-		const envGuard=escape.functionName('nrj8n_f05_env_guard');
+		const envGuard = escape.functionName('nrj8n_f05_env_guard');
 		await runQuery(`CREATE FUNCTION ${envGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP='DELETE' THEN RAISE EXCEPTION 'GitOps environment history cannot be deleted'; END IF;
@@ -99,14 +103,17 @@ export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigrat
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f05_environment_guard')} BEFORE UPDATE OR DELETE ON ${envs}
 			FOR EACH ROW EXECUTE FUNCTION ${envGuard}()`);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const revisions=escape.tableName('nrj8n_core_f05_state_f05');
-		const branches=escape.tableName('nrj8n_gitops_branch_heads_f05');
-		const envs=escape.tableName('nrj8n_gitops_env_heads_f05');
-		const promotions=escape.tableName('nrj8n_gitops_promotions_f05');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${revisions}) OR EXISTS(SELECT 1 FROM ${promotions}) AS has_data`);
-		const data:unknown=rows[0]?.has_data;
-		if(typeof data!=='boolean'||data)throw new Error('GitOps rollback blocked: preserve signed release and promotion history.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const revisions = escape.tableName('nrj8n_core_f05_state_f05');
+		const branches = escape.tableName('nrj8n_gitops_branch_heads_f05');
+		const envs = escape.tableName('nrj8n_gitops_env_heads_f05');
+		const promotions = escape.tableName('nrj8n_gitops_promotions_f05');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${revisions}) OR EXISTS(SELECT 1 FROM ${promotions}) AS has_data`,
+		);
+		const data: unknown = rows[0]?.has_data;
+		if (typeof data !== 'boolean' || data)
+			throw new Error('GitOps rollback blocked: preserve signed release and promotion history.');
 		await runQuery(`DROP TABLE ${envs}`);
 		await runQuery(`DROP TABLE ${promotions}`);
 		await runQuery(`DROP TABLE ${branches}`);
