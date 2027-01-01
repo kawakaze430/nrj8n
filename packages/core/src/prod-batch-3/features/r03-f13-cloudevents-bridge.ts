@@ -70,8 +70,8 @@ export interface CloudEventsBridgeServiceOptions {
 }
 
 export class CloudEventsBridgeError extends Error {
-	public readonly statusCode: number;
-	public readonly code: string;
+	readonly statusCode: number;
+	readonly code: string;
 
 	constructor(statusCode: number, code: string, message: string) {
 		super(message);
@@ -116,7 +116,7 @@ export class CloudEventsBridgeService {
 		this.dispatchBridgeFn = options?.dispatchBridgeFn;
 	}
 
-	public async create(
+	async create(
 		principal: BridgePrincipal,
 		idempotencyKey: string,
 		rawInput: unknown,
@@ -232,16 +232,16 @@ export class CloudEventsBridgeService {
 		};
 	}
 
-	public async list(
+	async list(
 		tenantId: string,
 		limit = 50,
 		offset = 0,
-	): Promise<readonly FeatureStateRow<CloudEventsBridgePayload>[]> {
+	): Promise<ReadonlyArray<FeatureStateRow<CloudEventsBridgePayload>>> {
 		const normalizedTenantId = assertNonEmptyString(tenantId, 'tenantId', 'INVALID_TENANT_ID');
-		return this.repository.listByTenant(normalizedTenantId, limit, offset);
+		return await this.repository.listByTenant(normalizedTenantId, limit, offset);
 	}
 
-	public async getById(
+	async getById(
 		tenantId: string,
 		id: string,
 	): Promise<FeatureStateRow<CloudEventsBridgePayload>> {
@@ -258,7 +258,7 @@ export class CloudEventsBridgeService {
 		return record;
 	}
 
-	public async update(
+	async update(
 		principal: BridgePrincipal,
 		id: string,
 		rawInput: unknown,
@@ -349,7 +349,7 @@ export class CloudEventsBridgeService {
 		return updated;
 	}
 
-	public async remove(principal: BridgePrincipal, id: string): Promise<RemoveBridgeRuleResult> {
+	async remove(principal: BridgePrincipal, id: string): Promise<RemoveBridgeRuleResult> {
 		const validatedPrincipal = validatePrincipal(principal);
 		const normalizedId = assertNonEmptyString(id, 'id', 'INVALID_ID');
 		const startedAt = Date.now();
