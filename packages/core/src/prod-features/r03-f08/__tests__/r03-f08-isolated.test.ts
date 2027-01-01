@@ -37,12 +37,37 @@ describe('R03-F08 (replay-debugger) isolated branch verification', () => {
 	});
 });
 
-describe('F08 preview schema denies fake replay and destructive claims',()=>{
-	it('requires an immutable execution payload reference and rejects raw payloads',()=>{
-		const input={workflowId:'wf',executionId:'execution',failureCode:'timeout',originalPayloadRef:'ref',originalPayloadDigest:'a'.repeat(64)};
+describe('F08 preview schema denies fake replay and destructive claims', () => {
+	it('requires an immutable execution payload reference and rejects raw payloads', () => {
+		const input = {
+			workflowId: 'wf',
+			executionId: 'execution',
+			failureCode: 'timeout',
+			originalPayloadRef: 'ref',
+			originalPayloadDigest: 'a'.repeat(64),
+		};
 		expect(FeatureModule.CreateReplayJobSchema.safeParse(input).success).toBe(true);
-		expect(FeatureModule.CreateReplayJobSchema.safeParse({...input,originalPayload:{secret:'raw'}}).success).toBe(false);
-		expect(FeatureModule.UpdateReplayJobSchema.safeParse({version:1,action:'resolve',abi:'nrj8n-json-preview-v1',operations:[]}).success).toBe(false);
-		expect(FeatureModule.UpdateReplayJobSchema.safeParse({version:1,action:'preview',abi:'nrj8n-json-preview-v1',operations:[]}).success).toBe(true);
+		expect(
+			FeatureModule.CreateReplayJobSchema.safeParse({
+				...input,
+				originalPayload: { secret: 'raw' },
+			}).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateReplayJobSchema.safeParse({
+				version: 1,
+				action: 'resolve',
+				abi: 'nrj8n-json-preview-v1',
+				operations: [],
+			}).success,
+		).toBe(false);
+		expect(
+			FeatureModule.UpdateReplayJobSchema.safeParse({
+				version: 1,
+				action: 'preview',
+				abi: 'nrj8n-json-preview-v1',
+				operations: [],
+			}).success,
+		).toBe(true);
 	});
 });
