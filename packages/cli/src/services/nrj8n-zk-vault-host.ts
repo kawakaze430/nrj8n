@@ -25,7 +25,7 @@ export class Nrj8nZkVaultHost{
 		let parsed:z.infer<typeof Config>;try{parsed=Config.parse(JSON.parse(raw??''));}catch{throw unavailable();}
 		const binding=parsed.bindings.find(b=>b.tenantId===tenant);if(!binding)throw new ZkVaultError(403,'VAULT_ACCESS_DENIED','Vault access denied.');
 		const source=this.source,provider=new R08VaultAuthority(binding);
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.config.tablePrefix);
+		const db=createNrj8nQueryExecutor({async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}},this.config.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.config.tablePrefix,createRunner:()=>{tx=source.createQueryRunner();return tx;}});
 		const manager=()=>tx?.isTransactionActive?tx.manager:source.manager;

@@ -31,7 +31,7 @@ async function bounded(response:Response){
 /** Explicit HTTPS bridge to the R08 OWN-19 relationship service. Both sides sign
  * exact scope; a denied, forged, stale or unavailable decision cannot authorize. */
 export class R08VaultAuthority implements ZkVaultAuthority {
-	constructor(private readonly binding:R08VaultBinding,private readonly env:(key:string)=>string|undefined=key=>process.env[key],private readonly transport:typeof fetch=(input,init)=>fetch(input,init),private readonly clock:()=>number=Date.now){}
+	constructor(private readonly binding:R08VaultBinding,private readonly env:(key:string)=>string|undefined=key=>process.env[key],private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init),private readonly clock:()=>number=Date.now){}
 	async authorize(p:ZkVaultPrincipal,vaultId:string,action:ZkVaultAction):Promise<boolean>{
 		if(p.tenantId!==this.binding.tenantId)return false;
 		const pem=this.env(this.binding.requestKeyEnv);if(!pem||pem.length>8192)throw invalid();

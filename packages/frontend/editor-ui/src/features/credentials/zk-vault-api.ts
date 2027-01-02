@@ -16,7 +16,7 @@ export function decodeVaultRecord(raw:unknown,id:string):VaultRecord{
 	return {...meta,status:'sealed',nonceHex:v.nonceHex,ciphertextHex:v.ciphertextHex};
 }
 export class SealedVaultClient{
-	constructor(private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private endpoint(project:string,id?:string){
 		if(!/^[A-Za-z0-9_.:-]{1,160}$/.test(project)||project==='.'||project==='..'||id!==undefined&&!validId(id))throw new Error('Invalid project or vault identifier.');
 		return '/api/v2/nrj8n/r08-zero-knowledge-e2ee-sensitive-vault-mode/'+encodeURIComponent(project)+(id?'/'+encodeURIComponent(id):'');

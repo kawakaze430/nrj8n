@@ -1,5 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deepCopy } from 'n8n-workflow';
 
 import { generateVaultKey, openVaultSecret, sealVaultSecret,generateRecoverableVaultKey,recoverVaultKey,parseVaultRecoveryPackage } from './zk-vault-crypto';
 
@@ -56,7 +57,7 @@ describe('F18 user-controlled recovery file',()=>{
 		expect(key.extractable).toBe(false);
 		expect(JSON.stringify(recovery)).not.toContain(pass);
 		const sealed=await sealVaultSecret(key,scope,secret);
-		const restored=await recoverVaultKey(scope,JSON.parse(JSON.stringify(recovery)),pass);
+		const restored=await recoverVaultKey(scope,deepCopy(recovery),pass);
 		expect(restored.extractable).toBe(false);
 		expect(await openVaultSecret(restored,scope,sealed)).toBe(secret);
 		await expect(recoverVaultKey(scope,recovery,'incorrect separate passphrase')).rejects.toThrow();
