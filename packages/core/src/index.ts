@@ -40,5 +40,24 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { AutonomousAgentService, AutonomousAgentError, CreateAutonomousAgentRunSchema, UpdateAutonomousAgentRunSchema, type AutonomousAgentAuthority, type VerifiedAgentProfile } from './prod-batch-7/features/r03-f35-autonomous-agent';
-export { agentDigest, validatePlanDagKahn, compileBoundedPlan, signAgentPlan, verifyAgentPlan, signAgentStep, verifyAgentStep, formatAgentSseFrame, type AgentPlanReceipt, type AgentStepReceipt, type AgentToolPolicy } from './prod-batch-7/features/r03-f35-verified-plan';
+export {
+	AutonomousAgentService,
+	AutonomousAgentError,
+	CreateAutonomousAgentRunSchema,
+	UpdateAutonomousAgentRunSchema,
+	type AutonomousAgentAuthority,
+	type VerifiedAgentProfile,
+} from './prod-batch-7/features/r03-f35-autonomous-agent';
+export {
+	agentDigest,
+	validatePlanDagKahn,
+	compileBoundedPlan,
+	signAgentPlan,
+	verifyAgentPlan,
+	signAgentStep,
+	verifyAgentStep,
+	formatAgentSseFrame,
+	type AgentPlanReceipt,
+	type AgentStepReceipt,
+	type AgentToolPolicy,
+} from './prod-batch-7/features/r03-f35-verified-plan';
