@@ -53,3 +53,23 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	ErpLedgerSyncService,
+	normalizeJournal,
+	canonicalOriginKey,
+	canonicalJournalOperation,
+	verifyJournalReceipt,
+	formatDecimalMinor,
+	parseDecimalMinor,
+	convertJournalLines,
+	type ErpLedgerAuthority,
+	type ErpLedgerGateway,
+	type ErpSourceFact,
+	type ErpMappingFact,
+	type JournalReceipt,
+	type LedgerLocation,
+	type LedgerOrigin,
+	type JournalEvidence,
+	type JournalLine,
+} from './prod-batch-15/features/r03-f74-erp-ledger-sync';
