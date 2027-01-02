@@ -53,3 +53,28 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	ReplayDebuggerError,
+	ReplayDebuggerService,
+	CreateReplayJobSchema,
+	UpdateReplayJobSchema,
+	captureReplayJobTransaction,
+	queueReplayPreviewTransaction,
+	dispatchReplayPreview,
+	assertReplayJobIntegrity,
+	listOwnReplayJobs,
+	type ReplayDebuggerPayload,
+	type ReplayAuthorizer,
+	type ReplayPayloadLoader,
+	type ReplayPreviewRunner,
+} from './prod-batch-2/features/r03-f08-replay-debugger';
+export {
+	executeReplayPreview,
+	canonicalReplayJson,
+	parseReplayPlan,
+	replayDigest,
+	REPLAY_PREVIEW_ABI,
+} from './prod-batch-2/features/r03-f08-preview-engine';
+export { PostgresBatch2FeatureRepository } from './prod-batch-2/db/batch2-postgres-repository';
+export { runNativeReplayPreview } from './prod-batch-2/features/r03-f08-native-preview-runner';
