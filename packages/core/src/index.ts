@@ -53,3 +53,17 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	FederatedMeshError,
+	FederatedMeshService,
+	CreateFederatedMeshSchema,
+	UpdateFederatedMeshSchema,
+	queueFederatedRolloutTransaction,
+	dispatchFederatedTarget,
+	archiveFederatedRolloutTransaction,
+	type FederatedMeshPayload,
+	type MeshAuthority,
+	type MeshDeployAdapter,
+} from './prod-batch-16/features/r03-f76-federated-mesh';
+export { PostgresBatch16FeatureRepository } from './prod-batch-16/db/batch16-postgres-repository';
