@@ -142,7 +142,7 @@ describe('F02 durable signed CloudEvent state', () => {
 });
 
 it('scopes shared claims by a bound topic without changing existing unfiltered callers', async () => {
-	const db = mock<SqlQueryExecutor>();
+	const db = mock<SqlQueryExecutor>({ tablePrefix: '' });
 	db.query.mockResolvedValue({ rows: [], rowCount: 0 });
 	const outbox = new PostgresNrj8nOutbox(db);
 	await outbox.claim('tenant-a', 5, 30, FeatureModule.CLOUD_EVENTS_DELIVERY_TOPIC);
