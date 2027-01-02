@@ -102,7 +102,9 @@ onMounted(() => {
 		<header>
 			<h1>nrj8n Enterprise Control Plane — Batch 16 (R03-F76..R03-F80)</h1>
 			<p class="status-banner">{{ statusBanner }}</p>
-			<RouterLink to="/prod-control-plane/topology-advisor">Measured workflow topology advisor</RouterLink>
+			<RouterLink to="/prod-control-plane/topology-advisor"
+				>Measured workflow topology advisor</RouterLink
+			>
 		</header>
 
 		<nav aria-label="Batch 16 Features">
