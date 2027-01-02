@@ -43,7 +43,8 @@ export class Nrj8nBrowserActuation implements INodeType{
 			{displayName:'2FA and CAPTCHA challenges require human action in R15. The node never automatically resolves or bypasses them.',name:'hitlNotice',type:'notice',default:''},
 		],
 	};
-	async execute(context:IExecuteFunctions):Promise<INodeExecutionData[][]>{
+	async execute(this:IExecuteFunctions):Promise<INodeExecutionData[][]>{
+		const context=this;
 		const node=context.getNode(),workflowId=context.getWorkflow().id,executionId=context.getExecutionId(),items=context.getInputData();
 		try{
 			if(!workflowId||!Ref.test(workflowId)||!Ref.test(executionId)||!Ref.test(node.id)||!items.length||items.length>100||items.some(item=>item.binary&&Object.keys(item.binary).length))throw Error('Unsupported native input scope or binary input.');
@@ -57,7 +58,8 @@ export class Nrj8nBrowserActuation implements INodeType{
 			return [items,[]];
 		}catch{throw new NodeOperationError(node,'R15 actuation could not be securely queued. Verify the native bridge, scoped credential, portal policy and supported checkpoint input.');}
 	}
-	async webhook(context:IWebhookFunctions):Promise<IWebhookResponseData>{
+	async webhook(this:IWebhookFunctions):Promise<IWebhookResponseData>{
+		const context=this;
 		const req=context.getRequestObject(),res=context.getResponseObject(),node=context.getNode();
 		try{
 			const creds=await context.getCredentials('nrj8nR15BrowserApi'),workflowId=context.getWorkflow().id;if(!workflowId)throw Error('Workflow scope unavailable.');
