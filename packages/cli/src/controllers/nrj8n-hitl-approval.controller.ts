@@ -65,16 +65,15 @@ const actorStreams = new Map<string, number>();
 const updateKey = (projectId: string, id: string) => JSON.stringify([projectId, id]);
 async function waitForChange(channel: string, signal: AbortSignal) {
 	return await new Promise<void>((resolve) => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		const done = () => {
-			if (timer !== undefined) clearTimeout(timer);
+			clearTimeout(timer);
 			updates.off(channel, done);
 			signal.removeEventListener('abort', done);
 			resolve();
 		};
+		const timer = setTimeout(done, 250);
 		updates.once(channel, done);
 		signal.addEventListener('abort', done, { once: true });
-		timer = setTimeout(done, 250);
 		if (signal.aborted) done();
 	});
 }
