@@ -53,3 +53,6 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export * from './prod-batch-13/features/r03-f62-streaming-iterator';
+export * from './prod-batch-13/features/r03-f62-stream-engine';
