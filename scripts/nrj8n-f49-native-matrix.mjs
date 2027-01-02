@@ -47,3 +47,16 @@ for (const item of PROPOSED_TIER1_MATRIX) {
 		artifacts,
 		upstreamStatus: 'unconfigured',
 	});
+}
+console.log(
+	JSON.stringify(
+		{
+			matrix: 'proposed 30 connectors; native registration only, not upstream API certification',
+			registered: rows.filter((r) => r.registrationVerified).length,
+			externalUnconfigured: rows.filter((r) => !r.registrationVerified).length,
+			rows,
+		},
+		null,
+		2,
+	),
+);
