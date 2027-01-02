@@ -53,3 +53,31 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	ShadowEvalService,
+	ShadowPromotionEvidenceSchema,
+	ShadowPromotionEvidenceReadSchema,
+	type ShadowPromotionEvidence,
+	type ShadowCanonicalPromotionAuthority,
+	CreateShadowEvalSchema,
+	UpdateShadowEvalSchema,
+	ShadowEvalError,
+	type ShadowEvalAuthority,
+	type ShadowSnapshot,
+} from './prod-batch-10/features/r03-f46-shadow-eval';
+export {
+	ShadowWriteSink,
+	signShadowReceipt,
+	verifyShadowReceipt,
+	aggregateShadowPairs,
+	type ShadowReceipt,
+	type ShadowContext,
+} from './prod-batch-10/features/r03-f46-shadow-evidence';
+
+export { ConfiguredShadowEvalAuthority } from './prod-batch-10/features/r03-f46-configured-authority';
+
+export {
+	ConfiguredShadowCanonicalPromotion,
+	ShadowPromotionConfigSchema,
+} from './prod-batch-10/features/r03-f46-canonical-promotion';

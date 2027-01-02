@@ -1168,6 +1168,15 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/shadow-replay',
+		name: 'Nrj8nShadowReplay',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nShadowReplay.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'NRJ8N Shadow replay and measured comparison',
+		},
+	},
+	{
 		path: '/prod-control-plane/batch-10',
 		name: 'ProdBatch10ControlPlane',
 		component: async () =>
