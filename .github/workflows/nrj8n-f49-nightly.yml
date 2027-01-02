@@ -1,0 +1,28 @@
+name: 'NRJ8N Tier-1 connector nightly certification'
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nrj8n-tier1-nightly
+  cancel-in-progress: false
+
+jobs:
+  certification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build pinned workspace
+        uses: ./.github/actions/setup-nodejs
+      - name: Verify actual built native connector registrations
+        run: node scripts/nrj8n-f49-native-matrix.mjs
+      - name: Verify actual signed upstream nightly contract results (30 connectors)
+        env:
+          NRJ8N_F49_NIGHTLY_CONFIG: ${{ secrets.NRJ8N_F49_NIGHTLY_CONFIG }}
+          NRJ8N_F49_CERTIFIER_TOKEN: ${{ secrets.NRJ8N_F49_CERTIFIER_TOKEN }}
+        run: node scripts/nrj8n-f49-nightly-live.mjs

@@ -7,6 +7,7 @@ import { jsonParse, NodeConnectionTypes, NodeHelpers } from 'n8n-workflow';
 import { computed, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch } from 'vue';
 
 import NDVHeader from '../../panel/components/NDVHeader.vue';
+import Nrj8nConnectorHealth from '../../panel/components/Nrj8nConnectorHealth.vue';
 import NodeSettings from '@/features/ndv/settings/components/NodeSettings.vue';
 import {
 	useNdvAgentConfig,
@@ -85,6 +86,14 @@ provide(NdvAgentConfigKey, useNdvAgentConfig(activeNode));
 const nodeTypesStore = useNodeTypesStore();
 const uiStore = useUIStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
+const connectorProjectId = computed(() => workflowDocumentStore?.value?.homeProject?.id);
+const connectorCredentialIds = computed(() => [
+	...new Set(
+		Object.values(activeNode.value?.credentials ?? {}).flatMap((credential) =>
+			typeof credential?.id === 'string' && credential.id ? [credential.id] : [],
+		),
+	),
+]);
 const deviceSupport = useDeviceSupport();
 const workflowId = useInjectWorkflowId();
 const telemetry = useTelemetry();
@@ -799,6 +808,11 @@ onBeforeUnmount(() => {
 					:docs-url="docsUrl"
 					@close="close"
 					@rename="onRename"
+				/>
+				<Nrj8nConnectorHealth
+					:project-id="connectorProjectId"
+					:node-type="activeNode.type"
+					:credential-ids="connectorCredentialIds"
 				/>
 				<main :class="$style.main">
 					<div
