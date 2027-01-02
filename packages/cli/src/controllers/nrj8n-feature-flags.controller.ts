@@ -51,7 +51,7 @@ export class Nrj8nFeatureFlagsController{
 			return {actor,relation};
 		};
 		if(!await member(write))throw new ForbiddenError('Project flag access denied.');
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.config.tablePrefix);
+		const db=createNrj8nQueryExecutor({async query(sql,params){const runner=source.createQueryRunner();try{return await runner.query(sql,params,true);}finally{await runner.release();}}},this.config.tablePrefix);
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.config.tablePrefix,createRunner:()=>{tx=source.createQueryRunner();return tx;}});
 		const rate=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:10}).consume(tenantId,'f25:'+actorId);
 		if(!rate.allowed){res.setHeader('Retry-After',String(rate.retryAfterSeconds));throw new TooManyRequestsError('Flag rate exceeded.');}
