@@ -230,6 +230,27 @@ export class R15HttpProvider implements R15Provider {
 	}
 }
 type P = { tenantId: string; actorId: string };
+
+/** The outbox is claimed by tenant, not node. Only a worker authorized on
+ * every configured node may take a tenant lease. No guessed worker. */
+export function selectR15TenantWorkers(bindings: ReadonlyArray<{
+	tenantId: string; workspaceId: string; workerActorIds: readonly string[];
+}>) {
+	const groups = new Map<string, Set<string>>();
+	for (const binding of bindings) {
+		const actors = new Set(binding.tenantId === binding.workspaceId ? binding.workerActorIds : []);
+		const prior = groups.get(binding.tenantId);
+		groups.set(binding.tenantId, prior ? new Set([...prior].filter(actor => actors.has(actor))) : actors);
+	}
+	const workers: P[] = [], heldTenants: string[] = [];
+	for (const [tenantId, actors] of groups) {
+		const actorId = [...actors].sort()[0];
+		if (actorId) workers.push({ tenantId, actorId });
+		else heldTenants.push(tenantId);
+	}
+	return { workers, heldTenants };
+}
+
 export class ConfiguredBrowserActuationAuthority implements BrowserActuationAuthority {
 	readonly encryptionKey: Buffer;
 	private readonly config: z.infer<typeof Config>;
@@ -281,6 +302,10 @@ export class ConfiguredBrowserActuationAuthority implements BrowserActuationAuth
 				throw unavailable();
 		}
 	}
+	configuredWorkers() {
+		return selectR15TenantWorkers(this.config.bindings);
+	}
+
 	private binding(scope: BrowserScope, ref?: string) {
 		return this.config.bindings.find(
 			(b) =>

@@ -1,3 +1,4 @@
+import { selectR15TenantWorkers } from '../../../prod-batch-12/features/r03-f60-configured-authority';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { R15HttpProvider } from '../../../prod-batch-12/features/r03-f60-configured-authority';
 import {
@@ -189,5 +190,19 @@ describe('F60 exact R15 signature, ordered checkpoint and bounded browser artifa
 		expect(await provider.artifact('r15-task', ref)).toEqual(bytes);
 		await expect(provider.artifact('..', ref)).rejects.toThrow();
 		expect(calls).toHaveLength(3);
+	});
+});
+
+
+describe('F60 native worker tenant selection', () => {
+	it('uses a worker granted on every binding and holds disjoint or foreign workspaces', () => {
+		expect(selectR15TenantWorkers([
+			{tenantId:'a',workspaceId:'a',workerActorIds:['worker-b','worker-a']},
+			{tenantId:'a',workspaceId:'a',workerActorIds:['worker-a']},
+			{tenantId:'b',workspaceId:'b',workerActorIds:['one']},
+			{tenantId:'b',workspaceId:'b',workerActorIds:['two']},
+			{tenantId:'c',workspaceId:'foreign',workerActorIds:['worker-a']},
+			{tenantId:'d',workspaceId:'d',workerActorIds:['d-worker']},
+		])).toEqual({workers:[{tenantId:'a',actorId:'worker-a'},{tenantId:'d',actorId:'d-worker'}],heldTenants:['b','c']});
 	});
 });
