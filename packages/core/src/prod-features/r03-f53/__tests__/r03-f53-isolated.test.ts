@@ -193,7 +193,9 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 		const parseBody = (body: RequestInit['body']) => {
 			if (body !== undefined && body !== null && typeof body !== 'string')
 				throw Error('Expected Git API JSON request body.');
-			return typeof body === 'string' && body ? (JSON.parse(body) as Record<string, unknown>) : undefined;
+			return typeof body === 'string' && body
+				? (JSON.parse(body) as Record<string, unknown>)
+				: undefined;
 		};
 		const transport: typeof fetch = async (input, init) => {
 			const url = new URL(

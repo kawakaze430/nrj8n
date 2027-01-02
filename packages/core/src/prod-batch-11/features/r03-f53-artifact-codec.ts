@@ -76,7 +76,10 @@ function validateNativeNodes(nodes: unknown[]) {
 	}
 	return names;
 }
-function validateNativeConnections(connections: Record<string, unknown>, names: ReadonlySet<string>) {
+function validateNativeConnections(
+	connections: Record<string, unknown>,
+	names: ReadonlySet<string>,
+) {
 	for (const [source, ports] of Object.entries(connections)) {
 		if (!names.has(source) || !object(ports))
 			throw new GitOpsArtifactError('Unknown workflow connection source.');
