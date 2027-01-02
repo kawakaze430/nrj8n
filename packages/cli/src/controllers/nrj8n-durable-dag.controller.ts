@@ -117,9 +117,9 @@ export class Nrj8nDurableDagController {
 		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres') throw new ServiceUnavailableError('Canonical durable DAG requires PostgreSQL.');
 		const source = this.dataSource;
 		const db = createNrj8nQueryExecutor({
-			async query(sql, params, structured) {
+			async query(sql, params) {
 				const runner = source.createQueryRunner();
-				try { return await runner.query(sql, params, structured); }
+				try { return await runner.query(sql, params, true); }
 				finally { await runner.release(); }
 			},
 		}, this.databaseConfig.tablePrefix);
