@@ -139,7 +139,12 @@ export class CachedReplayCursor {
 	/** Redacted verified timeline for native debugger surfaces. Decrypted prompt,
 	 * response and patch state stay in the scoped replay runner. */
 	timeline() {
-		return this.frames.map(({stepIndex,nodeId,kind,providerId})=>({stepIndex,nodeId,kind,providerId}));
+		return this.frames.map(({ stepIndex, nodeId, kind, providerId }) => ({
+			stepIndex,
+			nodeId,
+			kind,
+			providerId,
+		}));
 	}
 	inspect(index: number) {
 		if (!Number.isInteger(index) || index < 0 || index >= this.frames.length)

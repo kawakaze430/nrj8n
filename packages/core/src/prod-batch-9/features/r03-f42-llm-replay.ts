@@ -304,19 +304,33 @@ export class LlmReplayService {
 		);
 	}
 	async timeline(p: Principal, id: string, version?: number) {
-		const meta = await this.getById(p,id);
+		const meta = await this.getById(p, id);
 		const revision = version ?? meta.version;
-		const cursor = await this.open(p,id,revision);
-		return {id,version:revision,executionId:meta.executionId,workflowRevision:meta.workflowRevision,journalDigest:meta.journalDigest,fromStep:cursor.metrics().fromStep,patched:cursor.hasPatch(),frames:cursor.timeline()};
+		const cursor = await this.open(p, id, revision);
+		return {
+			id,
+			version: revision,
+			executionId: meta.executionId,
+			workflowRevision: meta.workflowRevision,
+			journalDigest: meta.journalDigest,
+			fromStep: cursor.metrics().fromStep,
+			patched: cursor.hasPatch(),
+			frames: cursor.timeline(),
+		};
 	}
 	/** Replay the immutable original request sequence only. A patched branch
 	 * requires downstream requests from the deterministic execution adapter. */
-	async verifyRecorded(p:Principal,id:string,version:number){
-		const cursor=await this.open(p,id,version);
-		if(cursor.hasPatch())throw fail('REPLAY_PATCH_REQUIRES_RUNNER','Patched state requires a deterministic execution adapter; original requests cannot prove patched execution.');
-		const before=performance.now();
-		for(const entry of cursor.timeline().slice(cursor.metrics().fromStep))cursor.consume(cursor.inspect(entry.stepIndex));
-		return {id,version,...cursor.metrics(),replayMs:performance.now()-before,liveCalls:0};
+	async verifyRecorded(p: Principal, id: string, version: number) {
+		const cursor = await this.open(p, id, version);
+		if (cursor.hasPatch())
+			throw fail(
+				'REPLAY_PATCH_REQUIRES_RUNNER',
+				'Patched state requires a deterministic execution adapter; original requests cannot prove patched execution.',
+			);
+		const before = performance.now();
+		for (const entry of cursor.timeline().slice(cursor.metrics().fromStep))
+			cursor.consume(cursor.inspect(entry.stepIndex));
+		return { id, version, ...cursor.metrics(), replayMs: performance.now() - before, liveCalls: 0 };
 	}
 	/** Host runner routes ALL LLM/tool nodes through the returned cache-only
 	 * cursor. Authorize each open; do not expose raw frames in logs or metadata. */

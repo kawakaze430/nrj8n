@@ -96,12 +96,12 @@ describe('F42 real PostgreSQL encrypted 50-frame replay and immutable fork', () 
 			code: 'REPLAY_KEY_UNAVAILABLE',
 		});
 		keyAvailable = true;
-		const timeline=await service.timeline(p,snap.id,1);
+		const timeline = await service.timeline(p, snap.id, 1);
 		expect(timeline.frames).toHaveLength(50);
 		expect(JSON.stringify(timeline)).not.toContain(secret);
 		expect(timeline.patched).toBe(false);
-		const measured=await service.verifyRecorded(p,snap.id,1);
-		expect(measured).toMatchObject({cachedReads:50,liveCalls:0,complete:true});
+		const measured = await service.verifyRecorded(p, snap.id, 1);
+		expect(measured).toMatchObject({ cachedReads: 50, liveCalls: 0, complete: true });
 		expect(measured.replayMs).toBeLessThan(200);
 		const cursor = await service.open(p, snap.id);
 		for (const f of trace) expect(cursor.consume(f)).toEqual(f.response);
@@ -124,8 +124,10 @@ describe('F42 real PostgreSQL encrypted 50-frame replay and immutable fork', () 
 			),
 		);
 		expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-		await expect(service.verifyRecorded(p,snap.id,2)).rejects.toMatchObject({code:'REPLAY_PATCH_REQUIRES_RUNNER'});
-		expect((await service.timeline(p,snap.id,2)).patched).toBe(true);
+		await expect(service.verifyRecorded(p, snap.id, 2)).rejects.toMatchObject({
+			code: 'REPLAY_PATCH_REQUIRES_RUNNER',
+		});
+		expect((await service.timeline(p, snap.id, 2)).patched).toBe(true);
 		const fork = await service.open(p, snap.id);
 		expect(fork.initialPatch()).toMatchObject({ private: secret });
 		expect(() => fork.consume({ ...trace[20], request: { prompt: 'changed' } })).toThrow(

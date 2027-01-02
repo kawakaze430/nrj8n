@@ -243,7 +243,9 @@ onMounted(async () => {
 				</p>
 			</div>
 			<div class="header-actions">
-				<RouterLink to="/prod-control-plane/cached-replay">Open cached execution debugger (F42)</RouterLink>
+				<RouterLink to="/prod-control-plane/cached-replay"
+					>Open cached execution debugger (F42)</RouterLink
+				>
 				<span
 					v-if="healthState"
 					:class="['health-badge', isHealthy ? 'health-ok' : 'health-degraded']"

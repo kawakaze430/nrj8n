@@ -1160,8 +1160,7 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/cached-replay',
 		name: 'Nrj8nCachedReplay',
-		component: async () =>
-			await import('@/features/prod-control-plane/Nrj8nCachedReplay.vue'),
+		component: async () => await import('@/features/prod-control-plane/Nrj8nCachedReplay.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'NRJ8N cached execution replay',
