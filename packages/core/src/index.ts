@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -53,3 +54,37 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	CodeSandboxService,
+	CodeSandboxError,
+	CreateCodeSandboxSchema,
+	UpdateCodeSandboxSchema,
+	type SandboxAuthority,
+} from './prod-batch-9/features/r03-f45-code-sandboxes';
+export {
+	SANDBOX_RUNTIMES,
+	SandboxProtocolError,
+	sandboxDigest,
+	validateSandboxProfile,
+	signSandboxReceipt,
+	verifySandboxReceipt,
+	type SandboxProfile,
+	type SandboxExecutionReceipt,
+	type SandboxRuntime,
+	type SandboxLanguage,
+} from './prod-batch-9/features/r03-f45-sandbox-protocol';
+export {
+	PureWasmtimeRunner,
+	IsolationPolicyError,
+	WasmProcessError,
+	validatePureWasm,
+	type WasmtimeBinary,
+	type WasmLimits,
+} from './prod-batch-9/features/r03-f45-wasm-policy';
+export {
+	PureWasmtimeProvider,
+	type NativeWasmArtifacts,
+} from './prod-batch-9/features/r03-f45-wasmtime-provider';
+
+export { ConfiguredSandboxAuthority } from './prod-batch-9/features/r03-f45-configured-authority';
