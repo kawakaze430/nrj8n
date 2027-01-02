@@ -81,12 +81,15 @@ export type QueueScaleAuthorizer = (
 	queueName: string,
 	action: Action,
 ) => Promise<boolean>;
+export const QueueProviderFenceSchema = z.object({deploymentUid:z.string().min(1).max(255),generation:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),priorOperation:z.string().max(1024).nullable()}).strict();
+export type QueueProviderFence = z.infer<typeof QueueProviderFenceSchema>;
 export type QueueTelemetryProvider = (
 	principal: Principal,
 	queueName: string,
 ) => Promise<{
 	telemetry: QueueTelemetry;
 	maxAuthorizedWorkers: number;
+	providerFence?: QueueProviderFence;
 }>;
 
 type Decision = ReturnType<typeof computeScaleDecision>;
@@ -101,6 +104,7 @@ interface PolicyRow extends Record<string, unknown> {
 	status: string;
 	version: number;
 	payload_json: AutoscalingPolicyPayload;
+	audit_checksum: string;
 }
 interface IntentRow extends Record<string, unknown> {
 	id: string;
@@ -111,6 +115,7 @@ interface IntentRow extends Record<string, unknown> {
 	status: string;
 	lease_id: string | null;
 	dispatched_at: string | Date | null;
+	provider_fence: QueueProviderFence | null;
 }
 
 export interface QueueScaleReceipt {
@@ -120,6 +125,7 @@ export interface QueueScaleReceipt {
 	desiredWorkers: number;
 	receiptId: string;
 	applied: true;
+	providerEvidence?:{deploymentUid:string;generation:number;resourceVersion:string;markerDigest:string};
 }
 export interface QueueScaleRequest {
 	operationId: string;
@@ -127,6 +133,7 @@ export interface QueueScaleRequest {
 	queueName: string;
 	expectedWorkers: number;
 	desiredWorkers: number;
+	providerFence?: QueueProviderFence;
 }
 export interface QueueScaleAdapter {
 	lookup(request: QueueScaleRequest): Promise<QueueScaleReceipt | null>;
@@ -137,6 +144,7 @@ const policies = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_core_f06
 const intents = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_scale_intents_f06');
 const checksum = (value: unknown) =>
 	createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
+const policyChecksum=(tenantId:string,id:string,status:string,version:number,payload:AutoscalingPolicyPayload)=>checksum({tenantId,id,status,version,payload});
 
 async function requireAccess(
 	authorize: QueueScaleAuthorizer,
@@ -155,10 +163,12 @@ async function requireAccess(
 
 async function readPolicy(db: SqlQueryExecutor, tenantId: string, id: string, lock = false) {
 	const result = await db.query<PolicyRow>(
-		`SELECT id,queue_name,status,version,payload_json FROM ${policies(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
+		`SELECT id,queue_name,status,version,payload_json,audit_checksum FROM ${policies(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
 		[tenantId, id],
 	);
-	return result.rows[0] ?? null;
+	const row=result.rows[0];
+	if(row&&row.audit_checksum!==policyChecksum(tenantId,row.id,row.status,row.version,row.payload_json))throw new AutoscalingValidationError('Scaling policy checksum mismatch.','POLICY_INTEGRITY_FAILED',409);
+	return row??null;
 }
 
 async function audit(db: SqlQueryExecutor, principal: Principal, id: string, action: string) {
@@ -194,6 +204,7 @@ export class QueueModeAutoscalingService {
 				request: { ...config },
 			},
 			async (db) => {
+				await requireAccess(this.authorize,principal,config.queueName,'configure');
 				const id = randomUUID();
 				const payload: AutoscalingPolicyPayload = {
 					...config,
@@ -203,7 +214,7 @@ export class QueueModeAutoscalingService {
 				const inserted = await db.query(
 					`INSERT INTO ${policies(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
 				 VALUES ($1,$2,$3,'active',$4::jsonb,$5) ON CONFLICT(tenant_id,queue_name) DO NOTHING RETURNING id`,
-					[id, principal.tenantId, id, canonicalNrj8nJson(payload), checksum(payload)],
+					[id, principal.tenantId, id, canonicalNrj8nJson(payload), policyChecksum(principal.tenantId,id,'active',1,payload)],
 				);
 				if (inserted.rowCount !== 1)
 					throw new AutoscalingValidationError(
@@ -224,6 +235,20 @@ export class QueueModeAutoscalingService {
 		return row;
 	}
 
+	async findByQueue(principal:Principal,queueName:string){
+		await requireAccess(this.authorize,principal,queueName,'read');
+		const row=(await this.db.query<{id:string}>(`SELECT id FROM ${policies(this.db)} WHERE tenant_id=$1 AND queue_name=$2`,[principal.tenantId,queueName])).rows[0];
+		return row?await this.snapshot(principal,row.id):null;
+	}
+	async snapshot(principal:Principal,id:string){
+		const row=await this.getById(principal,id);
+		if(!row)return null;
+		const newest=(await this.db.query<{id:string;status:string;expected_workers:number;desired_workers:number}>(`SELECT id,status,expected_workers,desired_workers FROM ${intents(this.db)} WHERE tenant_id=$1 AND policy_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1`,[principal.tenantId,id])).rows[0];
+		const confirmed=await readPolicy(this.db,principal.tenantId,id);
+		if(!confirmed||confirmed.version!==row.version)throw new AutoscalingValidationError('Queue policy changed; retry snapshot.','VERSION_CONFLICT',409);
+		return {id:row.id,queueName:row.queue_name,version:row.version,status:row.status,policy:row.payload_json,intent:newest?{id:newest.id,status:newest.status,expectedWorkers:newest.expected_workers,desiredWorkers:newest.desired_workers}:null};
+	}
+
 	async update(principal: Principal, id: string, idempotencyKey: string, raw: unknown) {
 		const input = UpdateAutoscalingPolicySchema.parse(raw);
 		const previous = await readPolicy(this.db, principal.tenantId, id);
@@ -240,6 +265,7 @@ export class QueueModeAutoscalingService {
 				const row = await readPolicy(db, principal.tenantId, id, true);
 				if (!row || row.version !== input.version)
 					throw new AutoscalingValidationError('Policy version changed.', 'VERSION_CONFLICT', 409);
+				await requireAccess(this.authorize,principal,row.queue_name,'configure');
 				const pending = await db.query(
 					`SELECT id FROM ${intents(db)} WHERE tenant_id=$1 AND policy_id=$2 AND status='queued'`,
 					[principal.tenantId, id],
@@ -257,7 +283,7 @@ export class QueueModeAutoscalingService {
 						principal.tenantId,
 						id,
 						state,
-						checksum({ state, version: row.version + 1, payload: row.payload_json }),
+						policyChecksum(principal.tenantId,id,state,row.version+1,row.payload_json),
 					],
 				);
 				await audit(db, principal, id, input.paused ? 'policy_paused' : 'policy_resumed');
@@ -293,6 +319,7 @@ export class QueueModeAutoscalingService {
 				const row = await readPolicy(db, principal.tenantId, id, true);
 				if (!row || row.version !== expectedVersion)
 					throw new AutoscalingValidationError('Policy version changed.', 'VERSION_CONFLICT', 409);
+				await requireAccess(this.authorize,principal,row.queue_name,'reconcile');
 				if (row.status === 'paused')
 					return { id, version: row.version, reason: 'paused', intentId: null };
 				const pending = await db.query<{ id: string }>(
@@ -320,8 +347,8 @@ export class QueueModeAutoscalingService {
 				if (sample && decision?.desiredWorkers !== null && decision?.desiredWorkers !== undefined) {
 					intentId = randomUUID();
 					await db.query(
-						`INSERT INTO ${intents(db)}(id,tenant_id,policy_id,queue_name,expected_workers,desired_workers,status)
-				 VALUES($1,$2,$3,$4,$5,$6,'queued')`,
+						`INSERT INTO ${intents(db)}(id,tenant_id,policy_id,queue_name,expected_workers,desired_workers,provider_fence,status)
+				 VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'queued')`,
 						[
 							intentId,
 							principal.tenantId,
@@ -329,6 +356,7 @@ export class QueueModeAutoscalingService {
 							row.queue_name,
 							sample.telemetry.readyWorkers,
 							decision.desiredWorkers,
+							sample.providerFence?canonicalNrj8nJson(QueueProviderFenceSchema.parse(sample.providerFence)):null,
 						],
 					);
 				}
@@ -347,7 +375,7 @@ export class QueueModeAutoscalingService {
 						id,
 						canonicalNrj8nJson(payload),
 						state,
-						checksum({ payload, state, version: row.version + 1 }),
+						policyChecksum(principal.tenantId,id,state,row.version+1,payload),
 					],
 				);
 				await audit(db, principal, id, intentId ? 'scale_queued' : 'scale_held');
@@ -385,6 +413,7 @@ export class QueueModeAutoscalingService {
 			queueName: intent.queue_name,
 			expectedWorkers: intent.expected_workers,
 			desiredWorkers: intent.desired_workers,
+			...(intent.provider_fence?{providerFence:QueueProviderFenceSchema.parse(intent.provider_fence)}:{}),
 		};
 		// On a retry, query the same durable operation before evaluating new telemetry.
 		// This permits recovery after the provider applied but the process lost its lease.
@@ -403,7 +432,8 @@ export class QueueModeAutoscalingService {
 			);
 			if (
 				decision.desiredWorkers !== intent.desired_workers ||
-				sample.telemetry.readyWorkers !== intent.expected_workers
+				sample.telemetry.readyWorkers !== intent.expected_workers ||
+				canonicalNrj8nJson(sample.providerFence??null)!==canonicalNrj8nJson(request.providerFence??null)
 			) {
 				// A definitively unsent intent may be superseded. An ambiguous dispatch
 				// stays queued for receipt recovery rather than risking a second operation.
@@ -455,7 +485,8 @@ export class QueueModeAutoscalingService {
 			receipt.desiredWorkers !== intent.desired_workers ||
 			typeof receipt.receiptId !== 'string' ||
 			!receipt.receiptId ||
-			receipt.receiptId.length > 255
+			receipt.receiptId.length > 255 ||
+			(request.providerFence!==undefined&&(!receipt.providerEvidence||receipt.providerEvidence.deploymentUid!==request.providerFence.deploymentUid||receipt.providerEvidence.generation!==request.providerFence.generation+1||typeof receipt.providerEvidence.resourceVersion!=='string'||!receipt.providerEvidence.resourceVersion||receipt.providerEvidence.resourceVersion.length>255||typeof receipt.providerEvidence.markerDigest!=='string'||! /^[a-f0-9]{64}$/.test(receipt.providerEvidence.markerDigest)||receipt.receiptId!=='k8s:'+receipt.providerEvidence.markerDigest))
 		) {
 			throw new AutoscalingValidationError('Invalid scaler receipt.', 'SCALE_RECEIPT_INVALID', 502);
 		}
@@ -470,10 +501,11 @@ export class QueueModeAutoscalingService {
 				async (db) => {
 					const policy = await readPolicy(db, principal.tenantId, intent.policy_id, true);
 					if (!policy) throw new Error('Scale policy disappeared.');
+					await requireAccess(this.authorize,principal,policy.queue_name,'dispatch');
 					const applied = await db.query(
-						`UPDATE ${intents(db)} SET status='applied',receipt_digest=$4,applied_at=clock_timestamp(),lease_id=NULL,lease_until=NULL
+						`UPDATE ${intents(db)} SET status='applied',receipt_digest=$4,provider_receipt=$5::jsonb,applied_at=clock_timestamp(),lease_id=NULL,lease_until=NULL
 				 WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND lease_until>clock_timestamp() AND status='queued' RETURNING id`,
-						[principal.tenantId, intentId, leaseId, checksum(receipt)],
+						[principal.tenantId, intentId, leaseId, checksum(receipt),canonicalNrj8nJson(receipt)],
 					);
 					if (applied.rowCount !== 1)
 						throw new AutoscalingValidationError(
@@ -485,7 +517,7 @@ export class QueueModeAutoscalingService {
 					await db.query(
 						`UPDATE ${policies(db)} SET status='active',payload_json=$3::jsonb,audit_checksum=$4,version=version+1,updated_at=clock_timestamp()
 				WHERE tenant_id=$1 AND id=$2`,
-						[principal.tenantId, policy.id, canonicalNrj8nJson(payload), checksum(payload)],
+						[principal.tenantId, policy.id, canonicalNrj8nJson(payload), policyChecksum(principal.tenantId,policy.id,'active',policy.version+1,payload)],
 					);
 					await audit(db, principal, policy.id, 'scale_applied');
 					return { status: 'applied', intentId };

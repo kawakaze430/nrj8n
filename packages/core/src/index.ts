@@ -41,6 +41,9 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
+	AutoscalingValidationError,
+	CreateAutoscalingPolicySchema,
+	UpdateAutoscalingPolicySchema,
 	QueueModeAutoscalingService,
 	computeScaleDecision,
 	type QueueScaleAuthorizer,
@@ -49,3 +52,5 @@ export {
 	type QueueScaleRequest,
 	type QueueScaleReceipt,
 } from './prod-batch-2/features/r03-f06-queue-mode';
+
+export { KubernetesQueueAutoscaler, parseNativeQueueScalingConfig, reservedQueueOwner, type NativeQueueScalingBinding } from './prod-batch-2/features/r03-f06-kubernetes';

@@ -14,6 +14,8 @@ export interface QueueTelemetry {
 	inFlightJobs: number;
 	readyWorkers: number;
 	busyWorkers: number;
+	/** Additional conservative drain floor; not a measured busy-worker count. */
+	protectedWorkerFloor?: number;
 	/** Trusted measured per-query memory high-water mark, not a queue depth proxy. */
 	observedQueryMemoryMb: number | null;
 }
@@ -49,6 +51,7 @@ export function computeScaleDecision(
 		!int(telemetry.inFlightJobs, 0, 10_000_000) ||
 		!int(telemetry.readyWorkers, 0, 1000) ||
 		!int(telemetry.busyWorkers, 0, telemetry.readyWorkers) ||
+		(telemetry.protectedWorkerFloor!==undefined&&!int(telemetry.protectedWorkerFloor,0,telemetry.readyWorkers)) ||
 		!int(maxAuthorizedWorkers, 0, 1000) ||
 		(lastScaleAtMs !== null && !int(lastScaleAtMs, 0, nowMs)) ||
 		(telemetry.observedQueryMemoryMb !== null &&
@@ -62,11 +65,12 @@ export function computeScaleDecision(
 			: telemetry.observedQueryMemoryMb > policy.memoryCeilingMb;
 	if (telemetry.observedAtMs > nowMs || nowMs - telemetry.observedAtMs > policy.telemetryMaxAgeMs)
 		return { desiredWorkers: null, reason: 'stale_telemetry' as const, memoryPressure };
-	if (cap < policy.minWorkers || telemetry.busyWorkers > cap)
+	const protectedWorkers=Math.max(telemetry.busyWorkers,telemetry.protectedWorkerFloor??0);
+	if (cap < policy.minWorkers || protectedWorkers > cap)
 		return { desiredWorkers: null, reason: 'capacity_conflict' as const, memoryPressure };
 	const baseline = Math.max(
 		policy.minWorkers,
-		telemetry.busyWorkers,
+		protectedWorkers,
 		Math.min(
 			cap,
 			Math.ceil((telemetry.queueDepth + telemetry.inFlightJobs) / policy.targetJobsPerWorker),

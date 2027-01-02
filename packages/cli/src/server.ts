@@ -179,6 +179,7 @@ export class Server extends AbstractServer {
 		// Keep standalone SQLite boot independent of the NRJ8N schema.
 		if (this.dbConnection.options.type === 'postgres') {
 			await import('@/controllers/nrj8n-foundation.controller.js');
+			await import('@/controllers/nrj8n-queue-autoscaling.controller.js');
 		}
 
 		if (this.globalConfig.diagnostics.enabled) {
@@ -286,6 +287,10 @@ export class Server extends AbstractServer {
 		if (this.globalConfig.executions.mode === 'queue') {
 			const { ScalingService } = await import('@/scaling/scaling.service.js');
 			await Container.get(ScalingService).setupQueue();
+			if (process.env.NRJ8N_F06_AUTO_TICK === 'true') {
+				const { Nrj8nQueueAutoscalingHost } = await import('@/scaling/nrj8n-queue-autoscaling-host.js');
+				Container.get(Nrj8nQueueAutoscalingHost).start();
+			}
 		}
 
 		await handleMfaDisable();
