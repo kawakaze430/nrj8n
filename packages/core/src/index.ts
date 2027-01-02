@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	FrozenSdkContractService,
+	type FrozenSdkContractPayload,
+} from './prod-batch-4/features/r03-f16-frozen-sdk';
+export { PostgresBatch4FeatureRepository } from './prod-batch-4/db/batch4-postgres-repository';
+
+export {
+	CreateFrozenSdkContractSchema,
+	UpdateFrozenSdkContractSchema,
+	FrozenSdkError,
+} from './prod-batch-4/features/r03-f16-frozen-sdk';
+export {
+	NativeFrozenSdkRegistry,
+	validateNativeContract,
+	type FrozenSdkAuthority,
+} from './prod-batch-4/features/r03-f16-native-registry';
+export { generateFrozenTypescriptSdk } from './prod-batch-4/features/r03-f16-typescript-sdk';
