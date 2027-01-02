@@ -6,7 +6,7 @@ import type {Request,Response} from 'express';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
-import {ConfiguredF05NativeAuthority,NativeF05BridgeService,F05BridgeReadSchema,F05BridgeExportSchema,F05BridgePromotionSchema,F05BridgeImportSchema,CreateGitOpsVersionSchema,UpdateGitOpsVersionSchema,GitOpsVersioningError,Nrj8nIdempotencyConflict,Nrj8nMutationCoordinator,PostgresTenantRateLimiter,createNrj8nQueryExecutor,SPOOFABLE_IDENTITY_HEADERS,type F05BridgeScope,type F05NativeAction,type GitOpsPrincipal,type GitOpsEnvironment} from 'n8n-core';
+import {ConfiguredF05NativeAuthority,NativeF05BridgeService,F05BridgeReadSchema,F05BridgeStatusSchema,F05BridgeExportSchema,F05BridgePromotionSchema,F05BridgeImportSchema,CreateGitOpsVersionSchema,UpdateGitOpsVersionSchema,GitOpsVersioningError,Nrj8nIdempotencyConflict,Nrj8nMutationCoordinator,PostgresTenantRateLimiter,createNrj8nQueryExecutor,SPOOFABLE_IDENTITY_HEADERS,type F05BridgeScope,type F05NativeAction,type GitOpsPrincipal,type GitOpsEnvironment} from 'n8n-core';
 import {userHasScopes} from '@/permissions.ee/check-access';
 const Key=z.string().min(1).max(255);
 function rejectSpoofed(req:Request){for(const [key,value] of Object.entries(req.headers)){if(value!==undefined&&SPOOFABLE_IDENTITY_HEADERS.some(h=>h===key.toLowerCase()))throw new ForbiddenError('Spoofed identity headers are forbidden.');}}
@@ -75,6 +75,10 @@ export class Nrj8nGitOpsVersioningController{
 	}
 	@Post('/bridge/revision/read',{skipAuth:true,ipRateLimit:true})
 	async bridgeRead(req:Request,res:Response):Promise<void>{const i=F05BridgeReadSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical revision read.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.revisionRead(i.data));}
+	@Post('/bridge/revision/metadata',{skipAuth:true,ipRateLimit:true})
+	async bridgeMetadata(req:Request,res:Response):Promise<void>{const i=F05BridgeReadSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical revision metadata request.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.revisionMetadataBridge(i.data));}
+	@Post('/bridge/promotion/status',{skipAuth:true,ipRateLimit:true})
+	async bridgeStatus(req:Request,res:Response):Promise<void>{const i=F05BridgeStatusSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical promotion status request.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.promotionStatusBridge(i.data));}
 	@Post('/bridge/export/authorize',{skipAuth:true,ipRateLimit:true})
 	async bridgeExport(req:Request,res:Response):Promise<void>{const i=F05BridgeExportSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical export request.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.exportAuthorize(i.data));}
 	@Post('/bridge/promotion/queue',{skipAuth:true,ipRateLimit:true})

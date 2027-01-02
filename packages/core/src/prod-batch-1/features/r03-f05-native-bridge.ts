@@ -2,7 +2,7 @@ import {sign,createPublicKey,type KeyObject} from 'node:crypto';
 import {z} from 'zod';
 import {canonicalNrj8nJson,Nrj8nMutationCoordinator,type Nrj8nJson} from '../db/nrj8n-mutation';
 import type {SqlQueryExecutor} from '../db/postgres-repository';
-import {createGitOpsRevisionTransaction,queueGitOpsPromotionTransaction,readVerifiedGitOpsRevision,readVerifiedGitOpsRevisionById,listGitOpsRevisionMetadata,readGitOpsEnvironment,readGitOpsPromotionMetadata,dispatchGitOpsPromotion,GitOpsVersioningError,type GitOpsAuthorizer,type GitOpsPolicyEvaluator,type GitOpsKeyResolver,type GitOpsEnvironment,type GitOpsPrincipal,type GitOpsDeployAdapter,CreateGitOpsVersionSchema,UpdateGitOpsVersionSchema} from './r03-f05-gitops-versioning';
+import {createGitOpsRevisionTransaction,queueGitOpsPromotionTransaction,readVerifiedGitOpsRevision,readVerifiedGitOpsRevisionById,listGitOpsRevisionMetadata,readGitOpsEnvironment,readGitOpsPromotionMetadata,readGitOpsPromotionEvidence,dispatchGitOpsPromotion,GitOpsVersioningError,type GitOpsAuthorizer,type GitOpsPolicyEvaluator,type GitOpsKeyResolver,type GitOpsEnvironment,type GitOpsPrincipal,type GitOpsDeployAdapter,CreateGitOpsVersionSchema,UpdateGitOpsVersionSchema} from './r03-f05-gitops-versioning';
 import {digestHex,publicKeyId} from './r03-f05-manifest';
 const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Digest=z.string().regex(/^[a-f0-9]{64}$/),Sha=z.string().regex(/^[a-f0-9]{40}$/),Key=z.string().min(1).max(255);
 export const F05BridgeScopeSchema=z.object({workspaceId:Ref,workflowId:Ref}).strict();
@@ -15,11 +15,14 @@ export const F05BridgeProfileSchema=z.object({repository:Repository,artifactPath
 export type F05BridgeProfile=z.infer<typeof F05BridgeProfileSchema>;
 export const F05BridgeReadSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,revisionDigest:Digest}).strict();
 export const F05BridgeExportSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,repository:Repository,artifactPath:Artifact,revisionDigest:Digest,contentDigest:Digest}).strict();
-export const F05BridgePromotionSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,request:z.object({operationRef:Ref,revisionId:Ref,revisionDigest:Digest,expectedActiveDigest:Digest.nullable(),reviewDigest:Digest,review:F05ReviewSchema}).strict()}).strict();
+export const F05ShadowEvidenceSchema=z.object({runId:Ref,evidenceDigest:Digest,snapshotDigest:Digest,baselineRevision:Digest,candidateRevision:Digest,summaryDigest:Digest}).strict();
+export type F05ShadowEvidence=z.infer<typeof F05ShadowEvidenceSchema>;
+export const F05BridgeStatusSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,request:z.object({promotionId:Ref,operationRef:Ref,revisionDigest:Digest,expectedActiveDigest:Digest.nullable(),shadowEvidenceDigest:Digest.optional()}).strict()}).strict();
+export const F05BridgePromotionSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,request:z.object({operationRef:Ref,revisionId:Ref,revisionDigest:Digest,expectedActiveDigest:Digest.nullable(),reviewDigest:Digest,review:F05ReviewSchema,shadow:F05ShadowEvidenceSchema.optional()}).strict()}).strict();
 export const F05BridgeImportSchema=z.object({principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,request:z.object({operationRef:Ref,parentRevisionDigest:Digest,sourceCommit:Sha,artifactDigest:Digest,definition:z.record(z.string(),z.unknown()),contentDigest:Digest}).strict()}).strict();
 export type F05PromotionRequest=z.infer<typeof F05BridgePromotionSchema>['request'];
 export type F05ImportRequest=z.infer<typeof F05BridgeImportSchema>['request'];
-export const F05GovernanceSchema=z.object({action:z.enum(['promote','rollback']).default('promote'),operationRef:Ref,revisionDigest:Digest,reviewDigest:Digest,review:F05ReviewSchema,repository:Repository,artifactPath:Artifact}).strict();
+export const F05GovernanceSchema=z.object({action:z.enum(['promote','rollback']).default('promote'),operationRef:Ref,revisionDigest:Digest,reviewDigest:Digest,review:F05ReviewSchema,repository:Repository,artifactPath:Artifact,shadow:F05ShadowEvidenceSchema.optional()}).strict();
 export type F05Governance=z.infer<typeof F05GovernanceSchema>;
 export type F05NativeAction='create'|'read'|'promote'|'rollback'|'deploy'|'export'|'import'|'review';
 export interface F05NativeAuthority{
@@ -30,6 +33,7 @@ export interface F05NativeAuthority{
 	exportAllowed(principal:GitOpsPrincipal,scope:F05BridgeScope,request:{revisionDigest:string;contentDigest:string;repository:string;artifactPath:string;definition:Record<string,unknown>}):Promise<boolean>;
 	importAllowed(principal:GitOpsPrincipal,scope:F05BridgeScope,profile:F05BridgeProfile,request:F05ImportRequest):Promise<boolean>;
 	reviewAllowed(principal:GitOpsPrincipal,scope:F05BridgeScope,governance:F05Governance,revision:{contentDigest:string;definition:Record<string,unknown>},phase:'queue'|'deploy'):Promise<boolean>;
+	verifyShadowEvidence?(principal:GitOpsPrincipal,scope:F05BridgeScope,evidence:F05ShadowEvidence):Promise<boolean>;
 	deploy:GitOpsDeployAdapter;
 }
 const digest=(v:unknown)=>digestHex(canonicalNrj8nJson(v));
@@ -70,6 +74,19 @@ export class NativeF05BridgeService{
 		const {principal:p,scope:s,revisionDigest}=F05BridgeReadSchema.parse(raw);await this.allow(p,s,'read');
 		return await readVerifiedGitOpsRevision(this.db,p,s.workflowId,revisionDigest,this.encryptionKey,this.authority.resolveRevisionKey,this.authorizer(s));
 	}
+	async revisionMetadataBridge(raw:unknown){
+		const {principal:p,scope:s,revisionDigest}=F05BridgeReadSchema.parse(raw);
+		const actual=await this.revisionRead({principal:p,scope:s,revisionDigest});
+		return this.signed('f05-canonical-revision-metadata-v1',{...binding(p,s),requestDigest:digest({revisionDigest}),revisionId:actual.revisionId,revisionDigest:actual.revisionDigest,contentDigest:actual.manifest.contentDigest});
+	}
+	async promotionStatusBridge(raw:unknown){
+		const {principal:p,scope:s,request:i}=F05BridgeStatusSchema.parse(raw);await this.allow(p,s,'read');
+		const evidence=await readGitOpsPromotionEvidence(this.db,p,s.workflowId,i.promotionId,this.authorizer(s));
+		const g=F05GovernanceSchema.parse(evidence.governance);
+		if(evidence.requestedBy!==p.actorId||g.operationRef!==i.operationRef||g.revisionDigest!==i.revisionDigest||evidence.revisionDigest!==i.revisionDigest||evidence.expectedActiveDigest!==i.expectedActiveDigest||evidence.environment!=='production'||g.action!==evidence.action||(g.shadow?.evidenceDigest??undefined)!==i.shadowEvidenceDigest||(evidence.status==='applied')!==(evidence.receiptDigest!==null))throw denied();
+		const env=await readGitOpsEnvironment(this.db,p,s.workflowId,'production',this.authorizer(s));
+		return this.signed('f05-canonical-promotion-status-v1',{...binding(p,s),requestDigest:digest(i),promotionId:evidence.id,operationRef:g.operationRef,revisionDigest:evidence.revisionDigest,expectedActiveDigest:evidence.expectedActiveDigest,environment:evidence.environment,action:evidence.action,status:evidence.status,receiptDigest:evidence.receiptDigest,currentActiveDigest:env.activeDigest,pendingPromotionId:env.pendingPromotionId,shadowEvidenceDigest:g.shadow?.evidenceDigest??null});
+	}
 	async exportAuthorize(raw:unknown){
 		const i=F05BridgeExportSchema.parse(raw),p=i.principal,s=i.scope;await this.allow(p,s,'export');
 		const profile=await this.profile(p,s);if(profile.repository!==i.repository||profile.artifactPath!==i.artifactPath)throw denied();
@@ -84,13 +101,14 @@ export class NativeF05BridgeService{
 		const {principal:p,scope:s,request:i}=F05BridgePromotionSchema.parse(raw);await this.allow(p,s,'review','production');await this.allow(p,s,action,'production');
 		const profile=await this.profile(p,s);validateF05Review(i.review,profile,i.reviewDigest);
 		const actual=await readVerifiedGitOpsRevisionById(this.db,p,s.workflowId,i.revisionId,this.encryptionKey,this.authority.resolveRevisionKey,this.authorizer(s));if(actual.revisionDigest!==i.revisionDigest)throw conflict();
-		const governance:F05Governance={action,operationRef:i.operationRef,revisionDigest:i.revisionDigest,reviewDigest:i.reviewDigest,review:i.review,repository:profile.repository,artifactPath:profile.artifactPath};
+		if(i.shadow&&(action!=='promote'||i.shadow.baselineRevision!==i.expectedActiveDigest||i.shadow.candidateRevision!==i.revisionDigest||!this.authority.verifyShadowEvidence||!await this.authority.verifyShadowEvidence(p,s,i.shadow)))throw denied();
+		const governance:F05Governance={action,...(i.shadow?{shadow:i.shadow}:{}),operationRef:i.operationRef,revisionDigest:i.revisionDigest,reviewDigest:i.reviewDigest,review:i.review,repository:profile.repository,artifactPath:profile.artifactPath};
 		// A valid client receipt and expected reviewers are insufficient on their
 		// own. The trusted independent reviewer policy must verify exact PR head,
 		// artifact content, current native approval and required CI checks.
 		if(!await this.authority.reviewAllowed(p,s,governance,{definition:actual.definition,contentDigest:actual.manifest.contentDigest},'queue'))throw denied();
 		const result=await queueGitOpsPromotionTransaction(this.db,this.coordinator,p,i.revisionId,i.operationRef,{action,targetEnvironment:'production',expectedActiveDigest:i.expectedActiveDigest},this.encryptionKey,this.authority.resolveRevisionKey,this.authorizer(s),this.authority.policy,json(governance));
-		return this.signed(action==='promote'?'f53-canonical-promotion-v1':'f05-reviewed-rollback-v1',{...binding(p,s),operationRef:i.operationRef,requestDigest:digest({operationRef:i.operationRef,revisionId:i.revisionId,revisionDigest:i.revisionDigest,expectedActiveDigest:i.expectedActiveDigest,reviewDigest:i.reviewDigest,...(action==='rollback'?{action}:{})}),promotionId:result.result.promotionId,revisionDigest:i.revisionDigest,status:'queued' as const});
+		return this.signed(action==='promote'?'f53-canonical-promotion-v1':'f05-reviewed-rollback-v1',{...binding(p,s),operationRef:i.operationRef,requestDigest:digest({operationRef:i.operationRef,revisionId:i.revisionId,revisionDigest:i.revisionDigest,expectedActiveDigest:i.expectedActiveDigest,reviewDigest:i.reviewDigest,...(i.shadow?{shadow:i.shadow}:{}),...(action==='rollback'?{action}:{})}),promotionId:result.result.promotionId,revisionDigest:i.revisionDigest,status:'queued' as const});
 	}
 	async revisionImport(raw:unknown){
 		const {principal:p,scope:s,request:i}=F05BridgeImportSchema.parse(raw);await this.allow(p,s,'import');await this.allow(p,s,'create');
@@ -124,6 +142,7 @@ export class NativeF05BridgeService{
 				const governance=F05GovernanceSchema.parse(request.governance),profile=await this.profile(request.principal,s);
 				if(governance.revisionDigest!==request.revisionDigest||governance.repository!==profile.repository||governance.artifactPath!==profile.artifactPath||request.action!==governance.action)throw denied();
 				validateF05Review(governance.review,profile,governance.reviewDigest,Date.now(),false);
+				if(governance.shadow&&(request.action!=='promote'||governance.shadow.baselineRevision!==request.expectedActiveDigest||governance.shadow.candidateRevision!==request.revisionDigest||!this.authority.verifyShadowEvidence||!await this.authority.verifyShadowEvidence(request.principal,s,governance.shadow)))throw denied();
 				if(!await this.authority.reviewAllowed(request.principal,s,governance,{contentDigest:request.manifest.contentDigest,definition:request.definition},'deploy'))throw denied();
 			}
 			return await this.authority.deploy(request);

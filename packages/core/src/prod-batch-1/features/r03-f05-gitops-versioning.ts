@@ -164,6 +164,7 @@ interface PromotionRow extends Record<string, unknown> {
 	requested_by: string;
 	policy_digest: string;
 	governance_json: Nrj8nJson | null;
+	receipt_digest: string | null;
 	status: 'queued' | 'applied';
 }
 function repoFor(db: SqlQueryExecutor) {
@@ -406,12 +407,23 @@ export async function listGitOpsRevisionMetadata(
 	return result;
 }
 
-export async function readGitOpsPromotionMetadata(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
+async function readGitOpsPromotionRow(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
 	SafeId.parse(id);
 	if(!(await authorize(principal,workflowId,'read')))throw new GitOpsVersioningError(404,'GITOPS_VERSION_NOT_FOUND','Workflow promotion not found.');
 	const row=(await db.query<PromotionRow>(`SELECT * FROM ${table(db,'nrj8n_gitops_promotions_f05')} WHERE tenant_id=$1 AND workflow_id=$2 AND id=$3`,[principal.tenantId,workflowId,id])).rows[0];
 	if(!row)throw new GitOpsVersioningError(404,'GITOPS_VERSION_NOT_FOUND','Workflow promotion not found.');
+	return row;
+}
+function promotionDto(row:PromotionRow){
 	return {id:row.id,workflowId:row.workflow_id,environment:row.environment,action:row.action,revisionDigest:row.revision_digest,expectedActiveDigest:row.expected_active_digest,status:row.status};
+}
+export async function readGitOpsPromotionMetadata(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
+	return promotionDto(await readGitOpsPromotionRow(db,principal,workflowId,id,authorize));
+}
+/** Server-only receipt lookup. Raw governance is never sent to browser GET. */
+export async function readGitOpsPromotionEvidence(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
+	const row=await readGitOpsPromotionRow(db,principal,workflowId,id,authorize);
+	return {...promotionDto(row),requestedBy:row.requested_by,receiptDigest:row.receipt_digest,governance:row.governance_json};
 }
 
 export class GitOpsVersioningService {

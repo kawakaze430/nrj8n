@@ -2,7 +2,7 @@ import {createTeamProject,createWorkflow,testDb} from '@n8n/backend-test-utils';
 import {DataSource} from '@n8n/db';
 import {Container} from '@n8n/di';
 import {ErrorReporter,publicKeyId,GITOPS_GENESIS} from 'n8n-core';
-import {generateKeyPairSync,createHash,sign} from 'node:crypto';
+import {generateKeyPairSync,createHash,sign,verify} from 'node:crypto';
 import {vi} from 'vitest';
 import {createMember,createOwner} from './shared/db/users';
 import {setupTestServer} from './shared/utils';
@@ -52,6 +52,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire',(
 		expect((await server.restlessAgent.post(bridgePath).send(request)).status).toBe(403);
 		expect((await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+('wrong'.repeat(10))).send(request)).status).toBe(403);
 		const response=await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send(request);expect(response.status,diagnostic(response.body)).toBe(200);expect(response.body.definition).toEqual(definition);expect(response.body).not.toHaveProperty('data');
+		const metadataBridge=await server.restlessAgent.post(root+'bridge/revision/metadata').set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send(request);expect(metadataBridge.status).toBe(200);expect(metadataBridge.body.body).toMatchObject({revisionId:v.revisionId,revisionDigest:v.revisionDigest,contentDigest:response.body.manifest.contentDigest});expect(metadataBridge.body.body).not.toHaveProperty('definition');expect(verify(null,Buffer.from(canonical(['f05-canonical-revision-metadata-v1',metadataBridge.body.body])),bridge.publicKey,Buffer.from(metadataBridge.body.signature,'hex'))).toBe(true);
 		const exportResponse=await server.restlessAgent.post(root+'bridge/export/authorize').set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send({...request,repository:profile.repository,artifactPath:profile.artifactPath,contentDigest:response.body.manifest.contentDigest});expect(exportResponse.status).toBe(200);expect(exportResponse.body.body.allowed).toBe(true);
 		expect((await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','bypass').send({action:'promote',targetEnvironment:'production',expectedActiveDigest:null})).status).toBe(400);
 		const staged=await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest:null});expect(staged.status).toBe(200);

@@ -16,7 +16,7 @@ describe('Native canonical F05–F53 bridge against real PostgreSQL',()=>{
 		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},worker={tenantId,actorId:'worker'},other={tenantId:randomUUID(),actorId:'owner'},scope={workspaceId:tenantId,workflowId:'workflow'},prefix=Container.get(DatabaseConfig).tablePrefix;
 		const db=createNrj8nQueryExecutor({async query(sql,params,useStructuredResult){const runner=ds.createQueryRunner();try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}}},prefix),tx=new Nrj8nMutationCoordinator({databaseType:ds.options.type,createRunner:()=>ds.createQueryRunner(),tablePrefix:prefix});
 		const revisionKey=generateKeyPairSync('ed25519'),bridgeKey=generateKeyPairSync('ed25519'),keyId=publicKeyId(revisionKey.publicKey),profile:F05BridgeProfile={repository:'team/workflows',artifactPath:'workflows/flow.yaml',requesterProviderId:1,allowedReviewerIds:[2,3],minimumApprovals:2,requiredChecks:[{name:'NRJ8N Ephemeral Workflow Preview',appId:20}]};
-		let exportAllowed=true,importAllowed=true,reviewAllowed=true,deployReviewAllowed=true,deploys=0;
+		let exportAllowed=true,importAllowed=true,reviewAllowed=true,deployReviewAllowed=true,shadowAllowed=true,deploys=0;
 		const authority:F05NativeAuthority={
 			authorize:async(p,s,action)=>await Promise.resolve(p.tenantId===tenantId&&s.workspaceId===tenantId&&s.workflowId==='workflow'&&(p.actorId==='owner'&&action!=='deploy'||p.actorId==='worker'&&['read','deploy'].includes(action))),
 			policy:async()=>await Promise.resolve([{name:'schema',passed:true,artifactDigest:'a'.repeat(64)},{name:'lint',passed:true,artifactDigest:'b'.repeat(64)},{name:'security',passed:true,artifactDigest:'c'.repeat(64)}]),
@@ -25,6 +25,7 @@ describe('Native canonical F05–F53 bridge against real PostgreSQL',()=>{
 			exportAllowed:async(_p,_s,r)=>await Promise.resolve(exportAllowed&&r.repository===profile.repository&&r.artifactPath===profile.artifactPath&&digest(r.definition)===r.contentDigest),
 			importAllowed:async(_p,_s,p,r)=>await Promise.resolve(importAllowed&&p.repository===profile.repository&&digest(r.definition)===r.contentDigest),
 			reviewAllowed:async(_p,_s,g,r,phase)=>await Promise.resolve((phase==='queue'?reviewAllowed:deployReviewAllowed)&&g.repository===profile.repository&&digest(r.definition)===r.contentDigest),
+			verifyShadowEvidence:async(p,s,evidence)=>await Promise.resolve(shadowAllowed&&p.tenantId===tenantId&&s.workflowId==='workflow'&&evidence.runId==='shadow-run'),
 			deploy:async r=>{deploys++;expect(r.manifest.workflowId).toBe(scope.workflowId);if(r.environment==='production')expect(r.governance).toMatchObject({repository:'team/workflows',reviewDigest:expect.any(String)});return await Promise.resolve({operationId:r.operationId,promotionId:r.promotionId,environment:r.environment,revisionDigest:r.revisionDigest,applied:true,receiptId:'verified-fixture-'+deploys});}
 		};
 		const bridge=new NativeF05BridgeService(db,tx,'9a'.repeat(32),revisionKey.privateKey,bridgeKey.privateKey,authority),definition={id:'workflow',name:'private-base',nodes:[{id:'a',name:'Start',type:'n8n-nodes-base.manualTrigger',parameters:{}}],connections:{}};
@@ -65,5 +66,17 @@ describe('Native canonical F05–F53 bridge against real PostgreSQL',()=>{
 		const rollbackReceipt=await bridge.rollbackQueue(rollback);check('f05-reviewed-rollback-v1',rollbackReceipt);
 		expect(rollbackReceipt.body.status).toBe('queued');expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'applied',activeDigest:v1.revisionDigest}});
 		expect(deploys).toBe(3);expect((await bridge.list(owner,scope)).production.activeDigest).toBe(v1.revisionDigest);
+		const shadow={runId:'shadow-run',evidenceDigest:digest('evaluation'),snapshotDigest:digest('snapshot'),baselineRevision:v1.revisionDigest,candidateRevision:imported.body.revisionDigest,summaryDigest:digest('summary')};
+		const shadowReview={...review,observedAtMs:Date.now()},shadowRequest={principal:owner,scope,request:{operationRef:'f46-promotion:'+digest('evaluation'),revisionId:imported.body.revisionId,revisionDigest:imported.body.revisionDigest,expectedActiveDigest:v1.revisionDigest,reviewDigest:f05ReviewDecisionDigest(shadowReview),review:shadowReview,shadow}};
+		shadowAllowed=false;await expect(bridge.promotionQueue(shadowRequest)).rejects.toMatchObject({code:'GITOPS_BRIDGE_DENIED'});
+		shadowAllowed=true;
+		const shadowQueue=await bridge.promotionQueue(shadowRequest);check('f53-canonical-promotion-v1',shadowQueue);
+		const statusRequest={principal:owner,scope,request:{promotionId:shadowQueue.body.promotionId,operationRef:shadowRequest.request.operationRef,revisionDigest:shadow.candidateRevision,expectedActiveDigest:shadow.baselineRevision,shadowEvidenceDigest:shadow.evidenceDigest}};
+		const pending=await bridge.promotionStatusBridge(statusRequest);check('f05-canonical-promotion-status-v1',pending);expect(pending.body).toMatchObject({status:'queued',receiptDigest:null,currentActiveDigest:v1.revisionDigest});
+		await expect(bridge.promotionStatusBridge({...statusRequest,request:{...statusRequest.request,shadowEvidenceDigest:digest('wrong')}})).rejects.toMatchObject({code:'GITOPS_BRIDGE_DENIED'});
+		shadowAllowed=false;expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'retrying'}});expect(deploys).toBe(3);
+		await sleep(5200);shadowAllowed=true;expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'applied',activeDigest:shadow.candidateRevision}});
+		const applied=await bridge.promotionStatusBridge(statusRequest);check('f05-canonical-promotion-status-v1',applied);expect(applied.body).toMatchObject({status:'applied',receiptDigest:expect.stringMatching(/^[a-f0-9]{64}$/),currentActiveDigest:shadow.candidateRevision,shadowEvidenceDigest:shadow.evidenceDigest});
+		expect(deploys).toBe(4);
 	},60000);
 });

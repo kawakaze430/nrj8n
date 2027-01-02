@@ -3,14 +3,16 @@ import {z} from 'zod';
 import {canonicalNrj8nJson} from '../db/nrj8n-mutation';
 import {digestHex,publicKeyId,type PolicyEvidence} from './r03-f05-manifest';
 import {GitOpsVersioningError,type GitOpsPrincipal,type GitOpsEnvironment,type GitOpsDeployAdapter,type GitOpsPolicyEvaluator} from './r03-f05-gitops-versioning';
-import {F05BridgeScopeSchema,F05BridgeProfileSchema,F05BridgePrincipalSchema,type F05BridgeScope,type F05BridgeProfile,type F05NativeAction,type F05NativeAuthority,type F05Governance,type F05ImportRequest} from './r03-f05-native-bridge';
+import {F05BridgeScopeSchema,F05BridgeProfileSchema,F05BridgePrincipalSchema,F05ShadowEvidenceSchema,type F05BridgeScope,type F05BridgeProfile,type F05NativeAction,type F05NativeAuthority,type F05Governance,type F05ImportRequest,type F05ShadowEvidence} from './r03-f05-native-bridge';
 const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Digest=z.string().regex(/^[a-f0-9]{64}$/),Env=z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/),Url=z.string().max(1024).refine(v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash;}catch{return false;}});
 const Action=z.enum(['create','read','promote','rollback','deploy','export','import','review']);
 const Key=z.object({keyId:Digest,pem:z.string().max(512),expiresAtMs:z.number().int().positive()}).strict();
 const Transport=z.object({base:Url,tokenEnv:Env,keys:z.array(Key).min(1).max(20)}).strict();
 const Binding=z.object({tenantId:Ref,workspaceId:Ref,workflowId:Ref,bridgeTokenEnv:Env,profile:F05BridgeProfileSchema,grants:z.array(z.object({actorId:Ref,actions:z.array(Action).min(1).max(8),environments:z.array(z.enum(['staging','production'])).max(2)}).strict()).max(1000)}).strict();
-const Config=z.object({revisionPrivateKeyEnv:Env,bridgePrivateKeyEnv:Env,encryptionKeyEnv:Env,revisionKeys:z.array(Key).min(1).max(50),policy:Transport,deploy:Transport,bindings:z.array(Binding).max(200)}).strict();
+const Config=z.object({revisionPrivateKeyEnv:Env,bridgePrivateKeyEnv:Env,encryptionKeyEnv:Env,revisionKeys:z.array(Key).min(1).max(50),policy:Transport,deploy:Transport,shadowEvidence:Transport.optional(),bindings:z.array(Binding).max(200)}).strict();
 const Signed=z.object({body:z.object({service:z.enum(['policy','deploy']),principal:F05BridgePrincipalSchema,scope:F05BridgeScopeSchema,purpose:Ref,requestDigest:Digest,keyId:Digest,expiresAtMs:z.number().int().positive(),result:z.unknown()}).strict(),signature:z.string().regex(/^[a-f0-9]{128}$/)}).strict();
+const ShadowResult=F05ShadowEvidenceSchema.extend({sampleCount:z.literal(1000),externalWrites:z.literal(0),passRateBps:z.number().int().min(5000).max(10000),passThresholdBps:z.number().int().min(5000).max(10000),promotionEligible:z.literal(true)}).strict();
+const ShadowWire=z.object({body:z.object({principal:F05BridgePrincipalSchema,workspaceId:Ref,workflowId:Ref,purpose:z.literal('evaluation/read'),requestDigest:Digest,keyId:Digest,expiresAtMs:z.number().int().positive(),result:ShadowResult}).strict(),signature:z.string().regex(/^[a-f0-9]{128}$/)}).strict();
 const Checks=z.object({checks:z.array(z.object({name:z.enum(['schema','lint','security']),passed:z.boolean(),artifactDigest:Digest}).strict()).length(3),contentDigest:Digest}).strict();
 const Decision=z.object({allowed:z.boolean()}).strict();
 const ReviewDecision=z.object({allowed:z.boolean(),revisionDigest:Digest,reviewDigest:Digest}).strict();
@@ -34,13 +36,14 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority{
 	private readonly revisions=new Map<string,KeyObject>();
 	private readonly policyKeys=new Map<string,KeyObject>();
 	private readonly deploymentKeys=new Map<string,KeyObject>();
+	private readonly shadowKeys=new Map<string,KeyObject>();
 	constructor(raw:string,private readonly readSecret:(name:string)=>string|undefined,private readonly nativeAuthorize:(p:GitOpsPrincipal,s:F05BridgeScope,action:F05NativeAction,environment?:GitOpsEnvironment)=>Promise<boolean>,private readonly transport:typeof fetch=fetch){
 		if(!raw||Buffer.byteLength(raw,'utf8')>1024*1024)throw unavailable();this.config=Config.parse(JSON.parse(raw) as unknown);
 		const revisionPem=readSecret(this.config.revisionPrivateKeyEnv),bridgePem=readSecret(this.config.bridgePrivateKeyEnv),encryption=readSecret(this.config.encryptionKeyEnv);
 		if(!revisionPem||!bridgePem||!encryption||! /^[a-f0-9]{64}$/i.test(encryption))throw unavailable();this.revisionKey=createPrivateKey(revisionPem);this.bridgeKey=createPrivateKey(bridgePem);this.encryptionKey=encryption;
 		const revisionId=publicKeyId(createPublicKey(this.revisionKey)),bridgeId=publicKeyId(createPublicKey(this.bridgeKey));if(revisionId===bridgeId)throw unavailable();
 		const seen=new Map<string,string>([[bridgeId,'bridge']]);
-		for(const [scope,records,map] of [['revision',this.config.revisionKeys,this.revisions],['policy',this.config.policy.keys,this.policyKeys],['deploy',this.config.deploy.keys,this.deploymentKeys]] as const){
+		for(const [scope,records,map] of [['revision',this.config.revisionKeys,this.revisions],['policy',this.config.policy.keys,this.policyKeys],['deploy',this.config.deploy.keys,this.deploymentKeys],['shadow',this.config.shadowEvidence?.keys??[],this.shadowKeys]] as const){
 			for(const k of records){if(map.has(k.keyId)||!k.pem.startsWith('-----BEGIN PUBLIC KEY-----'))throw unavailable();const p=createPublicKey(k.pem);if(publicKeyId(p)!==k.keyId||seen.has(k.keyId))throw unavailable();seen.set(k.keyId,scope);map.set(k.keyId,p);}
 		}
 		if(!this.resolveRevisionKeySync(revisionId))throw unavailable();
@@ -81,6 +84,17 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority{
 			return b.result;
 		}catch(error){if(error instanceof GitOpsVersioningError)throw error;throw unavailable();}
 		finally{clearTimeout(timeout);signal?.removeEventListener('abort',aborted);}
+	}
+	async verifyShadowEvidence(p:GitOpsPrincipal,s:F05BridgeScope,evidence:F05ShadowEvidence){
+		const bound=this.config.shadowEvidence;if(!bound||!this.binding(p,s))return false;
+		const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),5000);
+		try{
+			const response=await this.transport(bound.base.replace(/\/$/,'')+'/evaluation/read',{method:'POST',headers:{Authorization:'Bearer '+this.secret(bound.tokenEnv),Accept:'application/json','Content-Type':'application/json','Cache-Control':'no-store'},body:canonicalNrj8nJson({principal:p,scope:s,request:evidence}),redirect:'error',signal:ctrl.signal});
+			if(!response.ok)return false;
+			const wire=ShadowWire.parse(await readJson(response)),b=wire.body,r=b.result,key=this.shadowKeys.get(b.keyId);
+			if(!key||!bound.keys.some(k=>k.keyId===b.keyId&&k.expiresAtMs>Date.now())||digest(b.principal)!==digest(p)||b.workspaceId!==s.workspaceId||b.workflowId!==s.workflowId||b.requestDigest!==digest(evidence)||b.expiresAtMs<=Date.now()||b.expiresAtMs>Date.now()+300000||!verify(null,Buffer.from(canonicalNrj8nJson(['nrj8n-f46-evidence-v1',b])),key,Buffer.from(wire.signature,'hex')))return false;
+			return digest({runId:r.runId,evidenceDigest:r.evidenceDigest,snapshotDigest:r.snapshotDigest,baselineRevision:r.baselineRevision,candidateRevision:r.candidateRevision,summaryDigest:r.summaryDigest})===digest(evidence)&&r.passRateBps>=r.passThresholdBps;
+		}catch{return false;}finally{clearTimeout(timer);}
 	}
 	policy:GitOpsPolicyEvaluator=async(_db,p,workflowId,definition)=>{
 		const s={workspaceId:p.tenantId,workflowId},contentDigest=digest(definition),raw=Checks.parse(await this.request('policy',p,s,'workflow/verify',{contentDigest,definition}));
