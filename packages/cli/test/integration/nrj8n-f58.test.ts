@@ -5,6 +5,7 @@ import { Container } from '@n8n/di';
 import {
 	createNrj8nQueryExecutor,
 	RateGovernorService,
+	activateRedisQuotaMode,
 	Nrj8nMutationCoordinator,
 	type GovernorAuthorizer,
 	type QuotaBindingProvider,
@@ -17,6 +18,21 @@ import { setTimeout as sleep } from 'node:timers/promises';
 describe('F58 shared PostgreSQL upstream quota and receipt cooldown', () => {
 	beforeAll(async () => await testDb.init());
 	afterAll(async () => await testDb.terminate());
+	it('latches exactly one Redis namespace on an empty compatibility authority and rejects a different marker',async()=>{
+		const source=Container.get(DataSource);
+		if(source.options.type!=='postgres')return;
+		const runner=source.createQueryRunner(),prefix=Container.get(DatabaseConfig).tablePrefix;
+		try{
+			await runner.connect();await runner.startTransaction('READ COMMITTED');
+			const db=createNrj8nQueryExecutor(runner,prefix),marker='a'.repeat(64);
+			await activateRedisQuotaMode(db,marker);await activateRedisQuotaMode(db,marker);
+			await expect(activateRedisQuotaMode(db,'b'.repeat(64))).rejects.toMatchObject({code:'GOVERNOR_MODE_CONFLICT'});
+			const table='"'+(prefix+'nrj8n_f58_runtime_mode').replaceAll('"','""')+'"';
+			const row=(await db.query<{mode:string;redis_marker:string}>('SELECT mode,redis_marker FROM '+table)).rows[0];
+			expect(row).toEqual({mode:'redis',redis_marker:marker});
+			await expect(db.query("UPDATE "+table+" SET mode='postgres',redis_marker=NULL")).rejects.toThrow('Unsafe quota authority transition');
+		}finally{if(runner.isTransactionActive)await runner.rollbackTransaction();await runner.release();}
+	});
 	it('shares one global credential quota between tenants, honors 429 cooldown and bounds 50 concurrent acquisition attempts', async () => {
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') {
@@ -99,6 +115,9 @@ describe('F58 shared PostgreSQL upstream quota and receipt cooldown', () => {
 			expect((await service.tryAcquire(b, later.id, 'wait-head'))?.result.reason).toBe(
 				'priority_wait',
 			);
+			const switchRunner=source.createQueryRunner();
+			try{await switchRunner.connect();await switchRunner.startTransaction('READ COMMITTED');await expect(activateRedisQuotaMode(createNrj8nQueryExecutor(switchRunner,prefix),'a'.repeat(64))).rejects.toMatchObject({code:'GOVERNOR_MODE_ACTIVE'});}
+			finally{if(switchRunner.isTransactionActive)await switchRunner.rollbackTransaction();await switchRunner.release();}
 			const acquired = (await service.tryAcquire(a, first.id, 'acquire'))?.result;
 			if (!acquired?.allowed || !acquired.permitId) throw new Error('Missing first quota permit');
 			expect(await service.consumePermit(a, first.id, acquired.permitId)).toBe(true);

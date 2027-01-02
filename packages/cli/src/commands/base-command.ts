@@ -185,7 +185,7 @@ export abstract class BaseCommand<F = never> {
 			await Container.get(EncryptionBootstrapService).run();
 			if(process.env.NRJ8N_F58_REDIS_POLICY){
 				const {Nrj8nRedisGovernorBootstrap}=await import('@/scaling/nrj8n-redis-governor-bootstrap.js');
-				Container.get(Nrj8nRedisGovernorBootstrap).start();
+				await Container.get(Nrj8nRedisGovernorBootstrap).start();
 			}
 		}
 

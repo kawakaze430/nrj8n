@@ -81,13 +81,16 @@ export class RedisRuntimeQuotaGovernor implements OutboundQuotaGovernor {
 	private readonly pepper:Buffer;
 	private readonly byOrigin:Map<string,Policy>;
 	private readonly epochValue:string;
+	readonly modeMarker:string;
 	constructor(raw:string,pepper:Buffer,private readonly evalRedis:RedisQuotaEval){
 		if(!Buffer.isBuffer(pepper)||pepper.length!==32)throw error('persistent pepper missing');
 		try{this.config=parse(raw);}catch{throw error('configuration');}
 		this.pepper=Buffer.from(pepper);
 		this.epochValue=redisQuotaEpochValue(this.config.epoch,this.pepper);
+		this.modeMarker=createHash('sha256').update(JSON.stringify([this.config.namespace,this.epochValue])).digest('hex');
 		this.byOrigin=new Map(this.config.policies.map(p=>[p.origin,p]));
 	}
+async verifyEpoch(){const value=await this.evalRedis("return redis.call('GET',KEYS[1])",[redisQuotaEpochKey(this.config.namespace)],[]);if(value!==this.epochValue)throw error('epoch_mismatch');}
 	matches(origin:string){try{const host=new URL(origin).hostname;return this.byOrigin.has(origin)||this.config.policies.some(p=>new URL(p.origin).hostname===host);}catch{return false;}}
 	private group(p:Policy,req:OutboundQuotaRequest){
 		const binding=p.bindings.find(b=>b.credentialRef===req.credentialRef);

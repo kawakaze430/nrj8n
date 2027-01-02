@@ -41,6 +41,7 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
+	activateRedisQuotaMode,
 	RateGovernorService,
 	type GovernorAuthorizer,
 	type QuotaBindingProvider,

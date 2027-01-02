@@ -107,7 +107,28 @@ export class RateGovernorError extends Error {
 const groups = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_upstream_quota_groups_f58');
 const requests = (db: SqlQueryExecutor) =>
 	qualifyNrj8nTable(db, 'nrj8n_distributed_rate_governor_f58');
+const runtimeMode = (db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f58_runtime_mode');
 const checksum = (x: unknown) => createHash('sha256').update(canonicalNrj8nJson(x)).digest('hex');
+
+async function requirePostgresQuotaMode(db:SqlQueryExecutor){
+	const row=(await db.query<{mode:string}>(`SELECT mode FROM ${runtimeMode(db)} WHERE singleton=1 FOR SHARE`)).rows[0];
+	if(row?.mode!=='postgres')throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Native Redis is the active quota authority.');
+}
+/** Must run in a caller-owned PostgreSQL transaction. One-way latch avoids
+ * mixed independent admission state and dropping active cooldown evidence. */
+export async function activateRedisQuotaMode(db:SqlQueryExecutor,marker:string){
+	if(!/^[a-f0-9]{64}$/.test(marker))throw new RateGovernorError(400,'GOVERNOR_MODE_INVALID','Invalid Redis authority marker.');
+	const mode=runtimeMode(db),row=(await db.query<{mode:string;redis_marker:string|null}>(`SELECT mode,redis_marker FROM ${mode} WHERE singleton=1 FOR UPDATE`)).rows[0];
+	if(!row)throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Quota authority unavailable.');
+	if(row.mode==='redis'){
+		if(row.redis_marker!==marker)throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Redis namespace or pepper differs from durable authority.');
+		return;
+	}
+	const active=(await db.query<{blocked:boolean}>(`SELECT EXISTS(SELECT 1 FROM ${requests(db)} WHERE status IN('queued','started') OR admitted_at_ms>floor(extract(epoch FROM clock_timestamp())*1000)-1100) OR EXISTS(SELECT 1 FROM ${groups(db)} WHERE manual_hold OR cooldown_until_ms>floor(extract(epoch FROM clock_timestamp())*1000)) AS blocked`)).rows[0];
+	if(!Object.is(active?.blocked,false))throw new RateGovernorError(409,'GOVERNOR_MODE_ACTIVE','Drain compatibility quota requests and cooldowns before Redis activation.');
+	const update=await db.query(`UPDATE ${mode} SET mode='redis',redis_marker=$1 WHERE singleton=1 AND mode='postgres' RETURNING singleton`,[marker]);
+	if(update.rowCount!==1)throw new RateGovernorError(409,'GOVERNOR_MODE_CONFLICT','Quota authority changed.');
+}
 function storedPolicy(policy: GlobalQuotaPolicy) {
 	return {
 		target: policy.target,
@@ -254,6 +275,7 @@ export class RateGovernorService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f58.enqueue', idempotencyKey, request: { ...input } },
 			async (db) => {
+				await requirePostgresQuotaMode(db);
 				const initialNow = await clockMs(db);
 				await db.query(
 					`INSERT INTO ${groups(db)}(group_key,policy_revision,policy_json,last_observed_ms,cooldown_until_ms)
@@ -329,6 +351,7 @@ export class RateGovernorService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f58.acquire', idempotencyKey, request: { id } },
 			async (db) => {
+				await requirePostgresQuotaMode(db);
 				const group = await this.syncPolicy(db, binding.key, binding.policy),
 					row = await find(db, p, id, true);
 				if (!row || row.status !== 'queued')
@@ -405,7 +428,7 @@ export class RateGovernorService {
 		const binding = await this.binding(p, visible.credential_ref, visible.upstream_target);
 		if (binding.key !== visible.group_key) return false;
 		const changed = await this.db.query(
-			`WITH locked AS(SELECT group_key,cooldown_until_ms,manual_hold,last_observed_ms,policy_revision FROM ${groups(this.db)} WHERE group_key=$5 FOR UPDATE)
+			`WITH mode AS(SELECT singleton FROM ${runtimeMode(this.db)} WHERE singleton=1 AND mode='postgres' FOR SHARE),locked AS(SELECT group_key,cooldown_until_ms,manual_hold,last_observed_ms,policy_revision FROM ${groups(this.db)} WHERE group_key=$5 AND EXISTS(SELECT 1 FROM mode) FOR UPDATE)
 		 UPDATE ${requests(this.db)} r SET consumed_at_ms=floor(extract(epoch FROM clock_timestamp())*1000) FROM locked g
 		 WHERE r.tenant_id=$1 AND r.id=$2 AND r.status='started' AND r.permit_id=$3 AND r.permit_actor_id=$4 AND r.consumed_at_ms IS NULL
 		 AND r.group_key=g.group_key AND g.policy_revision=$6 AND NOT g.manual_hold
