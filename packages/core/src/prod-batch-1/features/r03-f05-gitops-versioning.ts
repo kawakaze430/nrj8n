@@ -354,10 +354,18 @@ export async function readVerifiedGitOpsRevision(
 	requireScope(principal, 'read-revision');
 	HexDigest.parse(revisionDigest);
 	if (!(await authorize(principal, workflowId, 'read')))
-		throw new GitOpsVersioningError(404, 'GITOPS_VERSION_NOT_FOUND', 'Workflow revision not found.');
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow revision not found.',
+		);
 	const row = await findRevision(db, principal.tenantId, workflowId, revisionDigest);
 	if (!row)
-		throw new GitOpsVersioningError(404, 'GITOPS_VERSION_NOT_FOUND', 'Workflow revision not found.');
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow revision not found.',
+		);
 	const definition = await assertRevision(row, encryptionKey, resolveKey);
 	return {
 		revisionId: row.id,
@@ -381,8 +389,20 @@ export async function readVerifiedGitOpsRevisionById(
 	SafeId.parse(id);
 	const row = await repoFor(db).findById(principal.tenantId, id);
 	if (!row || row.payload.workflowId !== workflowId)
-		throw new GitOpsVersioningError(404, 'GITOPS_VERSION_NOT_FOUND', 'Workflow revision not found.');
-	return await readVerifiedGitOpsRevision(db, principal, workflowId, row.payload.revisionDigest, encryptionKey, resolveKey, authorize);
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow revision not found.',
+		);
+	return await readVerifiedGitOpsRevision(
+		db,
+		principal,
+		workflowId,
+		row.payload.revisionDigest,
+		encryptionKey,
+		resolveKey,
+		authorize,
+	);
 }
 
 export async function listGitOpsRevisionMetadata(
@@ -394,36 +414,104 @@ export async function listGitOpsRevisionMetadata(
 	authorize: GitOpsAuthorizer,
 	limit = 20,
 ) {
-	if (!Number.isInteger(limit) || limit < 1 || limit > 50 || !(await authorize(principal, workflowId, 'read')))
-		throw new GitOpsVersioningError(404, 'GITOPS_VERSION_NOT_FOUND', 'Workflow revision not found.');
-	const rows = await db.query<{revision_digest: string}>(`SELECT revision_digest FROM ${table(db, 'nrj8n_core_f05_state_f05')} WHERE tenant_id=$1 AND workflow_id=$2 ORDER BY created_at DESC,id LIMIT $3`,[principal.tenantId,workflowId,limit]);
+	if (
+		!Number.isInteger(limit) ||
+		limit < 1 ||
+		limit > 50 ||
+		!(await authorize(principal, workflowId, 'read'))
+	)
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow revision not found.',
+		);
+	const rows = await db.query<{ revision_digest: string }>(
+		`SELECT revision_digest FROM ${table(db, 'nrj8n_core_f05_state_f05')} WHERE tenant_id=$1 AND workflow_id=$2 ORDER BY created_at DESC,id LIMIT $3`,
+		[principal.tenantId, workflowId, limit],
+	);
 	const result = [];
 	for (const row of rows.rows) {
 		const v = await findRevision(db, principal.tenantId, workflowId, row.revision_digest);
-		if (!v) throw new GitOpsVersioningError(404,'GITOPS_VERSION_NOT_FOUND','Workflow revision not found.');
-		await assertRevision(v,encryptionKey,resolveKey);
-		result.push({revisionId:v.id,revisionDigest:v.payload.revisionDigest,manifest:v.payload.manifest,commitSignatureHex:v.payload.commitSignatureHex});
+		if (!v)
+			throw new GitOpsVersioningError(
+				404,
+				'GITOPS_VERSION_NOT_FOUND',
+				'Workflow revision not found.',
+			);
+		await assertRevision(v, encryptionKey, resolveKey);
+		result.push({
+			revisionId: v.id,
+			revisionDigest: v.payload.revisionDigest,
+			manifest: v.payload.manifest,
+			commitSignatureHex: v.payload.commitSignatureHex,
+		});
 	}
 	return result;
 }
 
-async function readGitOpsPromotionRow(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
+async function readGitOpsPromotionRow(
+	db: SqlQueryExecutor,
+	principal: GitOpsPrincipal,
+	workflowId: string,
+	id: string,
+	authorize: GitOpsAuthorizer,
+) {
 	SafeId.parse(id);
-	if(!(await authorize(principal,workflowId,'read')))throw new GitOpsVersioningError(404,'GITOPS_VERSION_NOT_FOUND','Workflow promotion not found.');
-	const row=(await db.query<PromotionRow>(`SELECT * FROM ${table(db,'nrj8n_gitops_promotions_f05')} WHERE tenant_id=$1 AND workflow_id=$2 AND id=$3`,[principal.tenantId,workflowId,id])).rows[0];
-	if(!row)throw new GitOpsVersioningError(404,'GITOPS_VERSION_NOT_FOUND','Workflow promotion not found.');
+	if (!(await authorize(principal, workflowId, 'read')))
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow promotion not found.',
+		);
+	const row = (
+		await db.query<PromotionRow>(
+			`SELECT * FROM ${table(db, 'nrj8n_gitops_promotions_f05')} WHERE tenant_id=$1 AND workflow_id=$2 AND id=$3`,
+			[principal.tenantId, workflowId, id],
+		)
+	).rows[0];
+	if (!row)
+		throw new GitOpsVersioningError(
+			404,
+			'GITOPS_VERSION_NOT_FOUND',
+			'Workflow promotion not found.',
+		);
 	return row;
 }
-function promotionDto(row:PromotionRow){
-	return {id:row.id,workflowId:row.workflow_id,environment:row.environment,action:row.action,revisionDigest:row.revision_digest,expectedActiveDigest:row.expected_active_digest,status:row.status};
+function promotionDto(row: PromotionRow) {
+	return {
+		id: row.id,
+		workflowId: row.workflow_id,
+		environment: row.environment,
+		action: row.action,
+		revisionDigest: row.revision_digest,
+		expectedActiveDigest: row.expected_active_digest,
+		status: row.status,
+	};
 }
-export async function readGitOpsPromotionMetadata(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
-	return promotionDto(await readGitOpsPromotionRow(db,principal,workflowId,id,authorize));
+export async function readGitOpsPromotionMetadata(
+	db: SqlQueryExecutor,
+	principal: GitOpsPrincipal,
+	workflowId: string,
+	id: string,
+	authorize: GitOpsAuthorizer,
+) {
+	return promotionDto(await readGitOpsPromotionRow(db, principal, workflowId, id, authorize));
 }
 /** Server-only receipt lookup. Raw governance is never sent to browser GET. */
-export async function readGitOpsPromotionEvidence(db:SqlQueryExecutor,principal:GitOpsPrincipal,workflowId:string,id:string,authorize:GitOpsAuthorizer){
-	const row=await readGitOpsPromotionRow(db,principal,workflowId,id,authorize);
-	return {...promotionDto(row),requestedBy:row.requested_by,receiptDigest:row.receipt_digest,governance:row.governance_json};
+export async function readGitOpsPromotionEvidence(
+	db: SqlQueryExecutor,
+	principal: GitOpsPrincipal,
+	workflowId: string,
+	id: string,
+	authorize: GitOpsAuthorizer,
+) {
+	const row = await readGitOpsPromotionRow(db, principal, workflowId, id, authorize);
+	return {
+		...promotionDto(row),
+		requestedBy: row.requested_by,
+		receiptDigest: row.receipt_digest,
+		governance: row.governance_json,
+	};
 }
 
 export class GitOpsVersioningService {
@@ -685,11 +773,17 @@ async function isAncestor(
 /** Exact governance decision identity ignores only re-observation time, so a
  * lost acknowledgement can replay the same reviewed head without changing
  * evidence or activating a second promotion. */
-function gitOpsGovernanceDigest(governance:Nrj8nJson|null){
-	if(governance===null)return null;
-	if(typeof governance==='object'&&!Array.isArray(governance)&&governance.review&&typeof governance.review==='object'&&!Array.isArray(governance.review)){
-		const {observedAtMs:_observed,...review}=governance.review;
-		return sha256Canonical({...governance,review});
+function gitOpsGovernanceDigest(governance: Nrj8nJson | null) {
+	if (governance === null) return null;
+	if (
+		typeof governance === 'object' &&
+		!Array.isArray(governance) &&
+		governance.review &&
+		typeof governance.review === 'object' &&
+		!Array.isArray(governance.review)
+	) {
+		const { observedAtMs: _observed, ...review } = governance.review;
+		return sha256Canonical({ ...governance, review });
 	}
 	return sha256Canonical(governance);
 }
@@ -723,7 +817,11 @@ export async function queueGitOpsPromotionTransaction(
 			...principal,
 			operation: 'nrj8n.gitops.queue-promotion',
 			idempotencyKey: key,
-			request: { id, ...input, ...(governance === null ? {} : { governanceDigest: gitOpsGovernanceDigest(governance) }) },
+			request: {
+				id,
+				...input,
+				...(governance === null ? {} : { governanceDigest: gitOpsGovernanceDigest(governance) }),
+			},
 		},
 		async (transaction) => {
 			const startedAt = Date.now();
