@@ -40,5 +40,19 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
+export {
+	createDurableDagExecution,
+	CreateDurableDagSchema,
+	DagConflictError,
+	DagValidationError,
+	DurableDagWorkflowService,
+	type DurableDagPayload,
+	type DagExecutionTarget,
+} from './prod-batch-1/features/r03-f01-durable-dag';
+export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
+
+export * from './prod-batch-1/features/r03-f01-canonical-handoff';
+export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
 export * from './prod-batch-14/features/r03-f66-subworkflow-registry';
 export * from './prod-batch-14/features/r03-f66-semver';
