@@ -28,8 +28,13 @@ export interface OfflineDeviceScope {
 const ref = /^[A-Za-z0-9_.:/-]{1,160}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function isOfflineScalar(value: unknown): value is null | boolean | number {
-	return value === null || typeof value === 'boolean' ||
-		(typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)));
+	return (
+		value === null ||
+		typeof value === 'boolean' ||
+		(typeof value === 'number' &&
+			Number.isFinite(value) &&
+			(!Number.isInteger(value) || Number.isSafeInteger(value)))
+	);
 }
 function isPlainOfflineObject(value: unknown): value is Record<string, unknown> {
 	if (value === null || typeof value !== 'object') return false;
