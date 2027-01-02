@@ -243,6 +243,7 @@ onMounted(async () => {
 				</p>
 			</div>
 			<div class="header-actions">
+				<RouterLink :to="{ name: 'Nrj8nPdfExport' }">Branded PDF export</RouterLink>
 				<span
 					v-if="healthState"
 					:class="['health-badge', isHealthy ? 'health-ok' : 'health-degraded']"

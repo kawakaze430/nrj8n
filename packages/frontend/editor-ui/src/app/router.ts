@@ -1118,6 +1118,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/pdf-export',
+		name: 'Nrj8nPdfExport',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nPdfExport.vue'),
+		meta: { middleware: ['authenticated'], title: 'NRJ8N branded PDF export' },
+	},
+	{
 		path: '/prod-control-plane/batch-5',
 		name: 'ProdBatch5ControlPlane',
 		component: async () =>
