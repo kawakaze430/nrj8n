@@ -53,21 +53,24 @@ describe('F38 actual authenticated workspace bootstrap and preferences', () => {
 		};
 		expect(
 			(
-				await agent
-					.patch(path)
-					.send({
-						idempotencyKey: 'fake',
-						input: { version: 0, preferences: prefs, lcpMs: 1, wcagCriticalViolations: 0 },
-					})
+				await agent.patch(path).send({
+					idempotencyKey: 'fake',
+					input: { version: 0, preferences: prefs, lcpMs: 1, wcagCriticalViolations: 0 },
+				})
 			).status,
 		).toBe(400);
 		const request = { idempotencyKey: 'prefs', input: { version: 0, preferences: prefs } };
 		const reported = vi.spyOn(Container.get(ErrorReporter), 'error');
 		const saved = await agent.patch(path).send(request);
-		expect(saved.status, JSON.stringify({
-			body: saved.body,
-			errors: reported.mock.calls.map(([error]) => error instanceof Error ? error.stack : String(error)),
-		})).toBe(200);
+		expect(
+			saved.status,
+			JSON.stringify({
+				body: saved.body,
+				errors: reported.mock.calls.map(([error]) =>
+					error instanceof Error ? error.stack : String(error),
+				),
+			}),
+		).toBe(200);
 		expect(saved.body.data.result).toEqual({ version: 1, preferences: prefs });
 		expect((await agent.patch(path).send(request)).body.data.deduplicated).toBe(true);
 		expect(
