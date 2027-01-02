@@ -24,7 +24,7 @@ export class R15HttpProvider implements R15Provider{
 		const token=this.secret();if(!token||token.length>8192||Array.from(token).some(c=>c.charCodeAt(0)<33||c.charCodeAt(0)>126))throw unavailable();
 		const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
 		try{
-			const response=await this.transport(this.base.replace(/\/$/,'')+'/r15/v1/'+path,{method,headers:{Authorization:'Bearer '+token,Accept:artifact?artifact.mime:'application/json',...(body?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:canonicalNrj8nJson(body),cache:'no-store',redirect:'error',signal:ctrl.signal});
+			const response=await this.transport(this.base.replace(/\/$/,'')+'/r15/v1/'+path,{method,headers:{'Cache-Control':'no-store',Authorization:'Bearer '+token,Accept:artifact?artifact.mime:'application/json',...(body?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:canonicalNrj8nJson(body),redirect:'error',signal:ctrl.signal});
 			if(response.status===404&&missing){await response.body?.cancel();return null;}if(response.status===403)throw denied();if(!response.ok)throw unavailable();
 			if(artifact){if(response.headers.get('content-type')?.split(';')[0]!==artifact.mime)throw unavailable();return await readBytes(response,artifact.size);}
 			return await readJson(response);
@@ -74,7 +74,7 @@ export class ConfiguredBrowserActuationAuthority implements BrowserActuationAuth
 		if(!this.binding(scope))throw denied();const token=this.readSecret(this.config.nativeTokenEnv);if(!token||token.length>8192||Array.from(token).some(c=>c.charCodeAt(0)<33||c.charCodeAt(0)>126))throw unavailable();
 		const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),20000);
 		try{
-			const response=await this.transport(this.config.nativeBase.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:canonicalNrj8nJson({scope,request}),cache:'no-store',redirect:'error',signal:ctrl.signal});
+			const response=await this.transport(this.config.nativeBase.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{'Cache-Control':'no-store',Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:canonicalNrj8nJson({scope,request}),redirect:'error',signal:ctrl.signal});
 			if(response.status===403)throw denied();if(!response.ok)throw unavailable();const r=NativeResponse.parse(await readJson(response)),b=r.body,key=this.nativeMap.get(b.keyId);
 			if(!key||!this.config.nativeKeys.some(k=>k.keyId===b.keyId&&k.expiresAtMs>Date.now())||b.expiresAtMs<=Date.now()||b.expiresAtMs>Date.now()+300000||r15Digest(b.scope)!==r15Digest(scope)||b.purpose!==purpose||b.requestDigest!==r15Digest(request)||!verify(null,Buffer.from(canonicalNrj8nJson(['nrj8n-r15-native-v1',b])),key,Buffer.from(r.signature,'hex')))throw denied();return b.result;
 		}catch(e){if(e instanceof BrowserActuationError)throw e;throw unavailable();}finally{clearTimeout(timer);}
