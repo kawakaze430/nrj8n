@@ -128,13 +128,11 @@ describe('F49 native scoped connector health API', () => {
 		).toBe(200);
 		expect(
 			(
-				await agent
-					.post(otherPath)
-					.send({
-						action: 'register',
-						idempotencyKey: 'wrong-credential',
-						input: { ...register, connectionRef: otherConnectionRef, profileRef: 'other-profile' },
-					})
+				await agent.post(otherPath).send({
+					action: 'register',
+					idempotencyKey: 'wrong-credential',
+					input: { ...register, connectionRef: otherConnectionRef, profileRef: 'other-profile' },
+				})
 			).status,
 		).toBe(404);
 		expect((await agent.get(path)).body.data.health).toBe('unavailable');
@@ -152,16 +150,14 @@ describe('F49 native scoped connector health API', () => {
 				runId: 'nightly-1',
 				keyId: 'key',
 			};
-		const observed = await agent
-			.post(path)
-			.send({
-				action: 'observe',
-				idempotencyKey: 'observe',
-				input: {
-					body: observation,
-					signature: signConnectorObservation(observation, keys.privateKey),
-				},
-			});
+		const observed = await agent.post(path).send({
+			action: 'observe',
+			idempotencyKey: 'observe',
+			input: {
+				body: observation,
+				signature: signConnectorObservation(observation, keys.privateKey),
+			},
+		});
 		expect(observed.status).toBe(200);
 		const health = await agent.get(path);
 		expect(health.status).toBe(200);
@@ -176,40 +172,34 @@ describe('F49 native scoped connector health API', () => {
 		expect(health.body.data).not.toHaveProperty('signature');
 		expect(
 			(
-				await agent
-					.post(path)
-					.send({
-						action: 'reserve',
-						idempotencyKey: 'reserve',
-						input: { operationId: 'op', requestDigest: connectorDigest('op'), units: 3 },
-					})
+				await agent.post(path).send({
+					action: 'reserve',
+					idempotencyKey: 'reserve',
+					input: { operationId: 'op', requestDigest: connectorDigest('op'), units: 3 },
+				})
 			).status,
 		).toBe(200);
 		expect((await agent.get(path)).body.data.health).toBe('rate-limited');
 		expect(
 			(
-				await agent
-					.post(path)
-					.send({
-						action: 'reserve',
-						idempotencyKey: 'too-many',
-						input: {
-							operationId: 'too-many',
-							requestDigest: connectorDigest('too-many'),
-							units: 1,
-						},
-					})
+				await agent.post(path).send({
+					action: 'reserve',
+					idempotencyKey: 'too-many',
+					input: {
+						operationId: 'too-many',
+						requestDigest: connectorDigest('too-many'),
+						units: 1,
+					},
+				})
 			).status,
 		).toBe(429);
 		expect(
 			(
-				await agent
-					.post(path)
-					.send({
-						action: 'deprecate',
-						idempotencyKey: 'deprecate',
-						input: { version: 1, action: 'deprecate-to-mcp' },
-					})
+				await agent.post(path).send({
+					action: 'deprecate',
+					idempotencyKey: 'deprecate',
+					input: { version: 1, action: 'deprecate-to-mcp' },
+				})
 			).status,
 		).toBe(200);
 		expect((await agent.get(path)).body.data.health).toBe('deprecated-to-mcp');

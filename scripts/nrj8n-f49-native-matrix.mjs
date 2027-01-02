@@ -47,4 +47,3 @@ for (const item of PROPOSED_TIER1_MATRIX) {
 		artifacts,
 		upstreamStatus: 'unconfigured',
 	});
-}
