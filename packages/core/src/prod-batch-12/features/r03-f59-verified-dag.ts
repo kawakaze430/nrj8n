@@ -124,11 +124,7 @@ export function compileSafeExpression(b: InputBinding) {
 		expression: "={{ $('" + b.stepId + "').first().json[" + JSON.stringify(b.field) + '] }}',
 	};
 }
-export function compileVerifiedDag(
-	candidate: CandidateDag,
-	contracts: readonly OperationContract[],
-	sample: FieldShape,
-): VerifiedDag {
+function validateCandidate(candidate: CandidateDag, contracts: readonly OperationContract[], sample: FieldShape) {
 	validateShape(sample);
 	if (
 		!object(candidate) ||
@@ -141,6 +137,8 @@ export function compileVerifiedDag(
 		contracts.length > 200
 	)
 		throw Error('DAG exceeds bounds.');
+}
+function buildRegistry(contracts: readonly OperationContract[]) {
 	const registry = new Map<string, OperationContract>();
 	for (const c of contracts) {
 		if (
@@ -163,6 +161,9 @@ export function compileVerifiedDag(
 			throw Error('Invalid required inputs.');
 		registry.set(c.operationRef, c);
 	}
+	return registry;
+}
+function buildNodes(candidate: CandidateDag, registry: Map<string, OperationContract>) {
 	const nodes = new Map<string, VerifiedDagNode>(),
 		degrees = new Map<string, number>(),
 		parents = new Map<string, string[]>(),
@@ -199,6 +200,10 @@ export function compileVerifiedDag(
 		parents.set(n.id, []);
 		children.set(n.id, []);
 	}
+	return { nodes, degrees, parents, children };
+}
+function buildEdges(candidate: CandidateDag, graph: ReturnType<typeof buildNodes>) {
+	const { nodes, degrees, parents, children } = graph;
 	const seen = new Set<string>(),
 		edges = candidate.edges
 			.map((e) => {
@@ -219,6 +224,10 @@ export function compileVerifiedDag(
 				return { from: e.from, to: e.to };
 			})
 			.sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
+	return edges;
+}
+function orderGraph(graph: ReturnType<typeof buildNodes>) {
+	const { nodes, degrees, children } = graph;
 	const q = [...nodes.keys()].filter((id) => degrees.get(id) === 0).sort(compare),
 		order: string[] = [];
 	while (q.length) {
@@ -235,6 +244,10 @@ export function compileVerifiedDag(
 		}
 	}
 	if (order.length !== nodes.size) throw Error('Candidate graph contains a cycle.');
+	return order;
+}
+function verifyBindings(graph: ReturnType<typeof buildNodes>, registry: Map<string, OperationContract>, order: string[], sample: FieldShape) {
+	const { nodes, parents } = graph;
 	const ancestors = new Map<string, Set<string>>();
 	for (const id of order) {
 		const upstream = new Set<string>();
@@ -263,6 +276,19 @@ export function compileVerifiedDag(
 			compileSafeExpression(b);
 		}
 	}
+}
+export function compileVerifiedDag(
+	candidate: CandidateDag,
+	contracts: readonly OperationContract[],
+	sample: FieldShape,
+): VerifiedDag {
+	validateCandidate(candidate, contracts, sample);
+	const registry = buildRegistry(contracts);
+	const graph = buildNodes(candidate, registry);
+	const edges = buildEdges(candidate, graph);
+	const order = orderGraph(graph);
+	verifyBindings(graph, registry, order, sample);
+	const { nodes } = graph;
 	const result = {
 		nodes: order.map((id) => {
 			const n = nodes.get(id);
