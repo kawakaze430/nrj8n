@@ -1,5 +1,13 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { safeBundlePath, validatePinnedOciDigests, signSovereignReconcile, verifySovereignReconcile, sovereignDigest, type ReconcileReceipt, type ReconcileBinding } from '../../../prod-batch-7/features/r03-f31-bundle-protocol';
+import {
+	safeBundlePath,
+	validatePinnedOciDigests,
+	signSovereignReconcile,
+	verifySovereignReconcile,
+	sovereignDigest,
+	type ReconcileReceipt,
+	type ReconcileBinding,
+} from '../../../prod-batch-7/features/r03-f31-bundle-protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -39,18 +47,64 @@ describe('R03-F31 (sovereign-bundle) isolated branch verification', () => {
 	});
 });
 
-describe('F31 offline scope, literal pins and signed readiness proof',()=>{
-	it('rejects external/unpinned references and unsafe artifact paths',()=>{
-		const pin='registry.internal:5000/nrj8n/n8n@sha256:'+'a'.repeat(64);
-		expect(()=>validatePinnedOciDigests([pin],'registry.internal:5000')).not.toThrow();
-		for(const invalid of ['n8n:latest','registry.internal:5000/n8n:latest','outside.example/n8n@sha256:'+'a'.repeat(64),'registry.internal:5000/../n8n@sha256:'+'a'.repeat(64)])expect(()=>validatePinnedOciDigests([invalid],'registry.internal:5000')).toThrow();
-		for(const invalid of ['../manifest','/etc/passwd','oci/../file','x//y','manifest.json','signature.hex','x\\y'])expect(safeBundlePath(invalid)).toBe(false);
-		expect(safeBundlePath('oci/blobs/sha256/'+'a'.repeat(64))).toBe(true);
+describe('F31 offline scope, literal pins and signed readiness proof', () => {
+	it('rejects external/unpinned references and unsafe artifact paths', () => {
+		const pin = 'registry.internal:5000/nrj8n/n8n@sha256:' + 'a'.repeat(64);
+		expect(() => validatePinnedOciDigests([pin], 'registry.internal:5000')).not.toThrow();
+		for (const invalid of [
+			'n8n:latest',
+			'registry.internal:5000/n8n:latest',
+			'outside.example/n8n@sha256:' + 'a'.repeat(64),
+			'registry.internal:5000/../n8n@sha256:' + 'a'.repeat(64),
+		])
+			expect(() => validatePinnedOciDigests([invalid], 'registry.internal:5000')).toThrow();
+		for (const invalid of [
+			'../manifest',
+			'/etc/passwd',
+			'oci/../file',
+			'x//y',
+			'manifest.json',
+			'signature.hex',
+			'x\\y',
+		])
+			expect(safeBundlePath(invalid)).toBe(false);
+		expect(safeBundlePath('oci/blobs/sha256/' + 'a'.repeat(64))).toBe(true);
 	});
-	it('binds actual reconciler receipt to exact expected revision, manifest, target, images and timing',()=>{
-		const keys=generateKeyPairSync('ed25519'),binding:ReconcileBinding={tenantId:'tenant',workspaceId:'workspace',releaseId:'release',targetRef:'target',clusterRef:'cluster',manifestDigest:sovereignDigest('manifest'),gitRevision:'a'.repeat(40),expectedRevision:null,operationId:sovereignDigest('op')};
-		const images=['sha256:'+'a'.repeat(64),'sha256:'+'b'.repeat(64)],receipt:ReconcileReceipt={...binding,keyId:'trusted',observedImageDigests:images,localRegistryOnly:true,networkPolicyEnforced:true,ready:true,bootSeconds:90.1};
-		const signature=signSovereignReconcile(receipt,keys.privateKey);expect(()=>verifySovereignReconcile(receipt,binding,images,signature,keys.publicKey)).not.toThrow();
-		for(const invalid of [{...receipt,bootSeconds:1},{...receipt,targetRef:'other'},{...receipt,expectedRevision:'b'.repeat(40)},{...receipt,observedImageDigests:[images[0],images[0]]}])expect(()=>verifySovereignReconcile(invalid,binding,images,signature,keys.publicKey)).toThrow();
+	it('binds actual reconciler receipt to exact expected revision, manifest, target, images and timing', () => {
+		const keys = generateKeyPairSync('ed25519'),
+			binding: ReconcileBinding = {
+				tenantId: 'tenant',
+				workspaceId: 'workspace',
+				releaseId: 'release',
+				targetRef: 'target',
+				clusterRef: 'cluster',
+				manifestDigest: sovereignDigest('manifest'),
+				gitRevision: 'a'.repeat(40),
+				expectedRevision: null,
+				operationId: sovereignDigest('op'),
+			};
+		const images = ['sha256:' + 'a'.repeat(64), 'sha256:' + 'b'.repeat(64)],
+			receipt: ReconcileReceipt = {
+				...binding,
+				keyId: 'trusted',
+				observedImageDigests: images,
+				localRegistryOnly: true,
+				networkPolicyEnforced: true,
+				ready: true,
+				bootSeconds: 90.1,
+			};
+		const signature = signSovereignReconcile(receipt, keys.privateKey);
+		expect(() =>
+			verifySovereignReconcile(receipt, binding, images, signature, keys.publicKey),
+		).not.toThrow();
+		for (const invalid of [
+			{ ...receipt, bootSeconds: 1 },
+			{ ...receipt, targetRef: 'other' },
+			{ ...receipt, expectedRevision: 'b'.repeat(40) },
+			{ ...receipt, observedImageDigests: [images[0], images[0]] },
+		])
+			expect(() =>
+				verifySovereignReconcile(invalid, binding, images, signature, keys.publicKey),
+			).toThrow();
 	});
 });

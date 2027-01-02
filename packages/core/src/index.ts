@@ -40,5 +40,27 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { SovereignBundleService, SovereignBundleError, CreateSovereignBundleSchema, UpdateSovereignBundleSchema, type SovereignBundleAuthority, type VerifiedSovereignTarget } from './prod-batch-7/features/r03-f31-sovereign-bundle';
-export { sovereignDigest, sovereignByteDigest, validateSovereignManifest, validatePinnedOciDigests, signSovereignManifest, verifySovereignManifest, verifySovereignBundle, signSovereignReconcile, verifySovereignReconcile, type SovereignManifest, type SovereignReader, type SovereignImage, type ReconcileReceipt, type ReconcileBinding } from './prod-batch-7/features/r03-f31-bundle-protocol';
+export {
+	SovereignBundleService,
+	SovereignBundleError,
+	CreateSovereignBundleSchema,
+	UpdateSovereignBundleSchema,
+	type SovereignBundleAuthority,
+	type VerifiedSovereignTarget,
+} from './prod-batch-7/features/r03-f31-sovereign-bundle';
+export {
+	sovereignDigest,
+	sovereignByteDigest,
+	validateSovereignManifest,
+	validatePinnedOciDigests,
+	signSovereignManifest,
+	verifySovereignManifest,
+	verifySovereignBundle,
+	signSovereignReconcile,
+	verifySovereignReconcile,
+	type SovereignManifest,
+	type SovereignReader,
+	type SovereignImage,
+	type ReconcileReceipt,
+	type ReconcileBinding,
+} from './prod-batch-7/features/r03-f31-bundle-protocol';
