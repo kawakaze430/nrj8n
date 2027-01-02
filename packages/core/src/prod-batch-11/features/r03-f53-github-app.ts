@@ -43,7 +43,7 @@ export class GitHubAppGitOpsAdapter{
 		const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
 		try{
 			const url='https://api.github.com/repos/'+this.profile.repository.split('/').map(encodeURIComponent).join('/')+suffix;
-			const response=await this.transport(url,{method,headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',cache:'no-store',signal:controller.signal});
+			const response=await this.transport(url,{method,headers:{'Cache-Control':'no-store',Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:controller.signal});
 			if(response.status===404&&missing){await response.body?.cancel();return null;}
 			if(response.status===409||response.status===422){await response.body?.cancel();throw conflict();}
 			if(!response.ok||!response.body)throw unavailable();

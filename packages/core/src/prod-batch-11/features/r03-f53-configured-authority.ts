@@ -50,7 +50,7 @@ export class ConfiguredGitOpsAuthority implements GitOpsAuthority{
 		const token=this.readSecret(this.config.canonicalCredentialEnv);if(!token||token.length>8192||Array.from(token).some(c=>c.charCodeAt(0)<33||c.charCodeAt(0)>126))throw unavailable();
 		const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
 		try{
-			const response=await this.fetcher(this.config.canonicalBase.replace(/\/$/,'')+'/'+action,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body),redirect:'error',cache:'no-store',signal:controller.signal});
+			const response=await this.fetcher(this.config.canonicalBase.replace(/\/$/,'')+'/'+action,{method:'POST',headers:{'Cache-Control':'no-store',Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body),redirect:'error',signal:controller.signal});
 			if(response.status===403||response.status===404){await response.body?.cancel();return null;}
 			if(!response.ok||!response.body)throw unavailable();
 			const reader=response.body.getReader(),chunks:Uint8Array[]=[];let bytes=0;
