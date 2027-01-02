@@ -55,10 +55,10 @@ describe('F21 bounded edge runtime', () => {
 		const secret = randomBytes(32),
 			keys = new Map<string, string>(),
 			remote: EdgeRemoteCache = {
-				read: (key) => Promise.resolve(keys.get(key) ?? null),
-				write: (key, value) => {
+				read: async (key) => await Promise.resolve(keys.get(key) ?? null),
+				write: async (key, value) => {
 					keys.set(key, value);
-					return Promise.resolve();
+					return await Promise.resolve();
 				},
 			};
 		const cache = new EdgeCacheRuntime(secret, remote),
