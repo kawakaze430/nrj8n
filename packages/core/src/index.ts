@@ -28,6 +28,7 @@ export {
 	createNrj8nQueryExecutor,
 	PostgresUsageLedgerRepository,
 	PostgresTenantRateLimiter,
+	qualifyNrj8nTable,
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
 export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
@@ -53,3 +54,19 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	AuthzedRebacService,
+	buildScopedRebacRequest,
+	RebacPolicyError,
+	RebacTargetSchema,
+	CreateRebacPolicySchema,
+	UpdateRebacPolicySchema,
+	type RebacPrincipal,
+	type RebacTarget,
+	type RemoteRebacCheckInput,
+	type RebacDecision,
+	type RebacPolicyAuthorizer,
+	type RemoteRebacCheckFn,
+	type RemoteRebacReceipt,
+} from './prod-batch-2/features/r03-f09-authzed-rebac';
