@@ -53,3 +53,16 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	AiCostCompilerService,
+	AiCostCompilerError,
+	type AiCostCompilerAuthority,
+	type CompilerHistory,
+} from './prod-batch-10/features/r03-f47-ai-cost-compiler';
+export {
+	evaluateCompiledRule,
+	synthesizeDeterministicRule,
+	verifyCompilerHoldout,
+	type RuleArtifact,
+} from './prod-batch-10/features/r03-f47-deterministic-rules';
