@@ -283,7 +283,7 @@ function validateProjectionGenesis(row:Run,first:JournalEvent|undefined){
 	)
 		throw fail('DURABLE_JOURNAL_CHANGED', 'Journal genesis does not bind the immutable plan.');
 }
-function validateProjectionReceipts(stepRows:StepRow[],events:JournalEvent[]){
+function validateProjectionReceipts(stepRows: readonly StepRow[], events: readonly JournalEvent[]) {
 	// The chain and immutable receipt rows must agree, including every
 	// materialized output and receipt identity. Provider signatures were
 	// checked before append; verify stored receipt digests again here.
@@ -440,7 +440,7 @@ export class DurableExecutionService {
 			(row.status === 'completed' && completed.length !== order.length)
 		)
 			throw fail('DURABLE_JOURNAL_CHANGED', 'Journal completion inventory mismatch.');
-		validateProjectionReceipts(stepRows,chain.events);
+		validateProjectionReceipts(stepRows, chain.events);
 		const projection = {
 			runId: row.id,
 			planDigest: row.plan_digest,
