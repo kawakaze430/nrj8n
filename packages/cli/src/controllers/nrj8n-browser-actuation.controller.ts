@@ -17,12 +17,14 @@ export class Nrj8nBrowserActuationController{
 		if(!this.dataSource.isInitialized||this.dataSource.options.type!=='postgres')throw new ServiceUnavailableError('R15 browser evidence requires PostgreSQL.');
 		let authority:ConfiguredBrowserActuationAuthority;
 		try{authority=new ConfiguredBrowserActuationAuthority(process.env.NRJ8N_R15_AUTHORITY??'',name=>process.env[name],authorize);}catch{throw new ServiceUnavailableError('Native R15 authority not configured.');}
-		const runner=this.dataSource.createQueryRunner();try{
-			await runner.connect();const db=createNrj8nQueryExecutor(runner,this.databaseConfig.tablePrefix);
+		const source=this.dataSource,db=createNrj8nQueryExecutor({async query(sql,params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql,params,true);}finally{await runner.release();}
+		}},this.databaseConfig.tablePrefix);
+		try{
 			res.setHeader('Cache-Control','no-store');const result=await work(new BrowserActuationService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>this.dataSource.createQueryRunner(),tablePrefix:this.databaseConfig.tablePrefix}),authority,authority.encryptionKey),authority);
 			return result;
 		}catch(error){if(error instanceof BrowserActuationError){if(error.statusCode===403)throw new ForbiddenError(error.message);if(error.statusCode===503)throw new ServiceUnavailableError(error.message);if(error.statusCode===429)throw new TooManyRequestsError(error.message);throw new ConflictError(error.message);}if(error instanceof R15ProtocolError||error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);if(error instanceof z.ZodError)throw new BadRequestError('Invalid native R15 request.');throw error;}
-		finally{await runner.release();}
+
 	}
 	private nativeUser(req:AuthenticatedRequest,projectId:string,workflowId:string){
 		return async(p:{tenantId:string;actorId:string},s:BrowserScope,action:'create'|'read'|'observe'|'worker')=>{
@@ -31,7 +33,7 @@ export class Nrj8nBrowserActuationController{
 		};
 	}
 	@Post('/:projectId/:workflowId')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async create(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{
 		requireClean(req);await this.check(projectId,workflowId);const body=Body.safeParse(req.body as unknown);if(!body.success||body.data.input.workspaceId!==projectId||body.data.input.workflowId!==workflowId)throw new BadRequestError('Invalid native R15 scope.');
 		return await this.service(res,projectId,this.nativeUser(req,projectId,workflowId),async svc=>await svc.create({tenantId:projectId,actorId:req.user.id},body.data.idempotencyKey,body.data.input));
@@ -53,12 +55,12 @@ export class Nrj8nBrowserActuationController{
 		});
 	}
 	@Get('/:projectId/:workflowId/:id')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async get(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		requireClean(req);await this.check(projectId,workflowId);return await this.service(res,projectId,this.nativeUser(req,projectId,workflowId),async svc=>await svc.getById({tenantId:projectId,actorId:req.user.id},id));
 	}
 	@Get('/:projectId/:workflowId/:id/artifacts/:artifactId')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async artifact(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string,@Param('artifactId')artifactId:string):Promise<unknown>{
 		requireClean(req);await this.check(projectId,workflowId);
 		return await this.service(res,projectId,this.nativeUser(req,projectId,workflowId),async svc=>{const v=await svc.artifact({tenantId:projectId,actorId:req.user.id},id,artifactId);return v.kind==='json'?v:{kind:v.kind,mime:v.mime,base64:v.bytes.toString('base64')};});
