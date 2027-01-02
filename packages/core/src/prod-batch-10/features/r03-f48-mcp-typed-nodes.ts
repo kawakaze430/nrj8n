@@ -105,7 +105,7 @@ export interface McpTypedNodeAuthority {
 		db: SqlQueryExecutor,
 		p: Principal,
 		scope: CatalogScope,
-		descriptors: ReadonlyArray<TypedMcpDescriptor>,
+		descriptors: readonly TypedMcpDescriptor[],
 		action: 'mount' | 'pause' | 'archive',
 	): Promise<{
 		catalogDigest: string;
