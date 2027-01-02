@@ -177,9 +177,11 @@ describe('F37 native cross-org federation API', () => {
 				approval: publication,
 			},
 		});
-		const diagnostic = reported.mock.calls.map(([error]) => error instanceof Error ? error.stack ?? error.message : 'Unknown fixture error');
+		const diagnostic = reported.mock.calls.map(([error]) =>
+			error instanceof Error ? (error.stack ?? error.message) : 'Unknown fixture error',
+		);
 		reported.mockRestore();
-		expect(made.status, JSON.stringify({body:made.body,diagnostic})).toBe(200);
+		expect(made.status, JSON.stringify({ body: made.body, diagnostic })).toBe(200);
 		const catalog = await consumer.get(partPath);
 		expect(catalog.status).toBe(200);
 		expect(catalog.body.data.title).toBe(listing.title);
