@@ -75,7 +75,8 @@ describe('F31 real PostgreSQL signed offline package and GitOps evidence', () =>
 							(p.actorId === 'owner' ||
 								(p.actorId === 'worker' && (a === 'verify' || a === 'reconcile'))),
 					),
-				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				authorizeWorker: async (p) =>
+					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
 				readManifest: async () =>
 					await Promise.resolve({
 						manifest,
