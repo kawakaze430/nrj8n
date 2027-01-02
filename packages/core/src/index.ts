@@ -27,6 +27,7 @@ export { CUSTOM_NODES_PACKAGE_NAME } from './nodes-loader/constants';
 export {
 	createNrj8nQueryExecutor,
 	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
 	PostgresTenantRateLimiter,
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
@@ -56,7 +57,14 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 
 export {
 	FeatureFlagService,
+	FeatureFlagError,
+	CreateFeatureFlagSchema,
+	UpdateFeatureFlagSchema,
+	validateFlagVariants,
+	matchesAudiences,
 	evaluateStickyBucket,
 	type FeatureFlagAuthorizer,
 	type FeatureFlagAudienceProvider,
 } from './prod-batch-5/features/r03-f25-feature-flags';
+
+export { murmurHash3, murmurFlagBucket } from 'n8n-workflow';

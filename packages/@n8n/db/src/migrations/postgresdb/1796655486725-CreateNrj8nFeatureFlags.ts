@@ -13,7 +13,8 @@ export class CreateNrj8nFeatureFlags1796655486725 implements ReversibleMigration
 			CHECK(jsonb_typeof(payload_json)='object' AND payload_json ?& ARRAY['flagKey','rolloutPercent','salt','variants','requiredAudiences'] AND
 				payload_json->>'salt'~'^[a-f0-9]{64}$' AND jsonb_typeof(payload_json->'rolloutPercent')='number' AND
 				(payload_json->>'rolloutPercent')::integer BETWEEN 0 AND 100 AND jsonb_typeof(payload_json->'variants')='array' AND
-				jsonb_typeof(payload_json->'requiredAudiences')='array')
+				jsonb_typeof(payload_json->'requiredAudiences')='array' AND
+				(NOT(payload_json ? 'algorithm') OR COALESCE(payload_json->>'algorithm','') IN ('sha256-v1','murmur3-x86-32-v1')))
 		)`);
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f25_flags_recent')} ON ${flags}(tenant_id,updated_at DESC)`,

@@ -154,3 +154,5 @@ declare module 'http' {
 		req?: ClientRequest;
 	}
 }
+
+export { murmurHash3,murmurFlagBucket,evaluateNrj8nLocalRollout,type Nrj8nLocalRolloutPolicy } from './nrj8n-rollout-murmur3';
