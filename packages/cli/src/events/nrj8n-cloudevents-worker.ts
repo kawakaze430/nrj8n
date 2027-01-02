@@ -141,9 +141,9 @@ export class Nrj8nCloudEventsWorker {
 			if(this.stopped||!this.instance.isLeader)return;
 			const source=this.source;
 			const db=createNrj8nQueryExecutor({
-				async query(sql,params,structured){
+				async query(sql,params){
 					const runner=source.createQueryRunner();
-					try{return await runner.query(sql,params,structured);}
+					try{return await runner.query(sql,params,true);}
 					finally{await runner.release();}
 				},
 			},this.config.tablePrefix);

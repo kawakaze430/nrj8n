@@ -1,6 +1,6 @@
 import { DatabaseConfig } from '@n8n/config';
-import { DataSource, ProjectRepository, type AuthenticatedRequest } from '@n8n/db';
-import { Get, Param, Post, ProjectScope, RestController } from '@n8n/decorators';
+import { DataSource, Person, ProjectRelation, ProjectRepository, type AuthenticatedRequest } from '@n8n/db';
+import { Get, Param, Post, ProjectScope, RestController, RootLevelController } from '@n8n/decorators';
 import {
 	BadRequestError,
 	ConflictError,
@@ -28,6 +28,7 @@ import {
 import { createHmac } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { z } from 'zod';
 
 import { userHasScopes } from '@/permissions.ee/check-access';
 
@@ -75,6 +76,18 @@ export class Nrj8nCloudEventsBusController {
 		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres') {
 			throw new ServiceUnavailableError('NRJ8N CloudEvents bus requires PostgreSQL.');
 		}
+		if (!(await this.liveProjectAccess(req,projectId)))
+			throw new ForbiddenError('Project CloudEvents access denied.');
+	}
+
+	private async liveProjectAccess(req:AuthenticatedRequest,projectId:string) {
+		const manager=this.dataSource.manager;
+		const actor=await manager.findOne(Person,{
+			where:{id:req.user.id,disabled:false},relations:{role:true,authIdentities:true},
+		});
+		if(!actor||actor.isPending||actor.sessionGeneration!==(req.user as Person).sessionGeneration||
+			!await manager.existsBy(ProjectRelation,{projectId,userId:actor.id}))return false;
+		return await userHasScopes(actor,['project:update'],false,{projectId},manager);
 	}
 
 	private async withExecutor<T>(work: (db: SqlQueryExecutor) => Promise<T>): Promise<T> {
@@ -114,6 +127,17 @@ export class Nrj8nCloudEventsBusController {
 	@Post('/projects/:projectId/cloudevents-cross-platform-bus')
 	@ProjectScope('project:update')
 	async create(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
+		return await this.createInput(req,res,projectId,req.body);
+	}
+
+	async createVersioned(req:AuthenticatedRequest,res:Response,projectId:string) {
+		const versioned=z.object({schemaVersion:z.literal(1),event:CreateCloudEventPublishSchema})
+			.strict().safeParse(req.body);
+		if(!versioned.success)throw new BadRequestError('Invalid versioned CloudEvent publish request.');
+		return {schemaVersion:1,...await this.createInput(req,res,projectId,versioned.data.event)};
+	}
+
+	private async createInput(req:AuthenticatedRequest,res:Response,projectId:string,rawInput:unknown){
 		await this.requireProject(req, projectId);
 		const key = req.headers['idempotency-key'];
 		const occurrences = req.rawHeaders.filter(
@@ -122,7 +146,7 @@ export class Nrj8nCloudEventsBusController {
 		if (typeof key !== 'string' || !key.trim() || key.length > 256 || occurrences !== 1) {
 			throw new BadRequestError('Exactly one valid Idempotency-Key is required.');
 		}
-		const input = CreateCloudEventPublishSchema.safeParse(req.body);
+		const input = CreateCloudEventPublishSchema.safeParse(rawInput);
 		if (!input.success) throw new BadRequestError('Invalid CloudEvent publish request.');
 		await this.admit(projectId, 'f02:write', res);
 		const secret = createHmac('sha256', this.instanceSettings.encryptionKey)
@@ -219,17 +243,18 @@ export class Nrj8nCloudEventsBusController {
 		const close = () => abort.abort();
 		res.once('close', close);
 		const findEvent = async () => await this.findEvent(projectId, jobId);
+		const liveProjectAccess = async () => await this.liveProjectAccess(req,projectId);
 		async function* frames() {
 			let row: BusRow | null = first;
 			let version = 0;
 			try {
 				for (let i = 0; i < 15 && !abort.signal.aborted; i += 1) {
 					// Re-evaluate native project scope before every emitted frame.
-					if (!(await userHasScopes(req.user, ['project:update'], false, { projectId }))) return;
+					if (!(await liveProjectAccess())) return;
 					if (!row) return;
 					if (row.version !== version) {
 						version = row.version;
-						yield `id: ${row.version}\nevent: progress\ndata: ${JSON.stringify(publicEvent(row))}\n\n`;
+						yield `id: ${row.version}\nevent: progress\ndata: ${JSON.stringify({schemaVersion:1,...publicEvent(row)})}\n\n`;
 					}
 					if (['delivered', 'acknowledged', 'dead_lettered'].includes(row.status)) return;
 					if (i === 14) return;
@@ -243,5 +268,42 @@ export class Nrj8nCloudEventsBusController {
 			}
 		}
 		return Readable.from(frames());
+	}
+}
+
+/** Stable versioned feature contract; the legacy /rest path stays compatible.
+ * Both entrypoints share real project authorization, idempotency and persistence. */
+@RootLevelController('/api/v2/nrj8n/cloudevents-cross-platform-bus')
+export class Nrj8nCloudEventsV2Controller {
+	constructor(private readonly bus:Nrj8nCloudEventsBusController){}
+
+	@Post('/:projectId')
+	@ProjectScope('project:update')
+	async publish(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string){
+		return await this.bus.createVersioned(req,res,projectId);
+	}
+
+	@Get('/:projectId')
+	@ProjectScope('project:update')
+	async list(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string){
+		return {schemaVersion:1,...await this.bus.list(req,res,projectId)};
+	}
+
+	@Get('/:projectId/inbox')
+	@ProjectScope('project:update')
+	async inbox(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string){
+		return {schemaVersion:1,...await this.bus.inbox(req,res,projectId)};
+	}
+
+	@Get('/:projectId/:jobId')
+	@ProjectScope('project:update')
+	async read(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string,@Param('jobId') jobId:string){
+		return {schemaVersion:1,...await this.bus.read(req,res,projectId,jobId)};
+	}
+
+	@Get('/:projectId/:jobId/progress')
+	@ProjectScope('project:update')
+	async progress(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string,@Param('jobId') jobId:string){
+		return await this.bus.progress(req,res,projectId,jobId);
 	}
 }

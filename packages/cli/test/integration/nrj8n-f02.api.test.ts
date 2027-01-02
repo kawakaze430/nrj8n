@@ -110,10 +110,10 @@ describe('F02 native transactional CloudEvents bus', () => {
 		const worker = { tenantId: project.id, actorId: 'f02-worker' };
 		const db = createNrj8nQueryExecutor(
 			{
-				async query(sql, params, useStructuredResult) {
+				async query(sql, params) {
 					const queryRunner = dataSource.createQueryRunner();
 					try {
-						return await queryRunner.query(sql, params, useStructuredResult);
+						return await queryRunner.query(sql, params, true);
 					} finally {
 						await queryRunner.release();
 					}
@@ -241,6 +241,23 @@ describe('F02 native transactional CloudEvents bus', () => {
 		expect(stored.rows[0]).toMatchObject({job_id:externalJob,delivery_attempt:2});
 		expect(JSON.stringify(stored.rows)).not.toContain(webhookKey);
 		await expect(db.query(`DELETE FROM ${receiptTable} WHERE tenant_id=$1`,[project.id])).rejects.toThrow('immutable');
+
+		const v2='/api/v2/nrj8n/cloudevents-cross-platform-bus/'+project.id;
+		const v2agent=testServer.authAgentFor(owner,{noRest:true});
+		expect((await v2agent.post(v2).set('Idempotency-Key','wrong-version').send({schemaVersion:2,event:input})).status).toBe(400);
+		expect((await v2agent.post(v2).set('Idempotency-Key','unversioned').send(input)).status).toBe(400);
+		const versioned=await v2agent.get(v2+'/'+jobId);
+		expect(versioned.status).toBe(200);
+		expect(versioned.body.data).toMatchObject({schemaVersion:1,id:jobId,status:'delivered'});
+		const newVersioned=await v2agent.post(v2).set('Idempotency-Key','versioned').send({schemaVersion:1,event:input});
+		expect(newVersioned.status).toBe(201);
+		expect(newVersioned.body.data).toMatchObject({schemaVersion:1,status:'queued'});
+		expect((await v2agent.get('/api/v2/nrj8n/cloudevents-cross-platform-bus/'+other.id+'/'+jobId)).status).toBe(404);
+		const outsider=await createMember();
+		expect((await testServer.authAgentFor(outsider,{noRest:true}).get(v2+'/'+jobId)).status).toBe(403);
+		expect((await v2agent.get(v2+'/'+jobId+'/progress')).text).toContain('"schemaVersion":1');
+		expect((await v2agent.get(v2+'/inbox')).body.data).toMatchObject({schemaVersion:1,items:[expect.objectContaining({jobId})]});
+
 
 	});
 });
