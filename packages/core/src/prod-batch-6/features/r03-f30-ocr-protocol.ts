@@ -54,7 +54,7 @@ export function normalizeOcrWords(
 	page: number,
 	width: number,
 	height: number,
-	words: ReadonlyArray<PixelWord>,
+	words: readonly PixelWord[],
 ): WordBBox[] {
 	if (
 		!Number.isSafeInteger(page) ||
@@ -104,7 +104,7 @@ export function normalizeOcrWords(
 		};
 	});
 }
-export function meanOcrConfidence(words: ReadonlyArray<WordBBox>) {
+export function meanOcrConfidence(words: readonly WordBBox[]) {
 	return words.length ? words.reduce((sum, w) => sum + w.confidence, 0) / words.length : 0;
 }
 export function selectConfidenceRoutedEngine(

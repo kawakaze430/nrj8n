@@ -62,16 +62,16 @@ describe('F30 actual Tesseract and PostgreSQL attachment/page evidence', () => {
 				enhanceCalls = 0,
 				wrongRaster = false;
 			const authority: NeuralOcrAuthority = {
-				authorize: (p, w, ref, a) =>
-					Promise.resolve(
+				authorize: async (p, w, ref, a) =>
+					await Promise.resolve(
 						p.tenantId === tenantId &&
 							w === 'workspace' &&
 							['source', 'bad', 'wrong-raster'].includes(ref) &&
 							(a === 'process' ? p.actorId === 'worker' : p.actorId === 'owner'),
 					),
-				authorizeWorker: (p) => Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
-				prepare: (p, i) =>
-					Promise.resolve<VerifiedOcrAttachment>({
+				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				prepare: async (p, i) =>
+					await Promise.resolve<VerifiedOcrAttachment>({
 						tenantId: foreign ? other.tenantId : p.tenantId,
 						workspaceId: i.workspaceId,
 						attachmentRef: i.attachmentRef,
@@ -86,16 +86,16 @@ describe('F30 actual Tesseract and PostgreSQL attachment/page evidence', () => {
 							complexTables: i.attachmentRef === 'bad' || n > 0,
 						})),
 					}),
-				raster: () => {
+				raster: async () => {
 					const b = Buffer.from(png);
 					if (wrongRaster) b[b.length - 1] ^= 1;
-					return Promise.resolve(b);
+					return await Promise.resolve(b);
 				},
-				enhanceIdempotent: (p, a, page, binding, engine, bytes) => {
+				enhanceIdempotent: async (p, a, page, binding, engine, bytes) => {
 					enhanceCalls++;
 					expect(inspectNormalizedPng(bytes).digest).toBe(raster.digest);
-					if (page === 3) return Promise.resolve(null);
-					return Promise.resolve({
+					if (page === 3) return await Promise.resolve(null);
+					return await Promise.resolve({
 						engine,
 						binding: a.attachmentRef === 'bad' ? '0'.repeat(64) : binding,
 						page,
@@ -109,8 +109,8 @@ describe('F30 actual Tesseract and PostgreSQL attachment/page evidence', () => {
 						],
 					});
 				},
-				validateCorrection: (p, a, page, ref, digest) =>
-					Promise.resolve(
+				validateCorrection: async (p, a, page, ref, digest) =>
+					await Promise.resolve(
 						p.actorId === 'owner' &&
 							ref === 'corrected-ref' &&
 							digest === ocrScopeDigest('corrected'),
