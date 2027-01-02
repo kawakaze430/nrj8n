@@ -1,12 +1,12 @@
 import { Logger } from '@n8n/backend-common';
 import { CredentialsFinderService } from '@n8n/backend-services';
 import { DatabaseConfig } from '@n8n/config';
-import { DataSource, Person, ProjectRelation } from '@n8n/db';
+import { DataSource, Person, ProjectRelation, SharedCredentials, CredentialsEntity, type EntityManager } from '@n8n/db';
 import { OnShutdown } from '@n8n/decorators';
 import { Service } from '@n8n/di';
 import {
 	CredentialVaultError, InstanceSettings, NativeOAuthRefreshBroker, Nrj8nMutationCoordinator,
-	PostgresTenantRateLimiter, createNrj8nQueryExecutor, type VaultPrincipal,
+	PostgresTenantRateLimiter, createNrj8nQueryExecutor, recordNativeOAuthReceipt, type VaultPrincipal,
 } from 'n8n-core';
 
 import { CredentialsService } from '@/credentials/credentials.service';
@@ -56,6 +56,17 @@ export class Nrj8nOAuthBrokerHost {
 		return true;
 	}
 
+	private async authorizeTransaction(p:VaultPrincipal,credentialId:string,manager:EntityManager){
+		const actor=await manager.findOne(Person,{where:{id:p.actorId,disabled:false},relations:{role:true,authIdentities:true}});
+		const credential=await manager.findOneBy(CredentialsEntity,{id:credentialId,usageScope:'project',isResolvable:false});
+		return !!actor&&!actor.isPending&&!!credential&&
+			(credential.type==='oAuth2Api'||this.helper.getParentTypes(credential.type).includes('oAuth2Api'))&&
+			await manager.existsBy(ProjectRelation,{projectId:p.tenantId,userId:p.actorId})&&
+			await manager.existsBy(SharedCredentials,{credentialsId:credentialId,projectId:p.tenantId,role:'credential:owner'})&&
+			await userHasScopes(actor,['project:update','credential:update'],false,{projectId:p.tenantId},manager)&&
+			await userHasScopes(actor,['credential:update'],false,{credentialId},manager);
+	}
+
 	context(scheduled = false) {
 		if (!this.ready) throw new CredentialVaultError(503, 'OAUTH_BROKER_UNAVAILABLE', 'Native OAuth broker is unavailable.');
 		const source = this.source;
@@ -74,12 +85,18 @@ export class Nrj8nOAuthBrokerHost {
 			createRunner: () => source.createQueryRunner(),
 		});
 		const broker = new NativeOAuthRefreshBroker(db, coordinator,
-			async (p, credentialId) => (!scheduled || (!this.stopped && this.instance.isLeader)) && await this.authorize(p, credentialId),
-			async (p, credentialId) => {
+			async (p,credentialId)=>(!scheduled||(!this.stopped&&this.instance.isLeader))&&await this.authorize(p,credentialId),
+			async (p, credentialId,jobId) => {
 				// No alternate token store or caller-supplied endpoint. Native uses
 				// credential-scoped policy, SSRF protection and its existing token exchange.
 				const result = await this.oauth.refreshOAuth2CredentialById(credentialId, p.tenantId, undefined, {
 					userId: p.actorId, authorize: async () => (!scheduled || (!this.stopped && this.instance.isLeader)) && await this.authorize(p, credentialId),
+					persistReceipt:async(manager,expiresAt,mode)=>{
+						const runner=manager.queryRunner;
+						if(!runner?.isTransactionActive||!this.ready||(scheduled&&(this.stopped||!this.instance.isLeader)))throw new CredentialVaultError(503,'OAUTH_RECEIPT_UNAVAILABLE','Native credential transaction unavailable.');
+						if(!await this.authorizeTransaction(p,credentialId,manager))throw new CredentialVaultError(403,'OAUTH_ACCESS_DENIED','OAuth credential access changed.');
+						await recordNativeOAuthReceipt(createNrj8nQueryExecutor(runner,this.config.tablePrefix),p,credentialId,jobId,expiresAt,mode);
+					},
 				});
 				return result ? { expiresAt: result.expiresAt ?? null } : null;
 			},
@@ -109,7 +126,7 @@ export class Nrj8nOAuthBrokerHost {
 	private async tick() {
 		try {
 			if (!this.ready || this.stopped || !this.instance.isLeader) return;
-			await this.context(true).broker.tick(10);
+			await this.context(true).broker.tick(64,8);
 		} catch {
 			const now = Date.now();
 			if (now - this.lastWarningAt >= 60000) {
@@ -117,7 +134,7 @@ export class Nrj8nOAuthBrokerHost {
 				this.logger.warn('NRJ8N OAuth broker held; inspect job metadata and current access.');
 			}
 		} finally {
-			this.schedule(1000);
+			this.schedule(250);
 		}
 	}
 }

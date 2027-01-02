@@ -27,6 +27,7 @@ export { CUSTOM_NODES_PACKAGE_NAME } from './nodes-loader/constants';
 export {
 	createNrj8nQueryExecutor,
 	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
 	PostgresTenantRateLimiter,
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
@@ -66,4 +67,6 @@ export {
 	type VaultKey,
 } from './prod-batch-2/features/r03-f07-credential-vault';
 
-export { NativeOAuthRefreshBroker } from './prod-batch-2/features/r03-f07-native-oauth-broker';
+export { NativeOAuthRefreshBroker,recordNativeOAuthReceipt } from './prod-batch-2/features/r03-f07-native-oauth-broker';
+
+export { externalDekContext,sealCredentialWithWrapper,openCredentialWithWrapper,type VaultDekWrapper,type CredentialBinding,type VaultEnvelope } from './prod-batch-2/features/r03-f07-vault-envelope';

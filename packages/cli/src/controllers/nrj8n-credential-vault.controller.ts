@@ -5,6 +5,7 @@ import {
 	Person,
 	ProjectRelation,
 	type AuthenticatedRequest,
+	type EntityManager,
 } from '@n8n/db';
 import { Get, Param, Patch, Post, ProjectScope, RootLevelController } from '@n8n/decorators';
 import {
@@ -101,17 +102,18 @@ export class Nrj8nCredentialVaultController {
 		private readonly oauthBroker: Nrj8nOAuthBrokerHost,
 	) {}
 
-	private async projectAccess(p: VaultPrincipal, action: VaultAction): Promise<boolean> {
+	private async projectAccess(p: VaultPrincipal, action: VaultAction,manager:EntityManager=this.source.manager,sessionGeneration?:number): Promise<boolean> {
 		// This management route never resolves decrypted bytes for a workflow or API caller.
 		if (action === 'use') return false;
-		const actor = await this.source.manager.findOne(Person, {
+		const actor = await manager.findOne(Person, {
 			where: { id: p.actorId, disabled: false },
 			relations: { role: true, authIdentities: true },
 		});
 		if (
 			!actor ||
 			actor.isPending ||
-			!(await this.source.manager.existsBy(ProjectRelation, {
+			(sessionGeneration!==undefined&&actor.sessionGeneration!==sessionGeneration) ||
+			!(await manager.existsBy(ProjectRelation, {
 				projectId: p.tenantId,
 				userId: p.actorId,
 			}))
@@ -122,7 +124,7 @@ export class Nrj8nCredentialVaultController {
 			['project:update', scopeForAction[action]],
 			false,
 			{ projectId: p.tenantId },
-			this.source.manager,
+			manager,
 		);
 	}
 
@@ -189,7 +191,7 @@ export class Nrj8nCredentialVaultController {
 			throw new ServiceUnavailableError('Credential vault requires PostgreSQL.');
 		if (!(await this.projects.existsBy({ id: projectId })))
 			throw new NotFoundError('Project not found.');
-		if (!(await this.projectAccess(p, action)))
+		if (!(await this.projectAccess(p,action,this.source.manager,(req.user as Person).sessionGeneration)))
 			throw new ForbiddenError('Project credential management denied.');
 		res.setHeader('Cache-Control', 'no-store');
 		try {
@@ -221,9 +223,10 @@ export class Nrj8nCredentialVaultController {
 				res.setHeader('Retry-After', String(rate.retryAfterSeconds));
 				throw new TooManyRequestsError('Credential vault request rate exceeded.');
 			}
+			let transactionRunner:ReturnType<DataSource['createQueryRunner']>|undefined;
 			const coordinator = new Nrj8nMutationCoordinator({
 				databaseType: source.options.type,
-				createRunner: () => source.createQueryRunner(),
+				createRunner: () => {transactionRunner=source.createQueryRunner();return transactionRunner;},
 				tablePrefix: this.config.tablePrefix,
 			});
 			const requestKey = keys.requestKey();
@@ -239,11 +242,11 @@ export class Nrj8nCredentialVaultController {
 						(requestedAction === 'revoke' ||
 							requestedAction === 'read' ||
 							keys.allowsProvider(projectId, provider)) &&
-						(await this.projectAccess(principal, requestedAction)),
+						(await this.projectAccess(principal,requestedAction,transactionRunner?.isTransactionActive?transactionRunner.manager:source.manager,(req.user as Person).sessionGeneration)),
 					keys,
 					requestKey,
 				);
-				return await work(service, p);
+				try{return await work(service,p);}finally{service.dispose();}
 			} finally {
 				requestKey.fill(0);
 			}
@@ -378,7 +381,7 @@ export class Nrj8nCredentialVaultController {
 		}
 		if (!(await this.projects.existsBy({ id: projectId }))) throw new NotFoundError('Project not found.');
 		const p = { tenantId: projectId, actorId: req.user.id };
-		if (!(await this.projectAccess(p, 'rotate'))) throw new ForbiddenError('Project credential management denied.');
+		if (!(await this.projectAccess(p,'rotate',this.source.manager,(req.user as Person).sessionGeneration))) throw new ForbiddenError('Project credential management denied.');
 		const { broker, rate } = this.oauthBroker.context();
 		const admission = await rate.consume(projectId, 'f07:oauth');
 		if (!admission.allowed) {

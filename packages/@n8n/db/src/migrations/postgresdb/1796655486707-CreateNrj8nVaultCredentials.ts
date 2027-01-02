@@ -16,7 +16,18 @@ export class CreateNrj8nVaultCredentials1796655486707 implements ReversibleMigra
 			CHECK((status='revoked' AND payload_json->'envelope'='null'::jsonb) OR
 				(status='active' AND jsonb_typeof(payload_json->'envelope')='object'
 				AND payload_json->'envelope' ?& ARRAY['algorithm','keyId','data','wrappedKey']
-				AND payload_json->'envelope'->>'algorithm'='AES-256-GCM'))
+				AND payload_json->'envelope'->>'algorithm'='AES-256-GCM'
+				AND jsonb_typeof(payload_json->'envelope'->'wrappedKey')='object'
+				AND (((payload_json->'envelope'->'wrappedKey') ?& ARRAY['iv','tag','ciphertext']
+					AND NOT ((payload_json->'envelope'->'wrappedKey') ? 'kind')
+					AND COALESCE(payload_json->'envelope'->'wrappedKey'->>'iv','') ~ '^[a-f0-9]{24}$'
+					AND COALESCE(payload_json->'envelope'->'wrappedKey'->>'tag','') ~ '^[a-f0-9]{32}$'
+					AND COALESCE(payload_json->'envelope'->'wrappedKey'->>'ciphertext','') ~ '^[a-f0-9]{64}$')
+					OR (COALESCE(payload_json->'envelope'->'wrappedKey'->>'kind','')='aws-kms-v1'
+					AND (payload_json->'envelope'->'wrappedKey') ?& ARRAY['kind','ciphertext']
+					AND jsonb_typeof(payload_json->'envelope'->'wrappedKey'->'ciphertext')='string'
+					AND length(payload_json->'envelope'->'wrappedKey'->>'ciphertext') BETWEEN 4 AND 16384
+					AND payload_json->'envelope'->'wrappedKey'->>'ciphertext' ~ '^[A-Za-z0-9+/]+={0,2}$'))))
 		)`);
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f07_credential_recent')} ON ${table}(tenant_id,updated_at DESC)`,

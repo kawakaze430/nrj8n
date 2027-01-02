@@ -13,8 +13,8 @@ import {
 } from '@n8n/backend-services';
 import { OAuthJweServiceProxy } from '@n8n/backend-services/auth';
 import { GlobalConfig, SsrfProtectionConfig } from '@n8n/config';
-import type { AuthenticatedRequest, CredentialsEntity, ICredentialsDb } from '@n8n/db';
-import { CredentialsRepository } from '@n8n/db';
+import type { AuthenticatedRequest, ICredentialsDb, EntityManager } from '@n8n/db';
+import { CredentialsRepository,CredentialsEntity } from '@n8n/db';
 import { Service } from '@n8n/di';
 import { isRecord } from '@n8n/utils/is-record';
 import Csrf from 'csrf';
@@ -146,6 +146,8 @@ export interface OAuth2CredentialRefreshResult {
 export interface OAuth2BrokerContext {
 	userId: string;
 	authorize: () => Promise<boolean>;
+	/** Metadata-only receipt, written in the exact native token transaction. */
+	persistReceipt?:(manager:EntityManager,expiresAt:number|null,mode:'stored'|'observed')=>Promise<void>;
 }
 
 export interface OAuth2CredentialTokenRevision {
@@ -501,6 +503,7 @@ export class OauthService {
 		toUpdate: ICredentialDataDecryptedObject,
 		toDelete: string[] = [],
 		strictCompare = false,
+		persistReceipt?: (manager:EntityManager)=>Promise<void>,
 	) {
 		const identifier = extractAccountIdentifierFromData(toUpdate);
 		if (identifier) {
@@ -521,8 +524,17 @@ export class OauthService {
 		};
 		if (strictCompare) {
 			if (typeof credential.data !== 'string' || credential.data.length === 0) throw new OperationalError('Credential ciphertext unavailable.');
-			const result = await this.credentialsRepository.update({ id: credential.id, data: credential.data, type: credential.type, usageScope: 'project', isResolvable: false }, update);
-			if (result.affected !== 1) throw new OperationalError('Credential changed during broker refresh.');
+			const where={id:credential.id,data:credential.data,type:credential.type,usageScope:'project' as const,isResolvable:false};
+			if(persistReceipt){
+				await this.credentialsRepository.runInTransaction({},async manager=>{
+					const result=await manager.update(CredentialsEntity,where,update);
+					if(result.affected!==1)throw new OperationalError('Credential changed during broker refresh.');
+					await persistReceipt(manager);
+				});
+			}else{
+				const result=await this.credentialsRepository.update(where,update);
+				if(result.affected!==1)throw new OperationalError('Credential changed during broker refresh.');
+			}
 		} else {
 			await this.credentialsRepository.update(credential.id, update);
 		}
@@ -1051,7 +1063,18 @@ export class OauthService {
 			if (!currentTokenData) return null;
 
 			if (this.oauth2TokenRevisionChanged(tokenRevision, currentTokenData)) {
-				return this.buildOAuth2RefreshResult(currentTokenData);
+				const observed=this.buildOAuth2RefreshResult(currentTokenData);
+				if(observed&&broker?.persistReceipt){
+					await this.requireBrokerAccess(broker,signal);
+					if(typeof currentCredential.data!=='string'||!currentCredential.data)throw new OperationalError('Credential ciphertext unavailable.');
+					await this.credentialsRepository.runInTransaction({},async manager=>{
+						const locked=await manager.findOne(CredentialsEntity,{where:{id:credentialId,data:currentCredential.data,usageScope:'project',isResolvable:false},lock:{mode:'pessimistic_write'}});
+						if(!locked)throw new OperationalError('Credential changed before broker observation.');
+						if(signal.aborted)throw new OperationalError('OAuth broker lease expired.');
+						await broker.persistReceipt!(manager,observed.expiresAt??null,'observed');
+					});
+				}
+				return observed;
 			}
 
 			this.requireBrokerEndpoint(broker, currentOAuthCredentials);
@@ -1095,8 +1118,16 @@ export class OauthService {
 
 			try {
 				await this.requireBrokerAccess(broker, signal);
-				if (broker) await this.encryptAndSaveData(currentCredential, { oauthTokenData: refreshedTokenData }, [], true);
-				else await this.encryptAndSaveData(currentCredential, { oauthTokenData: refreshedTokenData });
+				if(broker){
+					const result=this.buildOAuth2RefreshResult(refreshedTokenData,refreshed.accessToken);
+					if(!result)throw new OperationalError('Broker refresh returned no verified access token.');
+					if(broker.persistReceipt){
+						await this.encryptAndSaveData(currentCredential,{oauthTokenData:refreshedTokenData},[],true,async manager=>{
+							if(signal.aborted)throw new OperationalError('OAuth broker lease expired.');
+							await broker.persistReceipt!(manager,result.expiresAt??null,'stored');
+						});
+					}else await this.encryptAndSaveData(currentCredential,{oauthTokenData:refreshedTokenData},[],true);
+				}else await this.encryptAndSaveData(currentCredential, { oauthTokenData: refreshedTokenData });
 			} catch (error) {
 				if (broker) throw new OperationalError('Could not save the broker OAuth2 token.');
 				this.logger.warn('Refreshed OAuth2 token but failed to persist new token data', {
