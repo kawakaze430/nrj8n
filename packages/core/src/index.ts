@@ -53,3 +53,22 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	StoragePartitionService,
+	StoragePartitionError,
+	CreateStoragePartitionSchema,
+	UpdateStoragePartitionSchema,
+	AppendStorageRecordSchema,
+	StartStorageBackupSchema,
+	type StoragePartitionAuthority,
+	type StorageBackupTarget,
+} from './prod-batch-4/features/r03-f17-storage-partitioning';
+export {
+	computeTenantShard,
+	partitionMonth,
+	recordMonth,
+	storageDigest,
+	encodeStorageManifest,
+	verifyStorageManifest,
+} from './prod-batch-4/features/r03-f17-storage-protocol';
