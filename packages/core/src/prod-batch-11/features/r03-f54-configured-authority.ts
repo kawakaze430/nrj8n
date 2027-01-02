@@ -89,6 +89,16 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority{
 		if(phase==='decide')this.decisionProofs.set(digest([p.tenantId,request.approvalId,request.recipientActorId,request.channel,plan.approvalVersion,plan.previewDigest]),{checksum:approvalChecksum,version:snapshot.version,expiresAtMs:wire.body.expiresAtMs});
 		return plan;
 	}
+	async listWebApprovals(p:Principal){
+		const candidates=this.config.bindings.filter(b=>b.tenantId===p.tenantId&&b.workflowId===this.workflowId&&b.channel==='web'&&b.recipientActorId===p.actorId);
+		const result:Array<{approvalId:string;version:number}>=[];
+		for(const b of candidates){
+			if(!await this.access(p,b,'decide'))continue;
+			const snapshot=await this.canonical.read(this.db,p.tenantId,b.approvalId,p.actorId);
+			if(snapshot&&snapshot.tenantId===p.tenantId&&snapshot.workflowId===b.workflowId&&snapshot.recipientAssigned&&!snapshot.recipientHasVoted&&['pending','escalated'].includes(snapshot.status)&&snapshot.expiresAtMs>Date.now())result.push({approvalId:b.approvalId,version:snapshot.version});
+		}
+		return result;
+	}
 	async authorizeScheduler(p:Principal){
 		const bindings=this.config.bindings.filter(b=>b.tenantId===p.tenantId);if(!bindings.length)return false;
 		for(const b of bindings)if(!await this.access(p,b,'deliver'))return false;return true;

@@ -84,6 +84,7 @@ export interface CardDeliveryAuthority{
 }
 export interface HitlCardAuthority {
 	readonly delivery?:CardDeliveryAuthority;
+	listWebApprovals?(p:Principal):Promise<Array<{approvalId:string;version:number}>>;
 	/** Authoritative F03 snapshot, R22 identity/role, DLP-safe exact preview,
 	 * approved channel destination, primary/backup timing. Never trust roles
 	 * or preview supplied by inbound card bodies. */
@@ -315,6 +316,17 @@ export class HitlApprovalCardService {
 			destinationRef: b.destinationRef,
 			rendered: renderApprovalCard(b, plan.preview, token),
 		};
+	}
+	/** List metadata only; never return a token or content before native review. */
+	async listWebCards(p:Principal,after?:string){
+		validatePrincipal(p);
+		if(after!==undefined)Id.parse(after);
+		if(!this.authority.listWebApprovals)throw fail('HITL_AUTHORITY_UNAVAILABLE','Assigned card inbox unavailable.',503);
+		const approvals=await this.authority.listWebApprovals(p);
+		if(!approvals.length)return {items:[],nextCursor:null};
+		const rows=(await this.db.query<CardRow>(`SELECT id,binding_json,status,decision_json FROM ${table(this.db)} WHERE tenant_id=$1 AND binding_json->>'recipientActorId'=$2 AND binding_json->>'channel'='web' AND EXISTS(SELECT 1 FROM jsonb_array_elements($3::jsonb) a WHERE a->>'approvalId'=binding_json->>'approvalId' AND (a->>'version')::int=(binding_json->>'approvalVersion')::int) AND ($4::uuid IS NULL OR id>$4::uuid) AND status='queued' AND not_before_ms<=floor(extract(epoch FROM clock_timestamp())*1000) AND expires_at_ms>floor(extract(epoch FROM clock_timestamp())*1000) ORDER BY id LIMIT 51`,[p.tenantId,p.actorId,canonicalNrj8nJson(approvals),after??null])).rows;
+		const items=rows.slice(0,50).map(row=>({cardId:row.id,approvalId:row.binding_json.approvalId,approvalVersion:row.binding_json.approvalVersion,previewKind:row.binding_json.previewKind,expiresAtMs:row.binding_json.expiresAtMs}));
+		return {items,nextCursor:rows.length>50?(items.at(-1)?.cardId??null):null};
 	}
 	/** Only the authenticated assigned web recipient may load this card token. */
 	async prepareWebReview(p:Principal,id:string){

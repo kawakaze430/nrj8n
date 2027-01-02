@@ -24,6 +24,7 @@ export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigrati
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f54_due')} ON ${t}(tenant_id,not_before_ms) WHERE status='scheduled'`,
 		);
+		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f54_web_inbox')} ON ${t}(tenant_id,(binding_json->>'recipientActorId'),id) WHERE status='queued' AND binding_json->>'channel'='web'`);
 		const evidence=escape.tableName('nrj8n_f54_delivery_evidence');
 		await runQuery(`CREATE TABLE ${evidence}(
 			tenant_id TEXT NOT NULL,card_id UUID NOT NULL,receipt JSONB NOT NULL,proof JSONB NOT NULL,

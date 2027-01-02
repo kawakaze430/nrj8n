@@ -67,6 +67,13 @@ export class Nrj8nHitlCardsController{
 	async dispatch(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string):Promise<unknown>{
 		const p={tenantId:projectId,actorId:req.user.id};return await this.service(req,res,p,undefined,async s=>await s.dispatchDelivery(p));
 	}
+	@Get('/:projectId/:workflowId/web-inbox')
+	@ProjectScope('workflow:read')
+	async inbox(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{
+		const after=(req.query as Record<string,unknown>).after;
+		if(after!==undefined&&!Id.safeParse(after).success)throw new BadRequestError('Invalid card inbox cursor.');
+		const p={tenantId:projectId,actorId:req.user.id};return await this.service(req,res,p,workflowId,async s=>await s.listWebCards(p,typeof after==='string'?after:undefined));
+	}
 	@Get('/:projectId/:workflowId/cards/:cardId/web-review')
 	@ProjectScope('workflow:read')
 	async webReview(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('cardId')id:string):Promise<unknown>{
