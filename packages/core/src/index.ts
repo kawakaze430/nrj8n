@@ -70,4 +70,4 @@ export {
 export { PostgresBatch3FeatureRepository } from './prod-batch-3/db/batch3-postgres-repository';
 
 export * from './prod-batch-3/features/r03-f13-native-delivery';
-export {ConfiguredF13Source} from './prod-batch-3/features/r03-f13-configured-source';
+export { ConfiguredF13Source } from './prod-batch-3/features/r03-f13-configured-source';

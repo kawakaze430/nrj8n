@@ -181,7 +181,9 @@ export class Server extends AbstractServer {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
 			await import('@/controllers/nrj8n-cloudevents-bridge.controller.js');
-			const {Nrj8nCloudEventsBridgeHost}=await import('@/services/nrj8n-cloudevents-bridge-host.js');
+			const { Nrj8nCloudEventsBridgeHost } = await import(
+				'@/services/nrj8n-cloudevents-bridge-host.js'
+			);
 			Container.get(Nrj8nCloudEventsBridgeHost).start();
 		}
 

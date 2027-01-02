@@ -98,10 +98,28 @@ function assertNonEmptyString(value: string, fieldName: string, code: string): s
 	return trimmed;
 }
 
-export function assertBridgeRuleIntegrity(row:FeatureStateRow<CloudEventsBridgePayload>){
-	const expected=row.version===1?sha256Canonical({tenantId:row.tenantId,idempotencyKey:row.idempotencyKey,status:row.status,payload:row.payload}):
-		sha256Canonical({tenantId:row.tenantId,id:row.id,expectedVersion:row.version-1,status:row.status,payload:row.payload});
-	if(expected!==row.auditChecksum)throw new CloudEventsBridgeError(409,'BRIDGE_INTEGRITY_FAILED','Bridge rule integrity failed.');
+export function assertBridgeRuleIntegrity(row: FeatureStateRow<CloudEventsBridgePayload>) {
+	const expected =
+		row.version === 1
+			? sha256Canonical({
+					tenantId: row.tenantId,
+					idempotencyKey: row.idempotencyKey,
+					status: row.status,
+					payload: row.payload,
+				})
+			: sha256Canonical({
+					tenantId: row.tenantId,
+					id: row.id,
+					expectedVersion: row.version - 1,
+					status: row.status,
+					payload: row.payload,
+				});
+	if (expected !== row.auditChecksum)
+		throw new CloudEventsBridgeError(
+			409,
+			'BRIDGE_INTEGRITY_FAILED',
+			'Bridge rule integrity failed.',
+		);
 }
 
 function validatePrincipal(principal: BridgePrincipal): BridgePrincipal {
@@ -538,31 +556,72 @@ export async function createCloudEventsBridgeRule(
 }
 
 /** Bounds event JSON before hashing/dispatch and disallows dangerous property keys. */
-export function canonicalBridgeEvent(raw:unknown) {
-	let nodes=0,bytes=0;
-	const active=new WeakSet<object>();
-	function visit(value:unknown,depth:number){
-		if(++nodes>20000||depth>32)throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event structure exceeds bounds.');
-		if(typeof value==='string'){bytes+=Buffer.byteLength(value,'utf8');if(bytes>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');return;}
-		if(value===null||typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value)))return;
-		if(!value||typeof value!=='object'||active.has(value))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event must contain finite JSON.');
+export function canonicalBridgeEvent(raw: unknown) {
+	let nodes = 0,
+		bytes = 0;
+	const active = new WeakSet<object>();
+	function visit(value: unknown, depth: number) {
+		if (++nodes > 20000 || depth > 32)
+			throw new CloudEventsBridgeError(
+				400,
+				'INVALID_EVENT_DATA',
+				'Event structure exceeds bounds.',
+			);
+		if (typeof value === 'string') {
+			bytes += Buffer.byteLength(value, 'utf8');
+			if (bytes > 1048576)
+				throw new CloudEventsBridgeError(400, 'EVENT_TOO_LARGE', 'Event exceeds ingress limit.');
+			return;
+		}
+		if (
+			value === null ||
+			typeof value === 'boolean' ||
+			(typeof value === 'number' && Number.isFinite(value))
+		)
+			return;
+		if (!value || typeof value !== 'object' || active.has(value))
+			throw new CloudEventsBridgeError(
+				400,
+				'INVALID_EVENT_DATA',
+				'Event must contain finite JSON.',
+			);
 		active.add(value);
-		try{
-			if(Array.isArray(value)){for(let n=0;n<value.length;n++){if(!Object.hasOwn(value,n))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Sparse array.');visit(value[n],depth+1);}return;}
-			if(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null)
-				throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event must contain plain JSON.');
-			for(const [key,desc] of Object.entries(Object.getOwnPropertyDescriptors(value))){
-				if(['__proto__','constructor','prototype'].includes(key)||!('value' in desc))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Unsafe event data key.');
-				bytes+=Buffer.byteLength(key,'utf8');if(bytes>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');
-				visit(desc.value,depth+1);
+		try {
+			if (Array.isArray(value)) {
+				for (let n = 0; n < value.length; n++) {
+					if (!Object.hasOwn(value, n))
+						throw new CloudEventsBridgeError(400, 'INVALID_EVENT_DATA', 'Sparse array.');
+					visit(value[n], depth + 1);
+				}
+				return;
 			}
-		}finally{active.delete(value);}
+			if (
+				Object.getPrototypeOf(value) !== Object.prototype &&
+				Object.getPrototypeOf(value) !== null
+			)
+				throw new CloudEventsBridgeError(
+					400,
+					'INVALID_EVENT_DATA',
+					'Event must contain plain JSON.',
+				);
+			for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
+				if (['__proto__', 'constructor', 'prototype'].includes(key) || !('value' in desc))
+					throw new CloudEventsBridgeError(400, 'INVALID_EVENT_DATA', 'Unsafe event data key.');
+				bytes += Buffer.byteLength(key, 'utf8');
+				if (bytes > 1048576)
+					throw new CloudEventsBridgeError(400, 'EVENT_TOO_LARGE', 'Event exceeds ingress limit.');
+				visit(desc.value, depth + 1);
+			}
+		} finally {
+			active.delete(value);
+		}
 	}
-	visit(raw,0);
-	const event=InboundBridgeEventSchema.parse(raw);
-	const canonical=canonicalNrj8nJson(event);
-	if(Buffer.byteLength(canonical,'utf8')>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');
-	return {event,canonical,eventDigest:sha256Canonical(canonical)};
+	visit(raw, 0);
+	const event = InboundBridgeEventSchema.parse(raw);
+	const canonical = canonicalNrj8nJson(event);
+	if (Buffer.byteLength(canonical, 'utf8') > 1048576)
+		throw new CloudEventsBridgeError(400, 'EVENT_TOO_LARGE', 'Event exceeds ingress limit.');
+	return { event, canonical, eventDigest: sha256Canonical(canonical) };
 }
 
 /** Tenant-scoped event deduplication, safe filtering and durable workflow-dispatch intent. */
@@ -573,7 +632,7 @@ export async function enqueueCloudEventsBridgeEvent(
 	rawEvent: unknown,
 	authorizeTarget: TargetAuthorizer,
 ) {
-	const {event,canonical,eventDigest}=canonicalBridgeEvent(rawEvent);
+	const { event, canonical, eventDigest } = canonicalBridgeEvent(rawEvent);
 	if (event.tenantid !== principal.tenantId) {
 		throw new CloudEventsBridgeError(
 			403,
@@ -581,7 +640,7 @@ export async function enqueueCloudEventsBridgeEvent(
 			'Event tenant does not match the authorized project.',
 		);
 	}
-	const eventKey = sha256Canonical({ruleId,source:event.source,id:event.id});
+	const eventKey = sha256Canonical({ ruleId, source: event.source, id: event.id });
 	return await coordinator.execute(
 		{
 			tenantId: principal.tenantId,
@@ -649,7 +708,7 @@ export async function enqueueCloudEventsBridgeEvent(
 					topic: 'nrj8n.cloudevents.bridge.dispatch',
 					payload: {
 						ruleId,
-						actorId:principal.actorId,
+						actorId: principal.actorId,
 						eventDigest,
 						targetWorkflowId: record.payload.targetWorkflowId,
 						maxRetries: record.payload.maxRetries,
