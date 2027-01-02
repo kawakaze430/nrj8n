@@ -296,7 +296,11 @@ export class CrdtPresenceService {
 					throw new CrdtPresenceError(409, 'CRDT_DOCUMENT_READONLY', 'Document is not editable.');
 				await this.requireAccess(p, row.payload_json.documentId, 'edit', op.nodeId, op.field);
 				if (!(await this.validateContent(p, row.payload_json.documentId, op)))
-					throw new CrdtPresenceError(403, 'CRDT_CONTENT_DENIED', 'Operation content is not allowed.');
+					throw new CrdtPresenceError(
+						403,
+						'CRDT_CONTENT_DENIED',
+						'Operation content is not allowed.',
+					);
 				const membership = await db.query(
 					`SELECT client_id FROM ${clients(db)} WHERE tenant_id=$1 AND snapshot_id=$2 AND client_id=$3 AND actor_id=$4`,
 					[p.tenantId, id, p.clientId, p.actorId],
@@ -313,7 +317,9 @@ export class CrdtPresenceService {
 					[p.tenantId, id, p.clientId, op.seq],
 				);
 				if (previous.rows[0]) {
-					if (operationDigest(previous.rows[0].operation_json) !== previous.rows[0].operation_digest)
+					if (
+						operationDigest(previous.rows[0].operation_json) !== previous.rows[0].operation_digest
+					)
 						throw new CrdtPresenceError(503, 'CRDT_JOURNAL_CORRUPT', 'Operation digest mismatch.');
 					if (previous.rows[0].operation_digest !== digest)
 						throw new CrdtPresenceError(
@@ -337,11 +343,12 @@ export class CrdtPresenceService {
 				);
 				if (
 					prerequisites.rowCount !== dependencyCount ||
-					prerequisites.rows.some((previous) =>
-						operationDigest(previous.operation_json) !== previous.operation_digest ||
-						Object.entries(previous.operation_json.deps).some(
-							([client, seq]) => (op.deps[client] ?? 0) < seq,
-						),
+					prerequisites.rows.some(
+						(previous) =>
+							operationDigest(previous.operation_json) !== previous.operation_digest ||
+							Object.entries(previous.operation_json.deps).some(
+								([client, seq]) => (op.deps[client] ?? 0) < seq,
+							),
 					)
 				) {
 					throw new CrdtPresenceError(

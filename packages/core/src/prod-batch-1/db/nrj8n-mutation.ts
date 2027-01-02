@@ -97,18 +97,23 @@ export interface MutationResult<T extends Nrj8nJson> {
  * side effects belong to the outbox, never the callback. */
 export class Nrj8nMutationCoordinator {
 	private readonly createRunner?: () => Nrj8nTransactionQueryRunner;
-	private readonly runInTransaction?: <T>(work:(db:SqlQueryExecutor)=>Promise<T>)=>Promise<T>;
+	private readonly runInTransaction?: <T>(work: (db: SqlQueryExecutor) => Promise<T>) => Promise<T>;
 	private readonly tablePrefix: string;
 
-	constructor(options: {databaseType:string;tablePrefix?:string} & (
-		{createRunner:()=>Nrj8nTransactionQueryRunner;runInTransaction?:never} |
-		{createRunner?:never;runInTransaction:<T>(work:(db:SqlQueryExecutor)=>Promise<T>)=>Promise<T>}
-	)) {
+	constructor(
+		options: { databaseType: string; tablePrefix?: string } & (
+			| { createRunner: () => Nrj8nTransactionQueryRunner; runInTransaction?: never }
+			| {
+					createRunner?: never;
+					runInTransaction: <T>(work: (db: SqlQueryExecutor) => Promise<T>) => Promise<T>;
+			  }
+		),
+	) {
 		if (options.databaseType !== 'postgres') {
 			throw new Error('NRJ8N transactional mutations require PostgreSQL.');
 		}
 		this.createRunner = options.createRunner;
-		this.runInTransaction=options.runInTransaction;
+		this.runInTransaction = options.runInTransaction;
 		this.tablePrefix = options.tablePrefix ?? '';
 	}
 
@@ -122,7 +127,7 @@ export class Nrj8nMutationCoordinator {
 		validateKey(scope.idempotencyKey, 'idempotency key');
 		const checksum = digest(checkedJson(scope.request));
 		const keys = [scope.tenantId, scope.actorId, scope.operation, scope.idempotencyKey];
-		const perform=async(db:SqlQueryExecutor):Promise<MutationResult<T>>=>{
+		const perform = async (db: SqlQueryExecutor): Promise<MutationResult<T>> => {
 			const table = qualifyNrj8nTable(db, 'nrj8n_idempotency_results');
 			const reservation = await db.query(
 				`INSERT INTO ${table} (tenant_id, actor_id, operation, idempotency_key, request_checksum)
@@ -168,17 +173,17 @@ export class Nrj8nMutationCoordinator {
 		};
 		// Native repository hosts can supply their existing, real transaction runner.
 		// The callback remains identical: one reservation and one atomic result.
-		if(this.runInTransaction)return await this.runInTransaction(perform);
-		if(!this.createRunner)throw new Error('NRJ8N transaction runner unavailable.');
-		const runner=this.createRunner();
-		let started=false;
-		try{
+		if (this.runInTransaction) return await this.runInTransaction(perform);
+		if (!this.createRunner) throw new Error('NRJ8N transaction runner unavailable.');
+		const runner = this.createRunner();
+		let started = false;
+		try {
 			await runner.connect();
 			await runner.startTransaction('READ COMMITTED');
-			started=true;
-			const answer=await perform(createNrj8nQueryExecutor(runner,this.tablePrefix));
+			started = true;
+			const answer = await perform(createNrj8nQueryExecutor(runner, this.tablePrefix));
 			await runner.commitTransaction();
-			started=false;
+			started = false;
 			return answer;
 		} catch (caught) {
 			if (started) await runner.rollbackTransaction();

@@ -235,7 +235,9 @@ onMounted(async () => {
 
 <template>
 	<section class="prod-batch5-control-plane" data-test-id="prod-batch5-control-plane">
-		<RouterLink to="/prod-control-plane/crdt-collaboration">Native multiplayer workflow layout</RouterLink>
+		<RouterLink to="/prod-control-plane/crdt-collaboration"
+			>Native multiplayer workflow layout</RouterLink
+		>
 		<header class="control-plane-header">
 			<div>
 				<h1>Production Control Plane — Batch 5 (R03-F21..R03-F25)</h1>
