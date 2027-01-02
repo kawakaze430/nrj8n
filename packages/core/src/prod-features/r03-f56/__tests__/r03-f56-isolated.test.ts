@@ -76,7 +76,9 @@ describe('F56 deterministic overlap and authenticated vault values', () => {
 		for (const prefix of ['000-12-3456 ', '12345 ', '000 12 3456 ', '987654321 ']) {
 			const text = prefix + '4111 1111 1111 1111 1234';
 			const ranges = FeatureModule.mergeDlpSpans(text, FeatureModule.deterministicSpans(text));
-			expect(FeatureModule.applyDlpRanges(text, ranges, null).sanitized).not.toContain('4111 1111 1111 1111');
+			expect(FeatureModule.applyDlpRanges(text, ranges, null).sanitized).not.toContain(
+				'4111 1111 1111 1111',
+			);
 		}
 		const invalid = FeatureModule.deterministicSpans('4111 1111 1111 1112');
 		expect(invalid.some((range) => range.type === 'credit_card')).toBe(false);
