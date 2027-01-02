@@ -50,6 +50,8 @@ export {
 	dispatchGitOpsPromotion,
 	readGitOpsEnvironment,
 	type GitOpsVersionPayload,
+	type GitOpsPrincipal,
+	type GitOpsEnvironment,
 	type GitOpsAuthorizer,
 	type GitOpsPolicyEvaluator,
 	type GitOpsKeyResolver,
