@@ -221,11 +221,10 @@ export class Nrj8nBrowserActuation implements INodeType {
 		],
 	};
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
-		const context = this;
-		const node = context.getNode(),
-			workflowId = context.getWorkflow().id,
-			executionId = context.getExecutionId(),
-			items = context.getInputData();
+		const node = this.getNode(),
+			workflowId = this.getWorkflow().id,
+			executionId = this.getExecutionId(),
+			items = this.getInputData();
 		try {
 			if (
 				!workflowId ||
@@ -237,12 +236,12 @@ export class Nrj8nBrowserActuation implements INodeType {
 				items.some((item) => item.binary && Object.keys(item.binary).length)
 			)
 				throw Error('Unsupported native input scope or binary input.');
-			const creds = await context.getCredentials('nrj8nR15BrowserApi'),
+			const creds = await this.getCredentials('nrj8nR15BrowserApi'),
 				projectId = String(creds.projectId),
 				token = String(creds.token),
 				url = nativeUrl(String(creds.serviceUrl), projectId, workflowId),
-				resumeUrl = context.evaluateExpression('{{ $execution.resumeUrl }}', 0),
-				runIndex = context.evaluateExpression('{{ $runIndex }}', 0);
+				resumeUrl = this.evaluateExpression('{{ $execution.resumeUrl }}', 0),
+				runIndex = this.evaluateExpression('{{ $runIndex }}', 0);
 			if (
 				typeof resumeUrl !== 'string' ||
 				typeof runIndex !== 'number' ||
@@ -256,7 +255,7 @@ export class Nrj8nBrowserActuation implements INodeType {
 				inputDigest = digest(input);
 			if (Buffer.byteLength(canonical(input), 'utf8') > 262144)
 				throw Error('Native input exceeds supported checkpoint size.');
-			const raw: unknown = await context.helpers.httpRequest({
+			const raw: unknown = await this.helpers.httpRequest({
 				url,
 				method: 'POST',
 				headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -267,10 +266,10 @@ export class Nrj8nBrowserActuation implements INodeType {
 						workflowId,
 						executionId,
 						nodeId: node.id,
-						profileRef: context.getNodeParameter('profileRef', 0),
+						profileRef: this.getNodeParameter('profileRef', 0),
 						nativeResumeUrl: resumeUrl,
-						targetPortalUrl: context.getNodeParameter('targetPortalUrl', 0),
-						actuationGoal: context.getNodeParameter('actuationGoal', 0),
+						targetPortalUrl: this.getNodeParameter('targetPortalUrl', 0),
+						actuationGoal: this.getNodeParameter('actuationGoal', 0),
 						initialInput: input,
 					},
 				},
@@ -287,7 +286,7 @@ export class Nrj8nBrowserActuation implements INodeType {
 				!hex(raw.data.result.operationId)
 			)
 				throw Error('Native R15 queue receipt invalid.');
-			await context.putExecutionToWait(WAIT_INDEFINITELY, { acceptsResumeRequest: true });
+			await this.putExecutionToWait(WAIT_INDEFINITELY, { acceptsResumeRequest: true });
 			return [items, []];
 		} catch {
 			throw new NodeOperationError(
@@ -297,15 +296,14 @@ export class Nrj8nBrowserActuation implements INodeType {
 		}
 	}
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
-		const context = this;
-		const req = context.getRequestObject(),
-			res = context.getResponseObject(),
-			node = context.getNode();
+		const req = this.getRequestObject(),
+			res = this.getResponseObject(),
+			node = this.getNode();
 		try {
-			const creds = await context.getCredentials('nrj8nR15BrowserApi'),
-				workflowId = context.getWorkflow().id;
+			const creds = await this.getCredentials('nrj8nR15BrowserApi'),
+				workflowId = this.getWorkflow().id;
 			if (!workflowId) throw Error('Workflow scope unavailable.');
-			const body = verifyBody(context.getBodyData(), String(creds.callbackPublicKey), {
+			const body = verifyBody(this.getBodyData(), String(creds.callbackPublicKey), {
 				projectId: String(creds.projectId),
 				workflowId,
 				nodeId: node.id,
@@ -325,7 +323,7 @@ export class Nrj8nBrowserActuation implements INodeType {
 				if (bytes > 8 * 1024 * 1024) throw Error('R15 output exceeds bound.');
 				if (item.kind === 'json') extracted.push(item.value);
 				else
-					binary['screenshot_' + item.ordinal] = await context.helpers.prepareBinaryData(
+					binary['screenshot_' + item.ordinal] = await this.helpers.prepareBinaryData(
 						item.bytes,
 						'screenshot-' + item.ordinal + (item.mime === 'image/png' ? '.png' : '.jpg'),
 						item.mime,
