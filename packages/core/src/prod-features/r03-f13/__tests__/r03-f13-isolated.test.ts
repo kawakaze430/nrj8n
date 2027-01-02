@@ -117,3 +117,16 @@ describe('F13 safe rule and event-filter behavior', () => {
 		).toBe(false);
 	});
 });
+
+describe('F13 bounded event evidence before durable dispatch',()=>{
+	it('canonicalizes a finite event and rejects unsafe keys and oversized decoded graphs',()=>{
+		const event={specversion:'1.0',id:'event',source:'/broker',type:'workflow.completed',tenantid:'tenant',data:{status:'complete'}};
+		expect(FeatureModule.canonicalBridgeEvent(event).eventDigest).toMatch(/^[a-f0-9]{64}$/);
+		expect(()=>FeatureModule.canonicalBridgeEvent({...event,data:JSON.parse('{"__proto__":{"unsafe":true}}')})).toThrow();
+		const cyclic:Record<string,unknown>={};cyclic.self=cyclic;
+		expect(()=>FeatureModule.canonicalBridgeEvent({...event,data:cyclic})).toThrow();
+		let deep:unknown={};for(let i=0;i<40;i++)deep={next:deep};
+		expect(()=>FeatureModule.canonicalBridgeEvent({...event,data:{deep}})).toThrow();
+		expect(()=>FeatureModule.canonicalBridgeEvent({...event,data:{large:'x'.repeat(1048577)}})).toThrow();
+	});
+});

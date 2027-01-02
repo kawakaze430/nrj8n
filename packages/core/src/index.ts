@@ -56,8 +56,18 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 
 export {
 	CloudEventsBridgeService,
+	CloudEventsBridgeError,
+	CreateBridgeRuleSchema,
+	UpdateBridgeRuleSchema,
+	canonicalBridgeEvent,
+	assertBridgeRuleIntegrity,
+	matchesBridgeFilter,
+	type BridgePrincipal,
 	createCloudEventsBridgeRule,
 	enqueueCloudEventsBridgeEvent,
 	type CloudEventsBridgePayload,
 } from './prod-batch-3/features/r03-f13-cloudevents-bridge';
 export { PostgresBatch3FeatureRepository } from './prod-batch-3/db/batch3-postgres-repository';
+
+export * from './prod-batch-3/features/r03-f13-native-delivery';
+export {ConfiguredF13Source} from './prod-batch-3/features/r03-f13-configured-source';

@@ -98,6 +98,12 @@ function assertNonEmptyString(value: string, fieldName: string, code: string): s
 	return trimmed;
 }
 
+export function assertBridgeRuleIntegrity(row:FeatureStateRow<CloudEventsBridgePayload>){
+	const expected=row.version===1?sha256Canonical({tenantId:row.tenantId,idempotencyKey:row.idempotencyKey,status:row.status,payload:row.payload}):
+		sha256Canonical({tenantId:row.tenantId,id:row.id,expectedVersion:row.version-1,status:row.status,payload:row.payload});
+	if(expected!==row.auditChecksum)throw new CloudEventsBridgeError(409,'BRIDGE_INTEGRITY_FAILED','Bridge rule integrity failed.');
+}
+
 function validatePrincipal(principal: BridgePrincipal): BridgePrincipal {
 	return {
 		tenantId: assertNonEmptyString(principal.tenantId, 'tenantId', 'INVALID_TENANT_ID'),
@@ -234,6 +240,7 @@ export class CloudEventsBridgeService {
 			normalizedKey,
 		);
 		if (existing) {
+			assertBridgeRuleIntegrity(existing);
 			if (existing.payload.requestDigestSha256 !== requestDigestSha256) {
 				throw new CloudEventsBridgeError(
 					409,
@@ -297,6 +304,7 @@ export class CloudEventsBridgeService {
 		});
 
 		if (created.deduplicated) {
+			assertBridgeRuleIntegrity(created.record);
 			if (created.record.payload.requestDigestSha256 !== requestDigestSha256) {
 				throw new CloudEventsBridgeError(
 					409,
@@ -346,6 +354,7 @@ export class CloudEventsBridgeService {
 				`CloudEvents bridge rule not found: ${normalizedId}`,
 			);
 		}
+		assertBridgeRuleIntegrity(record);
 		return record;
 	}
 
@@ -377,6 +386,7 @@ export class CloudEventsBridgeService {
 			);
 		}
 
+		assertBridgeRuleIntegrity(existing);
 		const nextMaxRetries = input.maxRetries ?? existing.payload.maxRetries;
 		const updatedCloudEvent: CloudEventEnvelope<Record<string, unknown>> = buildCloudEventEnvelope({
 			type: R03_F13_EVENT_TYPE,
@@ -527,6 +537,34 @@ export async function createCloudEventsBridgeRule(
 	);
 }
 
+/** Bounds event JSON before hashing/dispatch and disallows dangerous property keys. */
+export function canonicalBridgeEvent(raw:unknown) {
+	let nodes=0,bytes=0;
+	const active=new WeakSet<object>();
+	function visit(value:unknown,depth:number){
+		if(++nodes>20000||depth>32)throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event structure exceeds bounds.');
+		if(typeof value==='string'){bytes+=Buffer.byteLength(value,'utf8');if(bytes>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');return;}
+		if(value===null||typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value)))return;
+		if(!value||typeof value!=='object'||active.has(value))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event must contain finite JSON.');
+		active.add(value);
+		try{
+			if(Array.isArray(value)){for(let n=0;n<value.length;n++){if(!Object.hasOwn(value,n))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Sparse array.');visit(value[n],depth+1);}return;}
+			if(Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null)
+				throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Event must contain plain JSON.');
+			for(const [key,desc] of Object.entries(Object.getOwnPropertyDescriptors(value))){
+				if(['__proto__','constructor','prototype'].includes(key)||!('value' in desc))throw new CloudEventsBridgeError(400,'INVALID_EVENT_DATA','Unsafe event data key.');
+				bytes+=Buffer.byteLength(key,'utf8');if(bytes>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');
+				visit(desc.value,depth+1);
+			}
+		}finally{active.delete(value);}
+	}
+	visit(raw,0);
+	const event=InboundBridgeEventSchema.parse(raw);
+	const canonical=canonicalNrj8nJson(event);
+	if(Buffer.byteLength(canonical,'utf8')>1048576)throw new CloudEventsBridgeError(400,'EVENT_TOO_LARGE','Event exceeds ingress limit.');
+	return {event,canonical,eventDigest:sha256Canonical(canonical)};
+}
+
 /** Tenant-scoped event deduplication, safe filtering and durable workflow-dispatch intent. */
 export async function enqueueCloudEventsBridgeEvent(
 	coordinator: Nrj8nMutationCoordinator,
@@ -535,7 +573,7 @@ export async function enqueueCloudEventsBridgeEvent(
 	rawEvent: unknown,
 	authorizeTarget: TargetAuthorizer,
 ) {
-	const event = InboundBridgeEventSchema.parse(rawEvent);
+	const {event,canonical,eventDigest}=canonicalBridgeEvent(rawEvent);
 	if (event.tenantid !== principal.tenantId) {
 		throw new CloudEventsBridgeError(
 			403,
@@ -543,21 +581,7 @@ export async function enqueueCloudEventsBridgeEvent(
 			'Event tenant does not match the authorized project.',
 		);
 	}
-	let canonical: string;
-	try {
-		canonical = canonicalNrj8nJson(event);
-	} catch {
-		throw new CloudEventsBridgeError(400, 'INVALID_EVENT_DATA', 'Event data must be finite JSON.');
-	}
-	if (Buffer.byteLength(canonical, 'utf8') > 1_048_576) {
-		throw new CloudEventsBridgeError(
-			400,
-			'EVENT_TOO_LARGE',
-			'Event exceeds the 1 MiB ingress limit.',
-		);
-	}
-	const eventKey = sha256Canonical({ ruleId, source: event.source, id: event.id });
-	const eventDigest = sha256Canonical(canonical);
+	const eventKey = sha256Canonical({ruleId,source:event.source,id:event.id});
 	return await coordinator.execute(
 		{
 			tenantId: principal.tenantId,
@@ -576,6 +600,7 @@ export async function enqueueCloudEventsBridgeEvent(
 			if (!record) {
 				throw new CloudEventsBridgeError(404, 'BRIDGE_RULE_NOT_FOUND', 'Bridge rule not found.');
 			}
+			assertBridgeRuleIntegrity(record);
 			if (!(await authorizeTarget(db, principal.tenantId, record.payload.targetWorkflowId))) {
 				throw new CloudEventsBridgeError(
 					403,
@@ -624,6 +649,8 @@ export async function enqueueCloudEventsBridgeEvent(
 					topic: 'nrj8n.cloudevents.bridge.dispatch',
 					payload: {
 						ruleId,
+						actorId:principal.actorId,
+						eventDigest,
 						targetWorkflowId: record.payload.targetWorkflowId,
 						maxRetries: record.payload.maxRetries,
 						deadLetterEnabled: record.payload.deadLetterEnabled,
