@@ -369,7 +369,7 @@ export class DurableExecutionService {
 
 	/** Canonical F01 projection receipt. Verify the real immutable journal and
 	 * its step inventory rather than signing a client-provided completion count. */
-	async projection(p: Principal, id: string) {
+	async projection(p: Principal, id: string, includeReplayEvidence = false) {
 		const row = await this.required(p, id, 'read');
 		if (journalHash(normalizeDurablePlan(row.plan_json)) !== row.plan_digest) throw fail('DURABLE_PLAN_CONFLICT','Persisted plan digest changed.');
 		const chain = await this.journal(p, id);
@@ -401,7 +401,17 @@ export class DurableExecutionService {
 				(event.kind==='step_completed' ? step.state!=='completed' : step.state!=='failed'))
 				throw fail('DURABLE_JOURNAL_CHANGED', 'Journal step receipt inventory mismatch.');
 		}
-		return {runId:row.id,planDigest:row.plan_digest,revision:row.plan_json.revision,sequence:row.sequence,tailHash:row.tail_hash,status:row.status,completedStepIds:order.slice(0,completed.length)};
+		const projection = {runId:row.id,planDigest:row.plan_digest,revision:row.plan_json.revision,sequence:row.sequence,tailHash:row.tail_hash,status:row.status,completedStepIds:order.slice(0,completed.length)};
+		if (!includeReplayEvidence) return projection;
+		if (row.status !== 'completed' || completed.length < 1 || completed.length > 100)
+			throw fail('DURABLE_REPLAY_UNAVAILABLE','Replay requires a complete journal of at most 100 steps.');
+		const checkpoints = order.map((stepId, stepIndex) => {
+			const step = stepRows.find(s => s.step_id === stepId);
+			if (!step || !Hex.safeParse(step.input_digest).success || !Hex.safeParse(step.output_digest).success)
+				throw fail('DURABLE_JOURNAL_CHANGED','Replay checkpoint digest missing.');
+			return {stepIndex, nodeId:stepId, inputDigest:step.input_digest, outputDigest:step.output_digest};
+		});
+		return {...projection, checkpoints};
 	}
 
 	/** Advances exactly one next step. A crash after a provider effect but before

@@ -13,3 +13,6 @@ Set `NRJ8N_F41_AUTHORITY` with journalPrivateKeyEnv, source {base, keys}, runtim
 
 ## Remaining acceptance
 Cross-PR combined F01/F41 integration, actual native runtime adapter and scheduler, 30-day pause/worker outage trial, live external Stripe/email-like provider idempotency and real performance/chaos acceptance remain open. New API fixture covers actual PostgreSQL, authenticated routes, F01 source/journal signatures and a lost effect response with exactly one effect per step. Existing 15-step test covers recovery and pause fixture, not live provider effects.
+
+## F42 replay evidence bridge
+POST `/bridge/replay/journal` uses the same exact run/status request envelope, but a separate per-workflow `replayTokenEnv` and current native read grant. It signs purpose `replay/journal` only for a completed, chain-verified journal of 1–100 checkpoints. Returned checkpoint inventory contains ordered step IDs and canonical input/output digests, not raw prompts, storage refs or outputs. F42 must independently verify this signed inventory against actual R38 trace frames. Existing F01 registration/status wire is unchanged. The actual live R38 trace transport and combined F41/F42 acceptance remain deployment requirements.

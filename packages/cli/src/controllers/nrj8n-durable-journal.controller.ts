@@ -87,4 +87,17 @@ export class Nrj8nDurableJournalController {
 		},a=>a.authenticateRegistration(principal,workflowId,request.revision,token));
 		res.status(200).json(reply);
 	}
+	@Post('/bridge/replay/journal',{skipAuth:true,ipRateLimit:true})
+	async replayEvidence(req:Request,res:Response):Promise<void>{
+		const input=DurableJournalStatusSchema.safeParse(req.body);
+		if(!input.success)throw new BadRequestError('Invalid replay journal request.');
+		const {principal,workflowId,request}=input.data,token=bearer(req);
+		if(request.operationId!==durableJournalRegistrationId(principal,workflowId,request.executionId,request.revision)||request.runId!==durableJournalRunId(principal,workflowId,request.executionId))throw new BadRequestError('Invalid canonical journal identity.');
+		const reply=await this.service(req,res,principal,async(svc,a)=>{
+			const receipt=await svc.projection(principal,request.runId,true);
+			if(receipt.planDigest!==request.planDigest||receipt.revision!==request.revision)throw new ConflictError('Replay journal scope mismatch.');
+			return a.signProjection(principal,workflowId,'replay/journal',request,receipt);
+		},a=>a.authenticateReplay(principal,workflowId,request.revision,token));
+		res.status(200).json(reply);
+	}
 }

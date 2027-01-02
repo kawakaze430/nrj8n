@@ -14,7 +14,7 @@ const Receipt=z.object({tenantId:Ref,workflowId:Ref,executionId:Ref,revision:Dig
 const SourceInput=z.object({inputRef:Ref,inputDigest:Digest,input:z.record(z.string(),z.unknown())}).strict();
 const Input=z.object({inputRef:Ref,inputDigest:Digest}).strict(),Lookup=z.discriminatedUnion('state',[z.object({state:z.literal('found'),receipt:Receipt}).strict(),z.object({state:z.literal('absent')}).strict(),z.object({state:z.literal('unknown')}).strict()]);
 const Decision=z.object({idempotent:z.boolean()}).strict();
-const Config=z.object({journalPrivateKeyEnv:Env,source:z.object({base:Url,keys:z.array(Key).min(1).max(20)}).strict(),runtime:z.object({base:Url,tokenEnv:Env,keys:z.array(Key).min(1).max(20),receiptKeys:z.array(Key).min(1).max(30)}).strict(),bindings:z.array(z.object({tenantId:Ref,workflowId:Ref,revisions:z.array(Digest).min(1).max(100),sourceTokenEnv:Env,registrationTokenEnv:Env,grants:z.array(z.object({actorId:Ref,actions:z.array(z.enum(['start','execute','read'])).min(1).max(3)}).strict()).max(500)}).strict()).max(200)}).strict();
+const Config=z.object({journalPrivateKeyEnv:Env,source:z.object({base:Url,keys:z.array(Key).min(1).max(20)}).strict(),runtime:z.object({base:Url,tokenEnv:Env,keys:z.array(Key).min(1).max(20),receiptKeys:z.array(Key).min(1).max(30)}).strict(),bindings:z.array(z.object({tenantId:Ref,workflowId:Ref,revisions:z.array(Digest).min(1).max(100),sourceTokenEnv:Env,registrationTokenEnv:Env,replayTokenEnv:Env.optional(),grants:z.array(z.object({actorId:Ref,actions:z.array(z.enum(['start','execute','read'])).min(1).max(3)}).strict()).max(500)}).strict()).max(200)}).strict();
 const Wire=z.object({body:z.object({principal:DurableJournalPrincipalSchema,workflowId:Ref,purpose:Ref,requestDigest:Digest,keyId:Digest,expiresAtMs:z.number().int().positive(),result:z.unknown()}).strict(),signature:Sig}).strict();
 const Registration=z.object({executionId:Ref,revision:Digest,planDigest:Digest,operationId:Digest}).strict();
 export const DurableJournalRegistrationSchema=z.object({principal:DurableJournalPrincipalSchema,workflowId:Ref,request:Registration}).strict();
@@ -58,7 +58,11 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 		const b=this.assertRevision(p,w,revision),secret=this.secret(b.registrationTokenEnv);
 		if(!b.grants.some(g=>g.actorId===p.actorId)||!secret||secret.length<32||token.length>8192||!timingSafeEqual(hashSecret(secret),hashSecret(token)))throw denied();
 	}
-	signProjection(p:DurableJournalPrincipal,w:string,purpose:'plan/register'|'run/status',request:unknown,result:unknown){
+	authenticateReplay(p:DurableJournalPrincipal,w:string,revision:string,token:string){
+		const b=this.assertRevision(p,w,revision),secret=b.replayTokenEnv?this.secret(b.replayTokenEnv):undefined;
+		if(!this.grant(p,w,'read')||!secret||! /^[!-~]{32,8192}$/.test(secret)||token.length>8192||!timingSafeEqual(hashSecret(secret),hashSecret(token)))throw denied();
+	}
+	signProjection(p:DurableJournalPrincipal,w:string,purpose:'plan/register'|'run/status'|'replay/journal',request:unknown,result:unknown){
 		const body={principal:p,workflowId:w,purpose,requestDigest:journalHash(request),keyId:this.journalKeyId,expiresAtMs:Date.now()+60000,result};
 		return {body,signature:sign(null,Buffer.from(canonicalNrj8nJson(['nrj8n-f41-journal-v1',body])),this.journalKey).toString('hex')};
 	}
