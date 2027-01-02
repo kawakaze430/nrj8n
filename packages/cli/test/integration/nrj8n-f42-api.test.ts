@@ -1,5 +1,5 @@
 import { createTeamProject, createWorkflow, testDb } from '@n8n/backend-test-utils';
-import { DataSource,SharedWorkflowRepository } from '@n8n/db';
+import { DataSource, SharedWorkflowRepository } from '@n8n/db';
 import { Container } from '@n8n/di';
 import { ErrorReporter, canonicalNrj8nJson, type ReplayFrame } from 'n8n-core';
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
@@ -61,9 +61,17 @@ describe('F42 authenticated deterministic replay of 50 journal-backed frames', (
 				executionId +
 				'/snapshots',
 			agent = server.authAgentFor(member, { noRest: true });
-		expect(await Container.get(SharedWorkflowRepository).existsBy({projectId:project.id,workflowId:workflow.id})).toBe(true);
-		const unconfigured=await agent.post(root).set('Idempotency-Key','unconfigured').send({});
-		expect(unconfigured.status,JSON.stringify({root,body:unconfigured.body,text:unconfigured.text?.slice(0,500)})).toBe(503);
+		expect(
+			await Container.get(SharedWorkflowRepository).existsBy({
+				projectId: project.id,
+				workflowId: workflow.id,
+			}),
+		).toBe(true);
+		const unconfigured = await agent.post(root).set('Idempotency-Key', 'unconfigured').send({});
+		expect(
+			unconfigured.status,
+			JSON.stringify({ root, body: unconfigured.body, text: unconfigured.text?.slice(0, 500) }),
+		).toBe(503);
 		if (Container.get(DataSource).options.type !== 'postgres') return;
 		const journal = generateKeyPairSync('ed25519'),
 			traceSigner = generateKeyPairSync('ed25519');
