@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { CachedReplayCursor,sealReplayValue,openReplayValue,type ReplayFrame } from '../../../prod-batch-9/features/r03-f42-cached-replay';
+import {
+	CachedReplayCursor,
+	sealReplayValue,
+	openReplayValue,
+	type ReplayFrame,
+} from '../../../prod-batch-9/features/r03-f42-cached-replay';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -39,16 +44,33 @@ describe('R03-F42 (llm-replay) isolated branch verification', () => {
 	});
 });
 
-describe('F42 cache-only replay protocol',()=>{
-	it('authenticates stored frames and does not advance or call a provider after divergence',()=>{
-		const key=randomBytes(32),frame:ReplayFrame={stepIndex:0,nodeId:'node',kind:'llm',providerId:'model',request:{prompt:'private'},response:{text:'cached'}};
-		const scope=['frame','tenant','snapshot','execution',0],sealed=sealReplayValue(frame,key,scope);
+describe('F42 cache-only replay protocol', () => {
+	it('authenticates stored frames and does not advance or call a provider after divergence', () => {
+		const key = randomBytes(32),
+			frame: ReplayFrame = {
+				stepIndex: 0,
+				nodeId: 'node',
+				kind: 'llm',
+				providerId: 'model',
+				request: { prompt: 'private' },
+				response: { text: 'cached' },
+			};
+		const scope = ['frame', 'tenant', 'snapshot', 'execution', 0],
+			sealed = sealReplayValue(frame, key, scope);
 		expect(JSON.stringify(sealed)).not.toContain('private');
-		expect(openReplayValue(sealed,key,scope)).toEqual(frame);
-		expect(()=>openReplayValue(sealed,key,['frame','other','snapshot','execution',0])).toThrow();
-		const cursor=new CachedReplayCursor([frame],0,null);
-		expect(()=>cursor.consume({...frame,request:{prompt:'different'}})).toThrow('live calls forbidden');
+		expect(openReplayValue(sealed, key, scope)).toEqual(frame);
+		expect(() =>
+			openReplayValue(sealed, key, ['frame', 'other', 'snapshot', 'execution', 0]),
+		).toThrow();
+		const cursor = new CachedReplayCursor([frame], 0, null);
+		expect(() => cursor.consume({ ...frame, request: { prompt: 'different' } })).toThrow(
+			'live calls forbidden',
+		);
 		expect(cursor.consume(frame)).toEqual(frame.response);
-		expect(cursor.metrics()).toMatchObject({cachedReads:1,rejectedInvocations:1,complete:true});
+		expect(cursor.metrics()).toMatchObject({
+			cachedReads: 1,
+			rejectedInvocations: 1,
+			complete: true,
+		});
 	});
 });

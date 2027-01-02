@@ -1,8 +1,10 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nCachedReplay1796655486742 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const snapshots=escape.tableName('nrj8n_cached_replay_f42'),frames=escape.tableName('nrj8n_cached_replay_frames_f42'),forks=escape.tableName('nrj8n_cached_replay_forks_f42');
+	async up({ escape, runQuery }: MigrationContext) {
+		const snapshots = escape.tableName('nrj8n_cached_replay_f42'),
+			frames = escape.tableName('nrj8n_cached_replay_frames_f42'),
+			forks = escape.tableName('nrj8n_cached_replay_forks_f42');
 		await runQuery(`CREATE TABLE ${snapshots}(
 			id UUID PRIMARY KEY,tenant_id TEXT NOT NULL,execution_id TEXT NOT NULL,workflow_revision TEXT NOT NULL,
 			journal_digest CHAR(64) NOT NULL CHECK(journal_digest~'^[a-f0-9]{64}$'),key_id TEXT NOT NULL,
@@ -24,7 +26,8 @@ export class CreateNrj8nCachedReplay1796655486742 implements ReversibleMigration
 			CHECK(patch_json IS NULL OR (patch_json->>'nonceHex'~'^[a-f0-9]{24}$' AND patch_json->>'tagHex'~'^[a-f0-9]{32}$'
 				AND patch_json->>'ciphertextHex'~'^([a-f0-9]{2})+$' AND length(patch_json->>'ciphertextHex')<=131072) IS TRUE)
 		)`);
-		const snapshotGuard=escape.functionName('nrj8n_f42_snapshot_guard'),immutable=escape.functionName('nrj8n_f42_immutable');
+		const snapshotGuard = escape.functionName('nrj8n_f42_snapshot_guard'),
+			immutable = escape.functionName('nrj8n_f42_immutable');
 		await runQuery(`CREATE FUNCTION ${snapshotGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Replay snapshots are immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.execution_id,NEW.workflow_revision,NEW.journal_digest,NEW.key_id,NEW.trace_digest,NEW.frame_count) IS DISTINCT FROM
@@ -33,15 +36,30 @@ export class CreateNrj8nCachedReplay1796655486742 implements ReversibleMigration
 				THEN RAISE EXCEPTION 'Invalid replay fork transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f42_snapshot_transition')} BEFORE UPDATE OR DELETE ON ${snapshots} FOR EACH ROW EXECUTE FUNCTION ${snapshotGuard}()`);
-		await runQuery(`CREATE FUNCTION ${immutable}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Replay frame and fork history is immutable'; END; $$`);
-		for(const [table,name] of [[frames,'frame'],[forks,'fork']])await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f42_'+name+'_immutable')} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${immutable}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f42_snapshot_transition')} BEFORE UPDATE OR DELETE ON ${snapshots} FOR EACH ROW EXECUTE FUNCTION ${snapshotGuard}()`,
+		);
+		await runQuery(
+			`CREATE FUNCTION ${immutable}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Replay frame and fork history is immutable'; END; $$`,
+		);
+		for (const [table, name] of [
+			[frames, 'frame'],
+			[forks, 'fork'],
+		])
+			await runQuery(
+				`CREATE TRIGGER ${escape.triggerName('nrj8n_f42_' + name + '_immutable')} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${immutable}()`,
+			);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const snapshots=escape.tableName('nrj8n_cached_replay_f42'),frames=escape.tableName('nrj8n_cached_replay_frames_f42'),forks=escape.tableName('nrj8n_cached_replay_forks_f42');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${snapshots}) OR EXISTS(SELECT 1 FROM ${frames}) OR EXISTS(SELECT 1 FROM ${forks}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Replay rollback blocked: preserve encrypted journal and fork evidence.');
-		for(const t of [forks,frames,snapshots])await runQuery(`DROP TABLE ${t}`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const snapshots = escape.tableName('nrj8n_cached_replay_f42'),
+			frames = escape.tableName('nrj8n_cached_replay_frames_f42'),
+			forks = escape.tableName('nrj8n_cached_replay_forks_f42');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${snapshots}) OR EXISTS(SELECT 1 FROM ${frames}) OR EXISTS(SELECT 1 FROM ${forks}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Replay rollback blocked: preserve encrypted journal and fork evidence.');
+		for (const t of [forks, frames, snapshots]) await runQuery(`DROP TABLE ${t}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f42_immutable')}()`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f42_snapshot_guard')}()`);
 	}
