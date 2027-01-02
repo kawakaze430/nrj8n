@@ -179,6 +179,7 @@ export class Server extends AbstractServer {
 		// Keep standalone SQLite boot independent of the NRJ8N schema.
 		if (this.dbConnection.options.type === 'postgres') {
 			await import('@/controllers/nrj8n-foundation.controller.js');
+			await import('@/controllers/nrj8n-durable-dag.controller.js');
 			await import('@/controllers/nrj8n-hitl-approval.controller.js');
 		}
 
