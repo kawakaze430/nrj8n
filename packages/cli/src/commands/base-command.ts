@@ -141,6 +141,9 @@ export abstract class BaseCommand<F = never> {
 			Container.get(LockService).setProvider(Container.get(RedisLockService));
 		}
 
+		if (!this.needsDb && process.env.NRJ8N_F58_REDIS_POLICY)
+			throw Error('F58 requires the PostgreSQL authority in this execution process.');
+
 		if (this.needsDb) {
 			await this.dbConnection
 				.init()
@@ -148,6 +151,13 @@ export abstract class BaseCommand<F = never> {
 					async (error: Error) =>
 						await this.exitWithCrash('There was an error initializing DB', error),
 				);
+
+			if (process.env.NRJ8N_F58_REDIS_POLICY) {
+				const { Nrj8nRedisGovernorBootstrap } = await import(
+					'@/scaling/nrj8n-redis-governor-bootstrap.js'
+				);
+				Container.get(Nrj8nRedisGovernorBootstrap).prepare();
+			}
 
 			// This needs to happen after DB.init() or otherwise DB Connection is not
 			// available via the dependency Container that services depend on.
@@ -183,6 +193,12 @@ export abstract class BaseCommand<F = never> {
 			// anything encrypts or decrypts. This must run for every entrypoint —
 			// servers and one-off commands — since the cipher has no fallback path.
 			await Container.get(EncryptionBootstrapService).run();
+			if (process.env.NRJ8N_F58_REDIS_POLICY) {
+				const { Nrj8nRedisGovernorBootstrap } = await import(
+					'@/scaling/nrj8n-redis-governor-bootstrap.js'
+				);
+				await Container.get(Nrj8nRedisGovernorBootstrap).start();
+			}
 		}
 
 		if (process.env.EXECUTIONS_PROCESS === 'own') process.exit(-1);

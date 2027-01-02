@@ -53,3 +53,25 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	activateRedisQuotaMode,
+	RateGovernorService,
+	type GovernorAuthorizer,
+	type QuotaBindingProvider,
+	type GovernorReceiptProvider,
+	type GlobalQuotaPolicy,
+	type GovernorReceipt,
+} from './prod-batch-12/features/r03-f58-rate-governor';
+
+export {
+	RedisRuntimeQuotaGovernor,
+	redisQuotaEpochKey,
+	redisQuotaEpochValue,
+	redisQuotaConfigKey,
+	redisQuotaConfigValue,
+	redisQuotaReceiptCountKey,
+	type RedisQuotaEval,
+} from './prod-batch-12/features/r03-f58-redis-governor';
+
+export { projectRedisQuotaReceipts } from './prod-batch-12/features/r03-f58-runtime-audit';

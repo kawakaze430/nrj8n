@@ -113,6 +113,8 @@ export function buildDispatcher(
 	options: BuildDispatcherOptions = {},
 ): Dispatcher {
 	let dispatcher = buildDispatcherFromProxy(proxy, ssrf, options?.timeouts);
+	// Innermost: native SSRF and caller authorization run before quota acquisition.
+	dispatcher = dispatcher.compose(createOutboundQuotaInterceptor());
 	if (options?.authorize) {
 		dispatcher = dispatcher.compose(createAuthorizationInterceptor(options?.authorize));
 	}
@@ -243,9 +245,34 @@ function lazyValue<T>(factory: () => T): () => T {
  * not a protocol-relative URL, so the authority always comes from `opts.origin`, whose own
  * re-parse keeps any userinfo out of the URL we hand to the caller.
  */
-function resolveTargetUrl(opts: Dispatcher.DispatchOptions): URL {
+export function resolveTargetUrl(opts: Dispatcher.DispatchOptions): URL {
 	if (!opts.origin || !opts.path.startsWith('/')) return new URL(opts.path);
 	return new URL(new URL(opts.origin).origin + opts.path);
+}
+
+/** Process-local structural hook. The pure transport subpath has no runtime
+ * import of quota policy, AsyncLocalStorage or streams. Native bootstrap installs
+ * the actual policy through the full backend-network entry point. Look up the
+ * current hook on every hop so prebuilt SDK dispatchers are never missed. */
+export const outboundQuotaDispatchBridgeKey = Symbol.for('nrj8n.f58.transport-policy.v1');
+export function createOutboundQuotaInterceptor(): Dispatcher.DispatcherComposeInterceptor {
+	return (dispatch) => (opts, handler) => {
+		const registry = globalThis as unknown as Partial<
+			Record<symbol, Dispatcher.DispatcherComposeInterceptor>
+		>;
+		const bridge = registry[outboundQuotaDispatchBridgeKey];
+		if (bridge === undefined) return dispatch(opts, handler);
+		if (typeof bridge !== 'function') {
+			failDispatch(handler, Error('Invalid native outbound quota bridge.'));
+			return true;
+		}
+		try {
+			return bridge(dispatch)(opts, handler);
+		} catch (error) {
+			failDispatch(handler, ensureError(error));
+			return true;
+		}
+	};
 }
 
 /**
@@ -326,7 +353,7 @@ interface FailableDispatchHandler {
  * Coerces an unknown throw into an `Error`. Kept local so the pure transport core
  * (`@n8n/backend-network/transport`) has no runtime dependency beyond `undici`.
  */
-function ensureError(error: unknown): Error {
+export function ensureError(error: unknown): Error {
 	return error instanceof Error
 		? error
 		: new Error('Error that was not an instance of Error was thrown', { cause: error });
@@ -337,7 +364,7 @@ function ensureError(error: unknown): Error {
  * Mirrors undici's own interceptors (e.g. the DNS interceptor),
  * which pass a `null` controller when erroring before a request reaches the socket.
  */
-function failDispatch(handler: FailableDispatchHandler, error: Error): void {
+export function failDispatch(handler: FailableDispatchHandler, error: Error): void {
 	if (handler.onResponseError) {
 		handler.onResponseError(null, error);
 	} else {

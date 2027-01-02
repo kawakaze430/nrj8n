@@ -1,4 +1,4 @@
-import { OutboundHttp } from '@n8n/backend-network';
+import { OutboundHttp, withOutboundQuotaCredential } from '@n8n/backend-network';
 import { Container } from '@n8n/di';
 import type {
 	IAllExecuteFunctions,
@@ -70,6 +70,8 @@ export const getRequestHelperFunctions = (
 
 	// Eval LLM mock handler: extract once for use in direct helpers below
 	const evalLlmMock = additionalData.evalLlmMockHandler;
+	const quotaRef = (type: unknown, override?: unknown) =>
+		typeof type === 'string' && !override ? node.credentials?.[type]?.id : undefined;
 
 	return {
 		getTraceHeaders: () => getTraceHeaders(additionalData, node),
@@ -100,16 +102,20 @@ export const getRequestHelperFunctions = (
 			sanitizedRequest,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any[]> {
-			return await requestWithAuthenticationPaginated.call(
-				this,
-				toLegacyRequestOptions(requestOptions),
-				itemIndex,
-				paginationOptions,
-				getResolvedValue,
-				node,
-				credentialsType,
-				additionalCredentialOptions,
-				sanitizedRequest,
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType, additionalCredentialOptions?.credentialsDecrypted),
+				async () =>
+					await requestWithAuthenticationPaginated.call(
+						this,
+						toLegacyRequestOptions(requestOptions),
+						itemIndex,
+						paginationOptions,
+						getResolvedValue,
+						node,
+						credentialsType,
+						additionalCredentialOptions,
+						sanitizedRequest,
+					),
 			);
 		},
 		async httpRequestWithAuthentication(
@@ -119,14 +125,18 @@ export const getRequestHelperFunctions = (
 			additionalCredentialOptions,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any> {
-			return await httpRequestWithAuthentication.call(
-				this,
-				credentialsType,
-				requestOptions,
-				workflow,
-				node,
-				additionalData,
-				additionalCredentialOptions,
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType, additionalCredentialOptions?.credentialsDecrypted),
+				async () =>
+					await httpRequestWithAuthentication.call(
+						this,
+						credentialsType,
+						requestOptions,
+						workflow,
+						node,
+						additionalData,
+						additionalCredentialOptions,
+					),
 			);
 		},
 		async refreshOAuth2Token(
@@ -134,12 +144,10 @@ export const getRequestHelperFunctions = (
 			credentialsType: string,
 			oAuth2Options?: IOAuth2Options,
 		) {
-			return await refreshOAuth2Token.call(
-				this,
-				credentialsType,
-				node,
-				additionalData,
-				oAuth2Options,
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType),
+				async () =>
+					await refreshOAuth2Token.call(this, credentialsType, node, additionalData, oAuth2Options),
 			);
 		},
 
@@ -174,16 +182,20 @@ export const getRequestHelperFunctions = (
 			itemIndex,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any> {
-			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestWithAuthentication.call(
-				this,
-				credentialsType,
-				requestOptions,
-				workflow,
-				node,
-				additionalData,
-				additionalCredentialOptions,
-				itemIndex,
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType, additionalCredentialOptions?.credentialsDecrypted),
+				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
+					await requestWithAuthentication.call(
+						this,
+						credentialsType,
+						requestOptions,
+						workflow,
+						node,
+						additionalData,
+						additionalCredentialOptions,
+						itemIndex,
+					),
 			);
 		},
 
@@ -205,8 +217,12 @@ export const getRequestHelperFunctions = (
 				);
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
-			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestOAuth1.call(this, credentialsType, requestOptions);
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType),
+				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
+					await requestOAuth1.call(this, credentialsType, requestOptions),
+			);
 		},
 
 		// oxlint-disable-next-line typescript/no-deprecated -- Keep this helper for existing node implementations.
@@ -228,14 +244,18 @@ export const getRequestHelperFunctions = (
 				);
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
-			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestOAuth2.call(
-				this,
-				credentialsType,
-				requestOptions,
-				node,
-				additionalData,
-				oAuth2Options,
+			return await withOutboundQuotaCredential(
+				quotaRef(credentialsType),
+				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
+					await requestOAuth2.call(
+						this,
+						credentialsType,
+						requestOptions,
+						node,
+						additionalData,
+						oAuth2Options,
+					),
 			);
 		},
 	};
