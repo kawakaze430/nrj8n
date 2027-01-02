@@ -102,8 +102,13 @@ describe('F15 hermetic authenticated API contract and scoped load regression', (
 		expect(samples).toHaveLength(50);
 		expect(Number.isFinite(p95)).toBe(true);
 		expect(p95).toBeLessThan(5000);
-		const evidenceDir=process.env.NRJ8N_F15_EVIDENCE_DIR;
-		if(evidenceDir)writeFileSync(join(evidenceDir,'host-load.json'),JSON.stringify({schemaVersion:1,denials,samples}),{flag:'wx'});
+		const evidenceDir = process.env.NRJ8N_F15_EVIDENCE_DIR;
+		if (evidenceDir)
+			writeFileSync(
+				join(evidenceDir, 'host-load.json'),
+				JSON.stringify({ schemaVersion: 1, denials, samples }),
+				{ flag: 'wx' },
+			);
 		console.log(
 			'F15 hermetic API load fixture: 50 requests, concurrency 10, p95=' +
 				p95.toFixed(2) +
