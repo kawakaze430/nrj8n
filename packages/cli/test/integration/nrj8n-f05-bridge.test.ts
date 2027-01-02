@@ -59,5 +59,11 @@ describe('Native canonical F05–F53 bridge against real PostgreSQL',()=>{
 		deployReviewAllowed=false;expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'retrying'}});expect(deploys).toBe(1);
 		await sleep(5200);deployReviewAllowed=true;expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'applied'}});expect(deploys).toBe(2);
 		expect((await bridge.list(owner,scope)).production).toMatchObject({activeDigest:imported.body.revisionDigest,pendingPromotionId:null});
+		const rollbackReview:F05Review={...review,artifactDigest:digest('reviewed-rollback-artifact'),headCommit:'3'.repeat(40),observedAtMs:Date.now()};
+		const rollback={principal:owner,scope,request:{operationRef:'f05-rollback:'+digest('rollback'),revisionId:v1.revisionId,revisionDigest:v1.revisionDigest,expectedActiveDigest:imported.body.revisionDigest,reviewDigest:f05ReviewDecisionDigest(rollbackReview),review:rollbackReview}};
+		reviewAllowed=false;await expect(bridge.rollbackQueue(rollback)).rejects.toMatchObject({code:'GITOPS_BRIDGE_DENIED'});reviewAllowed=true;
+		const rollbackReceipt=await bridge.rollbackQueue(rollback);check('f05-reviewed-rollback-v1',rollbackReceipt);
+		expect(rollbackReceipt.body.status).toBe('queued');expect(await bridge.dispatch(worker)).toMatchObject({result:{status:'applied',activeDigest:v1.revisionDigest}});
+		expect(deploys).toBe(3);expect((await bridge.list(owner,scope)).production.activeDigest).toBe(v1.revisionDigest);
 	},60000);
 });

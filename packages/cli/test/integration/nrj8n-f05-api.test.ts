@@ -26,15 +26,23 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire',(
 		const publicRecord=(k:typeof revision.publicKey)=>({keyId:publicKeyId(k),pem:k.export({format:'pem',type:'spki'}).toString(),expiresAtMs:Date.now()+3600000});
 		const profile={repository:'team/workflows',artifactPath:'workflows/flow.yaml',requesterProviderId:1,allowedReviewerIds:[2,3],minimumApprovals:2,requiredChecks:[{name:'NRJ8N Ephemeral Workflow Preview',appId:10}]};
 		process.env.F05_TEST_REVISION_KEY=revision.privateKey.export({format:'pem',type:'pkcs8'}).toString();process.env.F05_TEST_BRIDGE_KEY=bridge.privateKey.export({format:'pem',type:'pkcs8'}).toString();process.env.F05_TEST_ENCRYPTION_KEY='ab'.repeat(32);process.env.F05_TEST_BRIDGE_TOKEN='bridge-test-token-'.repeat(3);process.env.F05_TEST_POLICY_TOKEN='policy-fixture-token';
-		process.env.NRJ8N_F05_AUTHORITY=JSON.stringify({revisionPrivateKeyEnv:'F05_TEST_REVISION_KEY',bridgePrivateKeyEnv:'F05_TEST_BRIDGE_KEY',encryptionKeyEnv:'F05_TEST_ENCRYPTION_KEY',revisionKeys:[publicRecord(revision.publicKey)],policy:{base:'https://policy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(policy.publicKey)]},deploy:{base:'https://deploy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(deploy.publicKey)]},bindings:[{tenantId:project.id,workspaceId:project.id,workflowId:workflow.id,bridgeTokenEnv:'F05_TEST_BRIDGE_TOKEN',profile,grants:[{actorId:member.id,actions:['create','read','export','import','promote','rollback','review'],environments:['staging','production']}]}]});
+		const actions=['create','read','export','import','promote','rollback','review'];
+		const config=()=>JSON.stringify({revisionPrivateKeyEnv:'F05_TEST_REVISION_KEY',bridgePrivateKeyEnv:'F05_TEST_BRIDGE_KEY',encryptionKeyEnv:'F05_TEST_ENCRYPTION_KEY',revisionKeys:[publicRecord(revision.publicKey)],policy:{base:'https://policy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(policy.publicKey)]},deploy:{base:'https://deploy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(deploy.publicKey)]},bindings:[{tenantId:project.id,workspaceId:project.id,workflowId:workflow.id,bridgeTokenEnv:'F05_TEST_BRIDGE_TOKEN',profile,grants:[{actorId:member.id,actions,environments:['staging','production']}]}]});
+		process.env.NRJ8N_F05_AUTHORITY=config();
+		let deployments=0;
 		vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
-			const u=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url);expect(u.origin).toBe('https://policy.example.test');expect(init?.redirect).toBe('error');if(typeof init?.body!=='string')throw Error('Expected policy JSON request.');
-			const req=JSON.parse(init.body) as {principal:unknown;scope:unknown;request:{contentDigest:string}},purpose=u.pathname.slice(1);let result:unknown;
+			const u=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url);expect(['https://policy.example.test','https://deploy.example.test']).toContain(u.origin);expect(init?.redirect).toBe('error');if(typeof init?.body!=='string')throw Error('Expected policy JSON request.');
+			const req=JSON.parse(init.body) as {principal:unknown;scope:unknown;request:{contentDigest:string;operationId:string;promotionId:string;revisionDigest:string;environment:string;action:string;expectedActiveDigest:string|null}},purpose=u.pathname.slice(1);let result:unknown;
 			if(purpose==='workflow/verify')result={contentDigest:req.request.contentDigest,checks:[{name:'schema',passed:true,artifactDigest:'a'.repeat(64)},{name:'lint',passed:true,artifactDigest:'b'.repeat(64)},{name:'security',passed:true,artifactDigest:'c'.repeat(64)}]};
 			else if(purpose==='workflow/export-authorize')result={allowed:true};
+			else if(purpose==='workflow/apply-cas'){
+				expect(u.origin).toBe('https://deploy.example.test');expect(req.request.environment).toBe('staging');expect(req.request.action).toBe('promote');expect(req.request.expectedActiveDigest).toBeNull();deployments++;
+				result={operationId:req.request.operationId,promotionId:req.request.promotionId,revisionDigest:req.request.revisionDigest,environment:req.request.environment,applied:true,receiptId:'native-deployment-fixture'};
+			}
 			else throw Error('Unexpected native policy request '+purpose);
-			const body={service:'policy',principal:req.principal,scope:req.scope,purpose,requestDigest:digest(req.request),keyId:publicKeyId(policy.publicKey),expiresAtMs:Date.now()+60000,result};
-			const signature=sign(null,Buffer.from(canonical(['nrj8n-f05-native-v1',body])),policy.privateKey).toString('hex');return await Promise.resolve(new Response(JSON.stringify({body,signature})));
+			const service=u.origin==='https://deploy.example.test'?'deploy':'policy',signer=service==='deploy'?deploy:policy;
+			const body={service,principal:req.principal,scope:req.scope,purpose,requestDigest:digest(req.request),keyId:publicKeyId(signer.publicKey),expiresAtMs:Date.now()+60000,result};
+			const signature=sign(null,Buffer.from(canonical(['nrj8n-f05-native-v1',body])),signer.privateKey).toString('hex');return await Promise.resolve(new Response(JSON.stringify({body,signature})));
 		});
 		const reported=vi.spyOn(Container.get(ErrorReporter),'error');
 		const diagnostic=(body:unknown)=>JSON.stringify({body,errors:reported.mock.calls.map(([error])=>error instanceof Error?error.stack:String(error))});
@@ -49,5 +57,11 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire',(
 		const staged=await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest:null});expect(staged.status).toBe(200);
 		const promotionId=staged.body.data.result.promotionId as string,progress=await agent.get(path+'/promotions/'+promotionId);expect(progress.body.data.status).toBe('queued');
 		const stream=await agent.get(path+'/promotions/'+promotionId+'/events').set('Accept','text/event-stream');expect(stream.status).toBe(200);expect(stream.text).toContain('event: gitops-promotion');
+		const workerPath=root+'workers/'+project.id+'/dispatch';
+		expect((await agent.post(workerPath).send({})).status).toBe(403);
+		actions.push('deploy');process.env.NRJ8N_F05_AUTHORITY=config();
+		const dispatch=await agent.post(workerPath).send({});expect(dispatch.status,diagnostic(dispatch.body)).toBe(200);expect(dispatch.body.data.result).toMatchObject({status:'applied',activeDigest:v.revisionDigest});expect(deployments).toBe(1);
+		expect((await agent.get(path+'/promotions/'+promotionId)).body.data.status).toBe('applied');
+		expect((await agent.post(path+'/revisions/'+v.revisionId+'/rollback').set('Idempotency-Key','unsafe').send({revisionDigest:v.revisionDigest,expectedActiveDigest:null})).status).toBe(400);
 	},60000);
 });

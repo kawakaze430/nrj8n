@@ -54,6 +54,18 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority{
 	async authorize(p:GitOpsPrincipal,s:F05BridgeScope,action:F05NativeAction,environment?:GitOpsEnvironment){
 		const b=this.binding(p,s),grant=b?.grants.find(g=>g.actorId===p.actorId);return !!grant&&grant.actions.includes(action)&&(environment===undefined||grant.environments.includes(environment))&&await this.nativeAuthorize(p,s,action,environment);
 	}
+	async canDispatchTenant(p:GitOpsPrincipal){
+		for(const b of this.config.bindings){
+			if(b.tenantId!==p.tenantId||b.workspaceId!==p.tenantId)continue;
+			const grant=b.grants.find(g=>g.actorId===p.actorId&&g.actions.includes('deploy')&&g.actions.includes('read'));
+			if(!grant)continue;
+			for(const env of grant.environments){
+				const scope={workspaceId:b.workspaceId,workflowId:b.workflowId};
+				if(await this.nativeAuthorize(p,scope,'deploy',env)&&await this.nativeAuthorize(p,scope,'read',env))return true;
+			}
+		}
+		return false;
+	}
 	async profile(p:GitOpsPrincipal,s:F05BridgeScope){const b=this.binding(p,s);return await Promise.resolve(b?.grants.some(g=>g.actorId===p.actorId)?b.profile:null);}
 	private resolveRevisionKeySync(id:string){return this.config.revisionKeys.some(k=>k.keyId===id&&k.expiresAtMs>Date.now())?this.revisions.get(id)??null:null;}
 	resolveRevisionKey=async(id:string)=>await Promise.resolve(this.resolveRevisionKeySync(id));

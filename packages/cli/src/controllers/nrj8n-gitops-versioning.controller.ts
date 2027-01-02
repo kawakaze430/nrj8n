@@ -4,6 +4,7 @@ import {Get,Post,Param,ProjectScope,RootLevelController} from '@n8n/decorators';
 import {BadRequestError,ConflictError,ForbiddenError,NotFoundError,ServiceUnavailableError,TooManyRequestsError} from '@n8n/errors';
 import type {Request,Response} from 'express';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {ConfiguredF05NativeAuthority,NativeF05BridgeService,F05BridgeReadSchema,F05BridgeExportSchema,F05BridgePromotionSchema,F05BridgeImportSchema,CreateGitOpsVersionSchema,UpdateGitOpsVersionSchema,GitOpsVersioningError,Nrj8nIdempotencyConflict,Nrj8nMutationCoordinator,PostgresTenantRateLimiter,createNrj8nQueryExecutor,SPOOFABLE_IDENTITY_HEADERS,type F05BridgeScope,type F05NativeAction,type GitOpsPrincipal,type GitOpsEnvironment} from 'n8n-core';
 import {userHasScopes} from '@/permissions.ee/check-access';
@@ -61,6 +62,17 @@ export class Nrj8nGitOpsVersioningController{
 		// normal host {data: ...} wrapper. The controller owns the response.
 		res.status(200).json(result);
 	}
+	@Post('/workers/:projectId/dispatch')
+	@ProjectScope('project:update')
+	async dispatch(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string):Promise<unknown>{
+		rejectSpoofed(req);const p={tenantId:projectId,actorId:req.user.id};
+		return await this.service(res,async(svc,authority,db)=>{
+			if(!await authority.canDispatchTenant(p))throw new ForbiddenError('Scoped native GitOps deployment worker grant required.');
+			const limit=await new PostgresTenantRateLimiter(db,{capacity:60,refillPerSecond:1}).consume(projectId,'f05:worker:'+p.actorId);
+			if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('GitOps deployment worker rate exceeded.');}
+			return await svc.dispatch(p);
+		});
+	}
 	@Post('/bridge/revision/read',{skipAuth:true,ipRateLimit:true})
 	async bridgeRead(req:Request,res:Response):Promise<void>{const i=F05BridgeReadSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical revision read.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.revisionRead(i.data));}
 	@Post('/bridge/export/authorize',{skipAuth:true,ipRateLimit:true})
@@ -86,6 +98,16 @@ export class Nrj8nGitOpsVersioningController{
 	async stage(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const i=UpdateGitOpsVersionSchema.safeParse(req.body);if(!i.success||i.data.targetEnvironment!=='staging')throw new BadRequestError('Production activation requires the canonical reviewed F53 bridge.');
 		const key=requestKey(req);return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.stage(p,s,id,key,i.data));
+	}
+	@Post('/:projectId/:workflowId/revisions/:id/rollback')
+	@ProjectScope('project:update')
+	async reviewedRollback(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
+		const input=F05BridgePromotionSchema.shape.request.omit({operationRef:true,revisionId:true}).safeParse(req.body);
+		if(!input.success)throw new BadRequestError('Independent reviewed rollback evidence is required.');
+		const key=requestKey(req);return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>{
+			const operationRef='f05-rollback:'+createHash('sha256').update(JSON.stringify([p.tenantId,p.actorId,s.workflowId,key])).digest('hex');
+			return await svc.rollbackQueue({principal:p,scope:s,request:{...input.data,operationRef,revisionId:id}});
+		});
 	}
 	@Get('/:projectId/:workflowId/promotions/:id')
 	@ProjectScope('project:read')
