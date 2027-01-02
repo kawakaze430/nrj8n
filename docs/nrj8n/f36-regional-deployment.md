@@ -1,0 +1,19 @@
+# R03-F36 — native regional directory
+Specification: issue #1, Feature 36. This branch provides a PostgreSQL-backed regional control-plane adapter and an authenticated native host endpoint. It does **not** provision cloud regions, DNS, a cross-region database, private signing infrastructure, or prove the global p95 <80 ms SLA.
+
+## Deployment boundary
+Set `NRJ8N_REGIONAL_PROFILES` on the server, not in a request. The config is limited to 256 KiB and accepts only the strict schema in `r03-f36-configured-authority.ts`. Each configured directory is bound to a native n8n project ID as both tenant and workspace. Each epoch profile identifies approved regions, opaque endpoint references, residency restrictions, home region and conflict policy. Explicit actor grants name the directory, action and allowed edge or resource references. Public keys are Ed25519 SPKI PEMs, scoped by region/purpose/key ID (health also scoped by edge), and expire at a deployment-specified time. Never publish private keys in configuration.
+
+The host endpoint is `/api/v2/nrj8n/active-active-multi-region-geo-replication/:projectId/:directoryId`. It uses native project authentication and scopes; spoofed identity headers are rejected. GET reads the current directory. POST accepts exactly one of create, advance-epoch, observe, route-read, route-write, local-metadata, replicate-metadata or read-metadata. Mutations require an idempotency key. Missing config, no approved directory, no fresh evidence, or missing home lease does not silently authorize a route.
+
+## Actual evidence
+* An authenticated, approved regional probe signs 20–200 actual edge TTFB observations with its exact epoch/edge/endpoint binding. The service verifies signature, clock freshness, replication lag and calculates nearest-rank p95. A selected route is evidence for that edge, not global SLA. Invalid, revoked, stale, lagged and unhealthy observations cannot route. A healthy permitted alternative is explicit degraded mode; if none exists, reads fail closed.
+* Writes to a home region require a current signed fencing lease, a verified healthy home and exact topology digest. Metadata-only non-home writes are allowed only with explicit multiwriter policy, resource grant, verified regional key and fresh health. The execution host must still enforce the current epoch and lease on actual database writes.
+* Metadata is signed, opaque, append-only and tenant/resource scoped. The maximal causal frontier is persisted transactionally, concurrent versions retained, tombstones preserved, and the deterministic winner calculated under the configured policy. Historical sequence equivocation is rejected. Replication intake is restricted to explicitly granted native replica workers. A durable CloudEvents outbox and usage audit accompany mutations.
+* Epoch changes are immutable revisions. A populated directory cannot be advanced while native migration/restore has not been implemented; existing metadata never silently disappears. Rollback refuses to delete occupied evidence tables.
+
+## Verification
+CI runs the actual PostgreSQL migration, host authenticated endpoint, tenant isolation, strict request, signed measurement, stale/lagged/failed fallback, home fencing, idempotency, concurrent ingestion, causal convergence and immutable evidence fixtures in `nrj8n-f36.test.ts` and `nrj8n-f36-api.test.ts`.
+
+## Still required for production deployment
+Deploy and verify Geo-DNS/health agents and independently managed Ed25519 keys, a native cross-region transport and replica acceptance/lease enforcement at the data plane, a safe occupied-epoch migration protocol, multi-region fault drills with actual application transactions, and representative global latency/load measurements. The existing n8n runtime must use the selected route and verify its epoch/fence on durable execution. Do not count synthetic test observations as production SLA evidence.

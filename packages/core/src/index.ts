@@ -53,3 +53,34 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	GeoReplicationService,
+	GeoReplicationError,
+	CreateGeoReplicationSchema,
+	UpdateGeoReplicationSchema,
+	SignedRegionalVersionSchema,
+	type RegionalAuthority,
+	type RegionalAction,
+	type SignedRegionalVersion,
+} from './prod-batch-8/features/r03-f36-geo-replication';
+export { ConfiguredRegionalAuthority } from './prod-batch-8/features/r03-f36-configured-authority';
+export {
+	REGION_CODES,
+	RegionalProtocolError,
+	geoDigest,
+	validateRegionalTopology,
+	signRegionalHealth,
+	verifyRegionalHealth,
+	signRegionalFence,
+	verifyHomeFence,
+	signRegionalVersion,
+	verifyRegionalVersion,
+	chooseReadRegion,
+	mergeRegionalFrontier,
+	type RegionCode,
+	type RegionalTopology,
+	type RegionalHealth,
+	type RegionalFence,
+	type RegionalVersion,
+} from './prod-batch-8/features/r03-f36-regional-protocol';
