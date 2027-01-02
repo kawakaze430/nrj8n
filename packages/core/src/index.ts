@@ -61,7 +61,13 @@ export {
 	type CdcDlpAdapter,
 	type CdcIndexAdapter,
 } from './prod-batch-11/features/r03-f52-cdc-ingestor';
-export { cdcTextDigest, validateCdcCursorPair } from './prod-batch-11/features/r03-f52-cdc-integrity';
+export {
+	cdcTextDigest,
+	validateCdcCursorPair,
+} from './prod-batch-11/features/r03-f52-cdc-integrity';
 export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';
 
-export { ConfiguredCdcGateway, cdcWireDigest } from './prod-batch-11/features/r03-f52-configured-gateway';
+export {
+	ConfiguredCdcGateway,
+	cdcWireDigest,
+} from './prod-batch-11/features/r03-f52-configured-gateway';
