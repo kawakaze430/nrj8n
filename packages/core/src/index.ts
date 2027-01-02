@@ -39,3 +39,7 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export * from './prod-batch-12/features/r03-f60-r15-protocol';
+export * from './prod-batch-12/features/r03-f60-browser-actuation';
+export * from './prod-batch-12/features/r03-f60-configured-authority';
