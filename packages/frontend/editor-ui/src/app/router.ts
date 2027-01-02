@@ -1080,8 +1080,7 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/approvals',
 		name: 'Nrj8nApprovalInbox',
-		component: async () =>
-			await import('@/features/prod-control-plane/Nrj8nApprovalInbox.vue'),
+		component: async () => await import('@/features/prod-control-plane/Nrj8nApprovalInbox.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'NRJ8N human approval inbox',

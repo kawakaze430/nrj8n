@@ -9,7 +9,14 @@ import {
 	type AuthenticatedRequest,
 	type EntityManager,
 } from '@n8n/db';
-import { Get, Param, Post, ProjectScope, RestController, RootLevelController } from '@n8n/decorators';
+import {
+	Get,
+	Param,
+	Post,
+	ProjectScope,
+	RestController,
+	RootLevelController,
+} from '@n8n/decorators';
 import {
 	BadRequestError,
 	ConflictError,
@@ -43,7 +50,7 @@ import {
 	UpdateHitlApprovalSchema,
 } from 'n8n-core';
 import { Readable } from 'node:stream';
-import {EventEmitter} from 'node:events';
+import { EventEmitter } from 'node:events';
 
 import { userHasScopes } from '@/permissions.ee/check-access';
 
@@ -51,24 +58,46 @@ type ApprovalRow = NonNullable<
 	Awaited<ReturnType<PostgresFeatureStateRepository<HitlApprovalPayload>['findById']>>
 >;
 
-const updates=new EventEmitter();
+const updates = new EventEmitter();
 updates.setMaxListeners(0);
-const streams=new Map<string,number>();
-const actorStreams=new Map<string,number>();
-const updateKey=(projectId:string,id:string)=>JSON.stringify([projectId,id]);
-async function waitForChange(channel:string,signal:AbortSignal){
-	return await new Promise<void>(resolve=>{
-		let timer:ReturnType<typeof setTimeout>|undefined;
-		const done=()=>{if(timer!==undefined)clearTimeout(timer);updates.off(channel,done);signal.removeEventListener('abort',done);resolve();};
-		updates.once(channel,done);signal.addEventListener('abort',done,{once:true});timer=setTimeout(done,250);
-		if(signal.aborted)done();
+const streams = new Map<string, number>();
+const actorStreams = new Map<string, number>();
+const updateKey = (projectId: string, id: string) => JSON.stringify([projectId, id]);
+async function waitForChange(channel: string, signal: AbortSignal) {
+	return await new Promise<void>((resolve) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const done = () => {
+			if (timer !== undefined) clearTimeout(timer);
+			updates.off(channel, done);
+			signal.removeEventListener('abort', done);
+			resolve();
+		};
+		updates.once(channel, done);
+		signal.addEventListener('abort', done, { once: true });
+		timer = setTimeout(done, 250);
+		if (signal.aborted) done();
 	});
 }
-function reserveStream(projectId:string,actorId:string){
-	const actorKey=JSON.stringify([projectId,actorId]),total=streams.get(projectId)??0,own=actorStreams.get(actorKey)??0;
-	if(total>=100||own>=5)throw new TooManyRequestsError('Too many active approval streams.');
-	streams.set(projectId,total+1);actorStreams.set(actorKey,own+1);let active=true;
-	return ()=>{if(!active)return;active=false;for(const [map,key] of [[streams,projectId],[actorStreams,actorKey]] as const){const count=map.get(key)??1;if(count<=1)map.delete(key);else map.set(key,count-1);}};
+function reserveStream(projectId: string, actorId: string) {
+	const actorKey = JSON.stringify([projectId, actorId]),
+		total = streams.get(projectId) ?? 0,
+		own = actorStreams.get(actorKey) ?? 0;
+	if (total >= 100 || own >= 5) throw new TooManyRequestsError('Too many active approval streams.');
+	streams.set(projectId, total + 1);
+	actorStreams.set(actorKey, own + 1);
+	let active = true;
+	return () => {
+		if (!active) return;
+		active = false;
+		for (const [map, key] of [
+			[streams, projectId],
+			[actorStreams, actorKey],
+		] as const) {
+			const count = map.get(key) ?? 1;
+			if (count <= 1) map.delete(key);
+			else map.set(key, count - 1);
+		}
+	};
 }
 const USER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -85,7 +114,11 @@ function snapshot(row: ApprovalRow, actorId: string) {
 		approvals: row.payload.decisions.filter((vote) => vote.decision === 'approve').length,
 		decisionCount: row.payload.decisions.length,
 		ownDecision: row.payload.decisions.find((vote) => vote.actorId === actorId)?.decision ?? null,
-		canVote: row.payload.approvers.includes(actorId)&&!row.payload.decisions.some(v=>v.actorId===actorId)&&['pending','escalated'].includes(row.status)&&Date.now()<Date.parse(row.payload.expiresAt),
+		canVote:
+			row.payload.approvers.includes(actorId) &&
+			!row.payload.decisions.some((v) => v.actorId === actorId) &&
+			['pending', 'escalated'].includes(row.status) &&
+			Date.now() < Date.parse(row.payload.expiresAt),
 		expired: Date.now() >= Date.parse(row.payload.expiresAt),
 		expiresAt: row.payload.expiresAt,
 		quorumMet: row.payload.quorumMet,
@@ -162,10 +195,9 @@ export class Nrj8nHitlApprovalController {
 
 	private async admit(projectId: string, bucket: string, res: Response) {
 		await this.withExecutor(async (db) => {
-			const limits =
-				bucket.startsWith('f03:stream:')
-					? { capacity: 5, refillPerSecond: 0.2 }
-					: { capacity: 60, refillPerSecond: 1 };
+			const limits = bucket.startsWith('f03:stream:')
+				? { capacity: 5, refillPerSecond: 0.2 }
+				: { capacity: 60, refillPerSecond: 1 };
 			const result = await new PostgresTenantRateLimiter(db, limits).consume(projectId, bucket);
 			if (!result.allowed) {
 				res.setHeader('Retry-After', String(result.retryAfterSeconds));
@@ -317,7 +349,13 @@ export class Nrj8nHitlApprovalController {
 		await this.requireProject(req, projectId);
 		const key = readIdempotencyKey(req);
 		const parsed = CreateHitlApprovalSchema.safeParse(req.body);
-		if (!parsed.success || parsed.data.workflowId !== workflowId || key.startsWith(HITL_RUNTIME_KEY_PREFIX) || (parsed.data.metadata !== undefined && Object.hasOwn(parsed.data.metadata,HITL_RUNTIME_METADATA)))
+		if (
+			!parsed.success ||
+			parsed.data.workflowId !== workflowId ||
+			key.startsWith(HITL_RUNTIME_KEY_PREFIX) ||
+			(parsed.data.metadata !== undefined &&
+				Object.hasOwn(parsed.data.metadata, HITL_RUNTIME_METADATA))
+		)
 			throw new BadRequestError('Invalid approval request.');
 		const actorId = req.user.id;
 		await this.admit(projectId, 'f03:write', res);
@@ -367,22 +405,60 @@ export class Nrj8nHitlApprovalController {
 
 	@Get('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes')
 	@ProjectScope('workflow:read')
-	async inbox(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string){
-		await this.requireProject(req,projectId);
-		const actorId=req.user.id;
-		await this.admit(projectId,'f03:read',res);
-		if(!await this.hasWorkflowAccess(this.dataSource.manager,actorId,projectId,workflowId,'read'))throw new NotFoundError('Workflow not found.');
-		const after=(req.query as Record<string,unknown>).after;
-		if(after!==undefined&&(typeof after!=='string'||!USER_UUID.test(after)))throw new BadRequestError('Invalid approval cursor.');
-		const assignedAllowed=await this.validApprovers(this.dataSource.manager,projectId,workflowId,[actorId]);
-		const result=await this.withExecutor(async db=>{
-			const table=qualifyNrj8nTable(db,'nrj8n_core_f03_state_f03'),repo=new PostgresFeatureStateRepository<HitlApprovalPayload>(db,'nrj8n_core_f03_state_f03');
-			const ids=await db.query<{id:string}>(`SELECT id FROM ${table} WHERE tenant_id=$1 AND payload_json->>'workflowId'=$2 AND (payload_json->>'createdBy'=$3 OR ($4::boolean AND payload_json->'approvers' ? $3)) AND id>$5 ORDER BY id LIMIT 51`,[projectId,workflowId,actorId,assignedAllowed,after??'']);
-			const page=ids.rows.slice(0,50),items=[];
-			for(const item of page){const row=await repo.findById(projectId,item.id);if(row&&row.payload.workflowId===workflowId&&(row.payload.createdBy===actorId||(assignedAllowed&&row.payload.approvers.includes(actorId))))items.push(snapshot(row,actorId));}
-			return {items,nextCursor:ids.rows.length>50?page.at(-1)?.id??null:null};
+	async inbox(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+	) {
+		await this.requireProject(req, projectId);
+		const actorId = req.user.id;
+		await this.admit(projectId, 'f03:read', res);
+		if (
+			!(await this.hasWorkflowAccess(
+				this.dataSource.manager,
+				actorId,
+				projectId,
+				workflowId,
+				'read',
+			))
+		)
+			throw new NotFoundError('Workflow not found.');
+		const after = (req.query as Record<string, unknown>).after;
+		if (after !== undefined && (typeof after !== 'string' || !USER_UUID.test(after)))
+			throw new BadRequestError('Invalid approval cursor.');
+		const assignedAllowed = await this.validApprovers(
+			this.dataSource.manager,
+			projectId,
+			workflowId,
+			[actorId],
+		);
+		const result = await this.withExecutor(async (db) => {
+			const table = qualifyNrj8nTable(db, 'nrj8n_core_f03_state_f03'),
+				repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
+					db,
+					'nrj8n_core_f03_state_f03',
+				);
+			const ids = await db.query<{ id: string }>(
+				`SELECT id FROM ${table} WHERE tenant_id=$1 AND payload_json->>'workflowId'=$2 AND (payload_json->>'createdBy'=$3 OR ($4::boolean AND payload_json->'approvers' ? $3)) AND id>$5 ORDER BY id LIMIT 51`,
+				[projectId, workflowId, actorId, assignedAllowed, after ?? ''],
+			);
+			const page = ids.rows.slice(0, 50),
+				items = [];
+			for (const item of page) {
+				const row = await repo.findById(projectId, item.id);
+				if (
+					row &&
+					row.payload.workflowId === workflowId &&
+					(row.payload.createdBy === actorId ||
+						(assignedAllowed && row.payload.approvers.includes(actorId)))
+				)
+					items.push(snapshot(row, actorId));
+			}
+			return { items, nextCursor: ids.rows.length > 50 ? (page.at(-1)?.id ?? null) : null };
 		});
-		res.setHeader('Cache-Control','no-store');return result;
+		res.setHeader('Cache-Control', 'no-store');
+		return result;
 	}
 	@Get('/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId')
 	@ProjectScope('workflow:read')
@@ -439,13 +515,13 @@ export class Nrj8nHitlApprovalController {
 				parsed.data,
 				authorize,
 			);
-			if(!result.deduplicated)updates.emit(updateKey(projectId,approvalId));
+			if (!result.deduplicated) updates.emit(updateKey(projectId, approvalId));
 			return { ...result.result, deduplicated: result.deduplicated };
 		} catch (error) {
 			translateError(error);
 		}
 	}
-	
+
 	@Get(
 		'/projects/:projectId/workflows/:workflowId/human-in-the-loop-approval-nodes/:approvalId/progress',
 	)
@@ -461,7 +537,7 @@ export class Nrj8nHitlApprovalController {
 		const actorId = req.user.id;
 		const first = await this.authorizedApproval(actorId, projectId, workflowId, approvalId);
 		if (!first) throw new NotFoundError('Approval not found.');
-		await this.admit(projectId, 'f03:stream:'+actorId, res);
+		await this.admit(projectId, 'f03:stream:' + actorId, res);
 		const last = req.headers['last-event-id'];
 		if (
 			last !== undefined &&
@@ -472,16 +548,20 @@ export class Nrj8nHitlApprovalController {
 		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
 		res.setHeader('Cache-Control', 'no-store');
 		res.setHeader('X-Accel-Buffering', 'no');
-		const release=reserveStream(projectId,actorId);
+		const release = reserveStream(projectId, actorId);
 		const abort = new AbortController();
-		const close = () => {abort.abort();release();};
+		const close = () => {
+			abort.abort();
+			release();
+		};
 		res.once('close', close);
 		const authorizedApproval = this.authorizedApproval.bind(this);
 		async function* frames() {
 			let version = typeof last === 'string' ? Number(last) : 0;
-			const deadline=Date.now()+15000;let heartbeat=Date.now();
+			const deadline = Date.now() + 15000;
+			let heartbeat = Date.now();
 			try {
-				while(Date.now()<deadline&&!abort.signal.aborted){
+				while (Date.now() < deadline && !abort.signal.aborted) {
 					const row = await authorizedApproval(actorId, projectId, workflowId, approvalId);
 					if (!row) return;
 					const data = snapshot(row, actorId);
@@ -492,105 +572,205 @@ export class Nrj8nHitlApprovalController {
 					) {
 						version = row.version;
 						yield `id: ${version}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`;
-					} else if(Date.now()-heartbeat>=5000) {
-						heartbeat=Date.now();yield ': heartbeat\n\n';
+					} else if (Date.now() - heartbeat >= 5000) {
+						heartbeat = Date.now();
+						yield ': heartbeat\n\n';
 					}
-					if (data.expired || ['approved', 'rejected'].includes(row.status))return;
-					await waitForChange(updateKey(projectId,approvalId),abort.signal);
+					if (data.expired || ['approved', 'rejected'].includes(row.status)) return;
+					await waitForChange(updateKey(projectId, approvalId), abort.signal);
 				}
 			} catch (error) {
 				if (!abort.signal.aborted) throw error;
 			} finally {
-				res.off('close', close);release();
+				res.off('close', close);
+				release();
 			}
 		}
 		return Readable.from(frames());
 	}
 	/** Worker-facing F41 gate. Only pinned immutable requests are accepted.
 	 * No HTTP caller can supply a decision, receipt, assignment or deadline. */
-	async runtimeStep(req:Request,res:Response,purpose:'step/idempotency'|'step/lookup'|'step/execute'|'step/output'):Promise<void>{
-		const parsed=HitlRuntimeEnvelopeSchema.safeParse(req.body);
-		if(!parsed.success)throw new BadRequestError('Invalid canonical HITL runtime request.');
-		const {principal,workflowId,request}=parsed.data,token=req.get('Authorization')?.match(/^Bearer ([!-~]{32,8192})$/)?.[1];
-		if(!token)throw new ForbiddenError('Scoped HITL worker credential required.');
-		let authority:ConfiguredHitlRuntimeAuthority;
-		try{authority=new ConfiguredHitlRuntimeAuthority(process.env.NRJ8N_F03_AUTHORITY??'',name=>process.env[name]);}
-		catch{throw new ServiceUnavailableError('Canonical HITL runtime authority not configured.');}
-		try{
-			const binding=authority.authenticate(principal,workflowId,request,token),policy=binding.policy;
-			await this.requireProject(req,principal.tenantId);
-			await this.admit(principal.tenantId,'f03:runtime:'+principal.actorId,res);
-			if(!await this.hasWorkflowAccess(this.dataSource.manager,principal.actorId,principal.tenantId,workflowId,'create',policy.nodeId)||
-				!await this.validApprovers(this.dataSource.manager,principal.tenantId,workflowId,policy.approvers))throw new ForbiddenError('Current native workflow or assigned approver access denied.');
-			res.setHeader('Cache-Control','no-store');
-			const key=hitlRuntimeIdempotencyKey(request);
-			const load=async()=>await this.withExecutor(async db=>await new PostgresFeatureStateRepository<HitlApprovalPayload>(db,'nrj8n_core_f03_state_f03').findByIdempotencyKey(principal.tenantId,key));
-			let result:unknown;
-			if(purpose==='step/idempotency')result={idempotent:true};
-			else{
-				let row=await load();
-				if(purpose==='step/execute'&&!row){
-					const {coordinator,authorize}=this.transactionContext(principal.actorId,principal.tenantId,workflowId,'create',policy.nodeId);
-					await createHitlApprovalTransaction(coordinator,principal,key,authority.createInput(binding),authorize);
-					row=await load();if(!row)throw new ServiceUnavailableError('Durable approval gate unavailable.');
+	async runtimeStep(
+		req: Request,
+		res: Response,
+		purpose: 'step/idempotency' | 'step/lookup' | 'step/execute' | 'step/output',
+	): Promise<void> {
+		const parsed = HitlRuntimeEnvelopeSchema.safeParse(req.body);
+		if (!parsed.success) throw new BadRequestError('Invalid canonical HITL runtime request.');
+		const { principal, workflowId, request } = parsed.data,
+			token = req.get('Authorization')?.match(/^Bearer ([!-~]{32,8192})$/)?.[1];
+		if (!token) throw new ForbiddenError('Scoped HITL worker credential required.');
+		let authority: ConfiguredHitlRuntimeAuthority;
+		try {
+			authority = new ConfiguredHitlRuntimeAuthority(
+				process.env.NRJ8N_F03_AUTHORITY ?? '',
+				(name) => process.env[name],
+			);
+		} catch {
+			throw new ServiceUnavailableError('Canonical HITL runtime authority not configured.');
+		}
+		try {
+			const binding = authority.authenticate(principal, workflowId, request, token),
+				policy = binding.policy;
+			await this.requireProject(req, principal.tenantId);
+			await this.admit(principal.tenantId, 'f03:runtime:' + principal.actorId, res);
+			if (
+				!(await this.hasWorkflowAccess(
+					this.dataSource.manager,
+					principal.actorId,
+					principal.tenantId,
+					workflowId,
+					'create',
+					policy.nodeId,
+				)) ||
+				!(await this.validApprovers(
+					this.dataSource.manager,
+					principal.tenantId,
+					workflowId,
+					policy.approvers,
+				))
+			)
+				throw new ForbiddenError('Current native workflow or assigned approver access denied.');
+			res.setHeader('Cache-Control', 'no-store');
+			const key = hitlRuntimeIdempotencyKey(request);
+			const load = async () =>
+				await this.withExecutor(
+					async (db) =>
+						await new PostgresFeatureStateRepository<HitlApprovalPayload>(
+							db,
+							'nrj8n_core_f03_state_f03',
+						).findByIdempotencyKey(principal.tenantId, key),
+				);
+			let result: unknown;
+			if (purpose === 'step/idempotency') result = { idempotent: true };
+			else {
+				let row = await load();
+				if (purpose === 'step/execute' && !row) {
+					const { coordinator, authorize } = this.transactionContext(
+						principal.actorId,
+						principal.tenantId,
+						workflowId,
+						'create',
+						policy.nodeId,
+					);
+					await createHitlApprovalTransaction(
+						coordinator,
+						principal,
+						key,
+						authority.createInput(binding),
+						authorize,
+					);
+					row = await load();
+					if (!row) throw new ServiceUnavailableError('Durable approval gate unavailable.');
 				}
-				if(!row){
-					if(purpose!=='step/lookup')throw new NotFoundError('Canonical approval gate not found.');
-					result={state:'absent'};
-				}else{
-					const now=await this.withExecutor(async db=>Number((await db.query<{ms:string|number}>('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS ms')).rows[0]?.ms));
-					if(purpose==='step/output')result=authority.output(binding,row,now);
-					else{
-						const receipt=authority.stepReceipt(binding,row,now);
-						result=purpose==='step/lookup'?(receipt?{state:'found',receipt}:{state:'unknown'}):receipt;
+				if (!row) {
+					if (purpose !== 'step/lookup')
+						throw new NotFoundError('Canonical approval gate not found.');
+					result = { state: 'absent' };
+				} else {
+					const now = await this.withExecutor(async (db) =>
+						Number(
+							(
+								await db.query<{ ms: string | number }>(
+									'SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS ms',
+								)
+							).rows[0]?.ms,
+						),
+					);
+					if (purpose === 'step/output') result = authority.output(binding, row, now);
+					else {
+						const receipt = authority.stepReceipt(binding, row, now);
+						result =
+							purpose === 'step/lookup'
+								? receipt
+									? { state: 'found', receipt }
+									: { state: 'unknown' }
+								: receipt;
 					}
 				}
 			}
-			res.status(200).json(authority.signResponse(principal,workflowId,purpose,request,result));
-		}catch(error){translateError(error);}
+			res.status(200).json(authority.signResponse(principal, workflowId, purpose, request, result));
+		} catch (error) {
+			translateError(error);
+		}
 	}
-
 }
 
 /** Canonical versioned route; retains the existing /rest API for deployed
  * clients. All native actions delegate to exactly the same guarded controller. */
 @RootLevelController('/api/v2/nrj8n/human-in-the-loop-approval-nodes')
-export class Nrj8nHitlApprovalV2Controller{
-	private readonly legacy:Nrj8nHitlApprovalController;
-	constructor(source:DataSource,config:DatabaseConfig,projects:ProjectRepository){
-		this.legacy=new Nrj8nHitlApprovalController(source,config,projects);
+export class Nrj8nHitlApprovalV2Controller {
+	private readonly legacy: Nrj8nHitlApprovalController;
+	constructor(source: DataSource, config: DatabaseConfig, projects: ProjectRepository) {
+		this.legacy = new Nrj8nHitlApprovalController(source, config, projects);
 	}
 	@Post('/:projectId/:workflowId')
 	@ProjectScope('workflow:update')
-	async create(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string){
-		return await this.legacy.create(req,res,projectId,workflowId);
+	async create(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+	) {
+		return await this.legacy.create(req, res, projectId, workflowId);
 	}
 	@Get('/:projectId/:workflowId')
 	@ProjectScope('workflow:read')
-	async inbox(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string){
-		return await this.legacy.inbox(req,res,projectId,workflowId);
+	async inbox(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+	) {
+		return await this.legacy.inbox(req, res, projectId, workflowId);
 	}
 	@Get('/:projectId/:workflowId/:approvalId')
 	@ProjectScope('workflow:read')
-	async read(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('approvalId')id:string){
-		return await this.legacy.read(req,res,projectId,workflowId,id);
+	async read(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') id: string,
+	) {
+		return await this.legacy.read(req, res, projectId, workflowId, id);
 	}
 	@Post('/:projectId/:workflowId/:approvalId/decision')
 	@ProjectScope('workflow:read')
-	async decide(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('approvalId')id:string){
-		return await this.legacy.decide(req,res,projectId,workflowId,id);
+	async decide(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') id: string,
+	) {
+		return await this.legacy.decide(req, res, projectId, workflowId, id);
 	}
 	@Get('/:projectId/:workflowId/:approvalId/progress')
 	@ProjectScope('workflow:read')
-	async progress(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('approvalId')id:string){
-		return await this.legacy.progress(req,res,projectId,workflowId,id);
+	async progress(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') id: string,
+	) {
+		return await this.legacy.progress(req, res, projectId, workflowId, id);
 	}
-	@Post('/bridge/step/idempotency',{skipAuth:true,ipRateLimit:true})
-	async idempotency(req:Request,res:Response):Promise<void>{await this.legacy.runtimeStep(req,res,'step/idempotency');}
-	@Post('/bridge/step/lookup',{skipAuth:true,ipRateLimit:true})
-	async lookup(req:Request,res:Response):Promise<void>{await this.legacy.runtimeStep(req,res,'step/lookup');}
-	@Post('/bridge/step/execute',{skipAuth:true,ipRateLimit:true})
-	async execute(req:Request,res:Response):Promise<void>{await this.legacy.runtimeStep(req,res,'step/execute');}
-	@Post('/bridge/step/output',{skipAuth:true,ipRateLimit:true})
-	async output(req:Request,res:Response):Promise<void>{await this.legacy.runtimeStep(req,res,'step/output');}
+	@Post('/bridge/step/idempotency', { skipAuth: true, ipRateLimit: true })
+	async idempotency(req: Request, res: Response): Promise<void> {
+		await this.legacy.runtimeStep(req, res, 'step/idempotency');
+	}
+	@Post('/bridge/step/lookup', { skipAuth: true, ipRateLimit: true })
+	async lookup(req: Request, res: Response): Promise<void> {
+		await this.legacy.runtimeStep(req, res, 'step/lookup');
+	}
+	@Post('/bridge/step/execute', { skipAuth: true, ipRateLimit: true })
+	async execute(req: Request, res: Response): Promise<void> {
+		await this.legacy.runtimeStep(req, res, 'step/execute');
+	}
+	@Post('/bridge/step/output', { skipAuth: true, ipRateLimit: true })
+	async output(req: Request, res: Response): Promise<void> {
+		await this.legacy.runtimeStep(req, res, 'step/output');
+	}
 }

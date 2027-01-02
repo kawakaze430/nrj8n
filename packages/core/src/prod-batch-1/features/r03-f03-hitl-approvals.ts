@@ -475,34 +475,173 @@ export async function decideHitlApprovalTransaction(
 
 /** F54 must reuse the actual F03 row/decision transaction, never maintain a
  * second approval ledger or perform a remote vote while holding a card lock. */
-export async function readF03CardSnapshot(db:SqlQueryExecutor,tenantId:string,approvalId:string,recipientActorId:string){
-	const repo=new PostgresFeatureStateRepository<HitlApprovalPayload>(db,'nrj8n_core_f03_state_f03'),row=await repo.findById(tenantId,approvalId);
-	if(!row)return null;
-	const p=row.payload,checksum=row.version===1?sha256Canonical({tenantId:row.tenantId,idempotencyKey:row.idempotencyKey,status:row.status,payload:p}):sha256Canonical({tenantId:row.tenantId,id:row.id,version:row.version,status:row.status,payload:p});
-	const rejects=p.decisions.some(v=>v.decision==='reject'),quorum=!rejects&&p.decisions.filter(v=>v.decision==='approve').length>=p.requiredQuorum;
-	const status=rejects?'rejected':quorum?'approved':p.decisions.some(v=>v.decision==='escalate')?'escalated':'pending';
-	if(checksum!==row.auditChecksum||row.status!==status||p.quorumMet!==quorum||p.rejected!==rejects||row.version!==p.decisions.length+1||new Set(p.decisions.map(v=>v.actorId)).size!==p.decisions.length||p.decisions.some(v=>!p.approvers.includes(v.actorId)))throw new HitlApprovalError('HITL_EVIDENCE_CHANGED','Canonical approval evidence invalid.',409);
-	return {approvalId:row.id,tenantId:row.tenantId,workflowId:p.workflowId,nodeId:p.nodeId,creatorId:p.createdBy,version:row.version,status:row.status,expiresAtMs:Date.parse(p.expiresAt),auditChecksum:row.auditChecksum,recipientAssigned:p.approvers.includes(recipientActorId),recipientHasVoted:p.decisions.some(v=>v.actorId===recipientActorId)};
+export async function readF03CardSnapshot(
+	db: SqlQueryExecutor,
+	tenantId: string,
+	approvalId: string,
+	recipientActorId: string,
+) {
+	const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
+			db,
+			'nrj8n_core_f03_state_f03',
+		),
+		row = await repo.findById(tenantId, approvalId);
+	if (!row) return null;
+	const p = row.payload,
+		checksum =
+			row.version === 1
+				? sha256Canonical({
+						tenantId: row.tenantId,
+						idempotencyKey: row.idempotencyKey,
+						status: row.status,
+						payload: p,
+					})
+				: sha256Canonical({
+						tenantId: row.tenantId,
+						id: row.id,
+						version: row.version,
+						status: row.status,
+						payload: p,
+					});
+	const rejects = p.decisions.some((v) => v.decision === 'reject'),
+		quorum =
+			!rejects && p.decisions.filter((v) => v.decision === 'approve').length >= p.requiredQuorum;
+	const status = rejects
+		? 'rejected'
+		: quorum
+			? 'approved'
+			: p.decisions.some((v) => v.decision === 'escalate')
+				? 'escalated'
+				: 'pending';
+	if (
+		checksum !== row.auditChecksum ||
+		row.status !== status ||
+		p.quorumMet !== quorum ||
+		p.rejected !== rejects ||
+		row.version !== p.decisions.length + 1 ||
+		new Set(p.decisions.map((v) => v.actorId)).size !== p.decisions.length ||
+		p.decisions.some((v) => !p.approvers.includes(v.actorId))
+	)
+		throw new HitlApprovalError(
+			'HITL_EVIDENCE_CHANGED',
+			'Canonical approval evidence invalid.',
+			409,
+		);
+	return {
+		approvalId: row.id,
+		tenantId: row.tenantId,
+		workflowId: p.workflowId,
+		nodeId: p.nodeId,
+		creatorId: p.createdBy,
+		version: row.version,
+		status: row.status,
+		expiresAtMs: Date.parse(p.expiresAt),
+		auditChecksum: row.auditChecksum,
+		recipientAssigned: p.approvers.includes(recipientActorId),
+		recipientHasVoted: p.decisions.some((v) => v.actorId === recipientActorId),
+	};
 }
 export async function commitF03CardDecisionInTransaction(
-	db:SqlQueryExecutor,principal:HitlPrincipal,binding:{approvalId:string;approvalVersion:number;recipientActorId:string;previewDigest:string},action:'approve'|'reject'|'edit',editSummary:string|null,authorize:HitlWorkflowAuthorizer
-){
+	db: SqlQueryExecutor,
+	principal: HitlPrincipal,
+	binding: {
+		approvalId: string;
+		approvalVersion: number;
+		recipientActorId: string;
+		previewDigest: string;
+	},
+	action: 'approve' | 'reject' | 'edit',
+	editSummary: string | null,
+	authorize: HitlWorkflowAuthorizer,
+) {
 	validatePrincipal(principal);
-	if(!['approve','reject','edit'].includes(action)||binding.recipientActorId!==principal.actorId||! /^[a-f0-9]{64}$/.test(binding.previewDigest)||(action==='edit'?(typeof editSummary!=='string'||editSummary.trim().length<4||editSummary.length>1000):editSummary!==null))throw new HitlApprovalError('HITL_CARD_INVALID','Card action scope invalid.',403);
-	const table=qualifyNrj8nTable(db,'nrj8n_core_f03_state_f03');
-	const locked=await db.query(`SELECT id FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[principal.tenantId,binding.approvalId]);
-	if(locked.rowCount!==1)throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND','Approval not found.',404);
-	const snapshot=await readF03CardSnapshot(db,principal.tenantId,binding.approvalId,principal.actorId);
-	if(!snapshot||!snapshot.recipientAssigned||snapshot.recipientHasVoted||!await authorize(db,principal,snapshot.workflowId,[principal.actorId]))throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND','Approval not found.',404);
-	if(snapshot.version!==binding.approvalVersion)throw new HitlApprovalError('VERSION_CONFLICT','Card must be refreshed against current approval version.',409);
-	const repo=new PostgresFeatureStateRepository<HitlApprovalPayload>(db,'nrj8n_core_f03_state_f03'),existing=await repo.findById(principal.tenantId,binding.approvalId);
-	if(!existing)throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND','Approval not found.',404);
+	if (
+		!['approve', 'reject', 'edit'].includes(action) ||
+		binding.recipientActorId !== principal.actorId ||
+		!/^[a-f0-9]{64}$/.test(binding.previewDigest) ||
+		(action === 'edit'
+			? typeof editSummary !== 'string' ||
+				editSummary.trim().length < 4 ||
+				editSummary.length > 1000
+			: editSummary !== null)
+	)
+		throw new HitlApprovalError('HITL_CARD_INVALID', 'Card action scope invalid.', 403);
+	const table = qualifyNrj8nTable(db, 'nrj8n_core_f03_state_f03');
+	const locked = await db.query(`SELECT id FROM ${table} WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [
+		principal.tenantId,
+		binding.approvalId,
+	]);
+	if (locked.rowCount !== 1)
+		throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+	const snapshot = await readF03CardSnapshot(
+		db,
+		principal.tenantId,
+		binding.approvalId,
+		principal.actorId,
+	);
+	if (
+		!snapshot ||
+		!snapshot.recipientAssigned ||
+		snapshot.recipientHasVoted ||
+		!(await authorize(db, principal, snapshot.workflowId, [principal.actorId]))
+	)
+		throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+	if (snapshot.version !== binding.approvalVersion)
+		throw new HitlApprovalError(
+			'VERSION_CONFLICT',
+			'Card must be refreshed against current approval version.',
+			409,
+		);
+	const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
+			db,
+			'nrj8n_core_f03_state_f03',
+		),
+		existing = await repo.findById(principal.tenantId, binding.approvalId);
+	if (!existing) throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
 	// An edit rejects the original immutable approval and asks for a new draft;
 	// it cannot release the original effect or silently change its preview.
-	const service=new HitlApprovalService({repo,ledger:new PostgresUsageLedgerRepository(db)});
-	const record=await service.decide(principal,binding.approvalId,{version:binding.approvalVersion,decision:action==='approve'?'approve':'reject',lamportClock:existing.payload.lamportClock,...(action==='edit'?{comment:'Edit requested: '+editSummary}:{})});
-	await new PostgresNrj8nOutbox(db).enqueue({tenantId:principal.tenantId,eventKey:'hitl:'+record.id+':v'+record.version,topic:'nrj8n.hitl.approval.decision',payload:{approvalId:record.id,status:record.status,version:record.version}});
-	if(action==='edit')await new PostgresNrj8nOutbox(db).enqueue({tenantId:principal.tenantId,eventKey:'hitl:'+record.id+':edit:'+record.version,topic:'nrj8n.hitl.approval.edit-requested',payload:{approvalId:record.id,version:record.version,editDigest:sha256Canonical(editSummary),previewDigest:binding.previewDigest}});
-	const outcome=action==='edit'?'edit_requested':record.status==='escalated'?'pending':record.status as 'pending'|'approved'|'rejected';
-	return {approvalId:record.id,approvalVersion:record.version,outcome,decisionDigest:sha256Canonical({approvalId:record.id,version:record.version,checksum:record.auditChecksum,action,previewDigest:binding.previewDigest,editDigest:editSummary===null?null:sha256Canonical(editSummary)})};
+	const service = new HitlApprovalService({ repo, ledger: new PostgresUsageLedgerRepository(db) });
+	const record = await service.decide(principal, binding.approvalId, {
+		version: binding.approvalVersion,
+		decision: action === 'approve' ? 'approve' : 'reject',
+		lamportClock: existing.payload.lamportClock,
+		...(action === 'edit' ? { comment: 'Edit requested: ' + editSummary } : {}),
+	});
+	await new PostgresNrj8nOutbox(db).enqueue({
+		tenantId: principal.tenantId,
+		eventKey: 'hitl:' + record.id + ':v' + record.version,
+		topic: 'nrj8n.hitl.approval.decision',
+		payload: { approvalId: record.id, status: record.status, version: record.version },
+	});
+	if (action === 'edit')
+		await new PostgresNrj8nOutbox(db).enqueue({
+			tenantId: principal.tenantId,
+			eventKey: 'hitl:' + record.id + ':edit:' + record.version,
+			topic: 'nrj8n.hitl.approval.edit-requested',
+			payload: {
+				approvalId: record.id,
+				version: record.version,
+				editDigest: sha256Canonical(editSummary),
+				previewDigest: binding.previewDigest,
+			},
+		});
+	const outcome =
+		action === 'edit'
+			? 'edit_requested'
+			: record.status === 'escalated'
+				? 'pending'
+				: (record.status as 'pending' | 'approved' | 'rejected');
+	return {
+		approvalId: record.id,
+		approvalVersion: record.version,
+		outcome,
+		decisionDigest: sha256Canonical({
+			approvalId: record.id,
+			version: record.version,
+			checksum: record.auditChecksum,
+			action,
+			previewDigest: binding.previewDigest,
+			editDigest: editSummary === null ? null : sha256Canonical(editSummary),
+		}),
+	};
 }
