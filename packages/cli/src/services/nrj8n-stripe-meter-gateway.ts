@@ -44,7 +44,7 @@ type StoredIntent=Record<string,unknown>&{tenant_id:string;intent_json:unknown;i
  * There is no individual meter-event GET in the create API. Retain durable
  * first-attempt/receipt evidence; an unknown old submission must never resend. */
 export class NativeStripeMeterGateway implements StripeMeterGateway{
-	constructor(private readonly db:SqlQueryExecutor,private readonly bindings:readonly StripeProviderBinding[],private readonly env:(name:string)=>string|undefined=name=>process.env[name],private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly db:SqlQueryExecutor,private readonly bindings:readonly StripeProviderBinding[],private readonly env:(name:string)=>string|undefined=name=>process.env[name],private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private binding(r:Pick<IdentityInput,'accountKey'|'livemode'>,portal=false){
 		const b=this.bindings.find(x=>x.accountKey===r.accountKey&&x.livemode===r.livemode);
 		if(!b||(portal?!b.portal:!b.dispatchEnabled))throw unavailable();return b;
@@ -87,7 +87,7 @@ export class NativeStripeMeterGateway implements StripeMeterGateway{
 		if(items.length!==1)throw conflict();
 		const item=items[0],actual=item.price;
 		if(r.occurredAtSeconds<item.current_period_start||r.occurredAtSeconds>=item.current_period_end||!actual.active||actual.livemode!==p.livemode||actual.currency!==p.currency||
-			actual.unit_amount!==p.unitPriceMinor||actual.billing_scheme!=='per_unit'||actual.transform_quantity!=null||actual.recurring?.usage_type!=='metered'||!actual.recurring.meter||
+			actual.unit_amount!==p.unitPriceMinor||actual.billing_scheme!=='per_unit'||(actual.transform_quantity!==null&&actual.transform_quantity!==undefined)||actual.recurring?.usage_type!=='metered'||!actual.recurring.meter||
 			(actual.unit_amount_decimal!==undefined&&actual.unit_amount_decimal!==null&&!new RegExp('^'+p.unitPriceMinor+'(?:[.]0+)?$').test(actual.unit_amount_decimal)))throw conflict();
 		const meterId=typeof actual.recurring.meter==='string'?actual.recurring.meter:actual.recurring.meter.id;
 		if(!/^mtr_[A-Za-z0-9_]{1,124}$/.test(meterId))throw conflict();

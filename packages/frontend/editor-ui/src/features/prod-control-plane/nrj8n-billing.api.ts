@@ -32,7 +32,7 @@ export function decodeSubscriptionEvidence(raw:unknown,p:BillingPlan):Subscripti
 	return {evidence:String(v.evidence),invoices,truncated:v.truncated};
 }
 export class NativeBillingClient{
-	constructor(private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private path(project:string){if(!ref(project))throw new Error('Invalid project ID.');return '/api/v2/nrj8n/stripe-usage-metering-self-serve-billing/'+encodeURIComponent(project);}
 	private async request(path:string,method:'GET'|'POST',body:unknown,key:string|undefined,signal:AbortSignal){
 		const response=await this.transport(path,{method,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{accept:'application/json',...(method==='POST'?{'content-type':'application/json'}:{}),...(key?{'idempotency-key':key}:{})},...(method==='POST'?{body:JSON.stringify(body)}:{}),signal});
