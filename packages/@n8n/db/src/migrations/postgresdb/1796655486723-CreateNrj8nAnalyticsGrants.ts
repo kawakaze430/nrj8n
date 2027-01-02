@@ -15,6 +15,7 @@ export class CreateNrj8nAnalyticsGrants1796655486723 implements ReversibleMigrat
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			UNIQUE (tenant_id, idempotency_key),
+			UNIQUE (tenant_id, id),
 			CHECK (jsonb_typeof(payload_json) = 'object' AND
 				payload_json ?& ARRAY['dashboardName','datasetId','allowedOrigins','widgetSlugs',
 					'embedTtlSeconds','tokenVersion','requestDigestSha256'] AND
@@ -34,6 +35,16 @@ export class CreateNrj8nAnalyticsGrants1796655486723 implements ReversibleMigrat
 			ON ${table} (tenant_id, created_at DESC)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f23_tenant_status')}
 			ON ${table} (tenant_id, status)`);
+		const schedule=escape.tableName('nrj8n_f23_refresh_jobs');
+		await runQuery(`CREATE TABLE ${schedule}(
+			tenant_id VARCHAR(128) NOT NULL,grant_id UUID NOT NULL,actor_id TEXT NOT NULL,grant_version INTEGER NOT NULL CHECK(grant_version>0),
+			next_due TIMESTAMPTZ,available_at TIMESTAMPTZ,lease_id UUID,lease_until TIMESTAMPTZ,attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
+			last_error TEXT,last_receipt CHAR(64),last_completed_at TIMESTAMPTZ,
+			PRIMARY KEY(tenant_id,grant_id),FOREIGN KEY(tenant_id,grant_id) REFERENCES ${table}(tenant_id,id) ON DELETE CASCADE,
+			CHECK((lease_id IS NULL)=(lease_until IS NULL)),CHECK((next_due IS NULL)=(available_at IS NULL)),
+			CHECK(last_receipt IS NULL OR last_receipt~'^[a-f0-9]{64}$')
+		)`);
+		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f23_refresh_due')} ON ${schedule}(available_at) WHERE next_due IS NOT NULL`);
 		const guard = escape.functionName('nrj8n_f23_grant_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -73,6 +84,7 @@ export class CreateNrj8nAnalyticsGrants1796655486723 implements ReversibleMigrat
 		if (typeof hasData !== 'boolean' || hasData) {
 			throw new Error('Analytics grant rollback blocked: preserve grant records first.');
 		}
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f23_refresh_jobs')}`);
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f23_grant_guard')}()`);
 	}

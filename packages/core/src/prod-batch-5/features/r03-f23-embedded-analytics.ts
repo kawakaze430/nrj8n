@@ -8,10 +8,13 @@ import {
 } from 'node:crypto';
 import { CronTime } from 'cron';
 import { z } from 'zod';
-import type { Nrj8nMutationCoordinator } from '../../prod-batch-1/db/nrj8n-mutation';
+import { PostgresNrj8nOutbox, type Nrj8nMutationCoordinator } from '../../prod-batch-1/db/nrj8n-mutation';
 import {
 	type FeatureStateRow,
+	OptimisticLockError,
 	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
+	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import {
 	buildCloudEventEnvelope,
@@ -381,10 +384,11 @@ export function verifyEmbedJwt(
 
 type Principal = { tenantId: string; actorId: string };
 type AnalyticsRow = FeatureStateRow<EmbeddedAnalyticsPayload>;
-type DatasetAuthorizer = (
+export type DatasetAuthorizer = (
 	principal: Principal,
 	datasetId: string,
 	dashboardName: string,
+	scope: { widgetSlugs: readonly string[]; origins: readonly string[] },
 ) => Promise<boolean>;
 
 export interface EmbedSigningKeys {
@@ -439,9 +443,9 @@ export class EmbeddedAnalyticsService {
 		}
 	}
 
-	private async datasetAllowed(principal: Principal, datasetId: string, dashboardName: string) {
+	private async datasetAllowed(principal: Principal, datasetId: string, dashboardName: string, scope: { widgetSlugs: readonly string[]; origins: readonly string[] }) {
 		return this.authorizeDataset
-			? await this.authorizeDataset(principal, datasetId, dashboardName)
+			? await this.authorizeDataset(principal, datasetId, dashboardName, scope)
 			: false;
 	}
 
@@ -480,7 +484,7 @@ export class EmbeddedAnalyticsService {
 		}
 		const input = CreateEmbeddedAnalyticsSchema.parse(rawInput);
 		try {
-			new CronTime(input.refreshCron);
+			nextAnalyticsRefresh(input.refreshCron,new Date());
 		} catch {
 			throw new EmbeddedAnalyticsError(
 				400,
@@ -499,7 +503,7 @@ export class EmbeddedAnalyticsService {
 			allowedOrigins,
 			widgetSlugs,
 		});
-		const authorized = await this.datasetAllowed(principal, input.datasetId, input.dashboardName);
+		const authorized = await this.datasetAllowed(principal, input.datasetId, input.dashboardName, {widgetSlugs,origins:allowedOrigins});
 		if (this.authorizeDataset && !authorized) {
 			throw new EmbeddedAnalyticsError(
 				403,
@@ -593,6 +597,7 @@ export class EmbeddedAnalyticsService {
 				principal,
 				record.payload.datasetId,
 				record.payload.dashboardName,
+				{widgetSlugs:record.payload.widgetSlugs,origins:[normalizedOrigin]},
 			))
 		) {
 			throw new EmbeddedAnalyticsError(
@@ -657,6 +662,7 @@ export class EmbeddedAnalyticsService {
 		const input = UpdateEmbeddedAnalyticsSchema.parse(rawInput);
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return null;
+		if (existing.version !== input.version) throw new EmbeddedAnalyticsError(409,'VERSION_CONFLICT','Analytics grant version changed.');
 		if (existing.status === 'revoked') {
 			throw new EmbeddedAnalyticsError(
 				409,
@@ -671,6 +677,7 @@ export class EmbeddedAnalyticsService {
 					principal,
 					existing.payload.datasetId,
 					existing.payload.dashboardName,
+					{widgetSlugs:existing.payload.widgetSlugs,origins:existing.payload.allowedOrigins},
 				)))
 		) {
 			throw new EmbeddedAnalyticsError(
@@ -704,7 +711,7 @@ export class EmbeddedAnalyticsService {
 				status: input.status,
 				tokenVersion,
 			}),
-		});
+		}).catch(error=>{if(error instanceof OptimisticLockError)throw new EmbeddedAnalyticsError(409,'VERSION_CONFLICT','Analytics grant version changed.');throw error;});
 		await this.ledger.append({
 			tenantId: principal.tenantId,
 			actorId: principal.actorId,
@@ -742,12 +749,32 @@ export class EmbeddedAnalyticsService {
 	}
 }
 
-/** Persist a paused grant and its audit atomically; no unverified R37 call or bearer is stored. */
+/** UTC cron; disallow schedules more frequent than once per minute. */
+export function nextAnalyticsRefresh(expression:string,from:Date):Date{
+	const fields=expression.trim().split(/\s+/);
+	if(fields.length!==5&&(fields.length!==6||fields[0]!=='0'))throw new EmbeddedAnalyticsError(400,'INVALID_REFRESH_CRON','Use a five-field UTC cron or fixed zero seconds.');
+	const cron=new CronTime(expression,'UTC'),first=cron.getNextDateFrom(from,'UTC').toJSDate(),second=cron.getNextDateFrom(first,'UTC').toJSDate();
+	if(!Number.isFinite(first.getTime())||first<=from||second.getTime()-first.getTime()<60000)
+		throw new EmbeddedAnalyticsError(400,'INVALID_REFRESH_CRON','Dashboard refresh must be at least one minute apart.');
+	return first;
+}
+export async function scheduleAnalyticsRefresh(db:SqlQueryExecutor,principal:Principal,record:AnalyticsRow){
+	const table=qualifyNrj8nTable(db,'nrj8n_f23_refresh_jobs');
+	const due=record.status==='active'?nextAnalyticsRefresh(record.payload.refreshCron,new Date()).toISOString():null;
+	await db.query(`INSERT INTO ${table}(tenant_id,grant_id,actor_id,grant_version,next_due,available_at)
+		VALUES($1,$2,$3,$4,$5,$5)
+		ON CONFLICT(tenant_id,grant_id) DO UPDATE SET actor_id=EXCLUDED.actor_id,grant_version=EXCLUDED.grant_version,
+		next_due=EXCLUDED.next_due,available_at=EXCLUDED.available_at,lease_id=NULL,lease_until=NULL,attempts=0,last_error=NULL`,
+		[principal.tenantId,record.id,principal.actorId,record.version,due]);
+}
+
+/** Persist grant, refresh schedule, audit and outbox atomically. No bearer is stored. */
 export async function createEmbeddedAnalyticsTransaction(
 	coordinator: Nrj8nMutationCoordinator,
 	principal: Principal,
 	idempotencyKey: string,
 	rawInput: CreateEmbeddedAnalyticsInput,
+	provider?: {keys:EmbedSigningKeys;authorizeDataset:DatasetAuthorizer},
 ) {
 	const input = CreateEmbeddedAnalyticsSchema.parse(rawInput);
 	return await coordinator.execute(
@@ -769,13 +796,16 @@ export async function createEmbeddedAnalyticsTransaction(
 					'nrj8n_report_schedules_f23',
 				),
 				ledger: new PostgresUsageLedgerRepository(db),
+				...provider,
 			});
 			const created = await service.create(principal, idempotencyKey, input);
+			await scheduleAnalyticsRefresh(db,principal,created.record);
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:principal.tenantId,eventKey:'f23-grant:'+created.record.id+':'+created.record.version,topic:EMBEDDED_ANALYTICS_EVENT_TYPE,payload:{grantId:created.record.id,status:created.record.status,version:created.record.version,tokenVersion:created.record.payload.tokenVersion}});
 			return {
 				grantId: created.record.id,
 				status: created.record.status,
 				version: created.record.version,
-				embedAvailable: false,
+				embedAvailable: created.record.status==='active' && !!provider,
 			};
 		},
 	);
