@@ -53,3 +53,26 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	StandaloneDesktopError,
+	StandaloneDesktopService,
+	CreateDesktopSyncSchema,
+	UpdateDesktopSyncSchema,
+	registerDesktopDeviceTransaction,
+	applyDesktopDeltasTransaction,
+	readDesktopDocumentSnapshot,
+	type DesktopSyncPayload,
+	type DesktopSyncAuthorizer,
+} from './prod-batch-8/features/r03-f39-standalone-desktop';
+export {
+	DESKTOP_SYNC_PROTOCOL,
+	desktopDeltaDigest,
+	parseDesktopDelta,
+	parseDesktopBatch,
+	parseDesktopReceipt,
+	type DesktopDelta,
+	type DesktopDeltaBody,
+	type DesktopReceipt,
+} from './prod-batch-8/features/r03-f39-desktop-protocol';
+export { PostgresBatch8FeatureRepository } from './prod-batch-8/db/batch8-postgres-repository';
