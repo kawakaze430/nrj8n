@@ -27,18 +27,20 @@ export interface OfflineDeviceScope {
 }
 const ref = /^[A-Za-z0-9_.:/-]{1,160}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function isOfflineScalar(value: unknown): value is null | boolean | number {
+	return value === null || typeof value === 'boolean' ||
+		(typeof value === 'number' && Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)));
+}
+function isPlainOfflineObject(value: unknown): value is Record<string, unknown> {
+	if (value === null || typeof value !== 'object') return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
 export function canonicalOfflineJson(value: unknown) {
 	const budget = { nodes: 0, bytes: 0 };
 	const visit = (v: unknown, depth: number): string => {
 		if (depth > 24 || ++budget.nodes > 10000) throw Error('Offline JSON complexity exceeded.');
-		if (
-			v === null ||
-			typeof v === 'boolean' ||
-			(typeof v === 'number' &&
-				Number.isFinite(v) &&
-				(!Number.isInteger(v) || Number.isSafeInteger(v)))
-		)
-			return JSON.stringify(v);
+		if (isOfflineScalar(v)) return JSON.stringify(v);
 		if (typeof v === 'string') {
 			budget.bytes += new TextEncoder().encode(v).length;
 			if (budget.bytes > 65536) throw Error('Offline payload too large.');
@@ -53,12 +55,7 @@ export function canonicalOfflineJson(value: unknown) {
 			}
 			return '[' + items.join(',') + ']';
 		}
-		if (
-			!v ||
-			typeof v !== 'object' ||
-			(Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)
-		)
-			throw Error('Offline data must be plain JSON.');
+		if (!isPlainOfflineObject(v)) throw Error('Offline data must be plain JSON.');
 		const keys = Object.keys(v).sort(),
 			items: string[] = [];
 		for (const k of keys) {

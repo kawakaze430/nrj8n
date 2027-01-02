@@ -129,7 +129,9 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 							: null,
 					),
 				authorizeWorker: async (principal, d) =>
-					await Promise.resolve(principal.tenantId === d.tenantId && principal.actorId === 'worker'),
+					await Promise.resolve(
+						principal.tenantId === d.tenantId && principal.actorId === 'worker',
+					),
 				authorizePushWorker: async (principal) =>
 					await Promise.resolve(principal.tenantId === tenantId && principal.actorId === 'worker'),
 				authorizeAlert: async (principal, d, event) =>

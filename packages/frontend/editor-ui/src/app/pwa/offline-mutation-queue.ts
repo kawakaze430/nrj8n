@@ -39,21 +39,21 @@ const sha = async (text: string) =>
 const idFor = (scope: string, seq: number) => scope + ':' + String(seq).padStart(16, '0');
 const aad = (scope: string, sequence: number, mutationId: string, digest: string) =>
 	enc.encode(canonicalOfflineJson({ scope, sequence, mutationId, digest }));
-function request<T>(r: IDBRequest<T>) {
-	return new Promise<T>((resolve, reject) => {
+async function request<T>(r: IDBRequest<T>) {
+	return await new Promise<T>((resolve, reject) => {
 		r.onsuccess = () => resolve(r.result);
 		r.onerror = () => reject(r.error ?? Error('Offline storage request failed.'));
 	});
 }
-function completed(tx: IDBTransaction) {
-	return new Promise<void>((resolve, reject) => {
+async function completed(tx: IDBTransaction) {
+	return await new Promise<void>((resolve, reject) => {
 		tx.oncomplete = () => resolve();
 		tx.onabort = () => reject(tx.error ?? Error('Offline transaction aborted.'));
 		tx.onerror = () => reject(tx.error ?? Error('Offline transaction failed.'));
 	});
 }
-function openDb(factory: IDBFactory) {
-	return new Promise<IDBDatabase>((resolve, reject) => {
+async function openDb(factory: IDBFactory) {
+	return await new Promise<IDBDatabase>((resolve, reject) => {
 		const r = factory.open(DB, 1);
 		r.onupgradeneeded = () => {
 			const db = r.result;
@@ -218,8 +218,8 @@ export class OfflineMutationQueue {
 	private async fileDelete(name: string | null) {
 		if (this.opfs && name) await this.opfs.removeEntry(name).catch(() => {});
 	}
-	private commit(row: Stored, expected: number) {
-		return new Promise<boolean>((resolve, reject) => {
+	private async commit(row: Stored, expected: number) {
+		return await new Promise<boolean>((resolve, reject) => {
 			const tx = this.db.transaction(['meta', 'queue'], 'readwrite'),
 				meta = tx.objectStore('meta'),
 				q = tx.objectStore('queue');
@@ -303,8 +303,8 @@ export class OfflineMutationQueue {
 		if (!batch.length && rows.length) throw Error('Offline queue cannot form a bounded batch.');
 		return batch;
 	}
-	private acknowledge(batch: QueuedOfflineMutation[], receipt: OfflineMutationReceipt[]) {
-		return new Promise<string[]>((resolve, reject) => {
+	private async acknowledge(batch: QueuedOfflineMutation[], receipt: OfflineMutationReceipt[]) {
+		return await new Promise<string[]>((resolve, reject) => {
 			const tx = this.db.transaction(['meta', 'queue'], 'readwrite'),
 				meta = tx.objectStore('meta'),
 				q = tx.objectStore('queue');

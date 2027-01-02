@@ -1,18 +1,18 @@
 {
-  "id": ".",
-  "name": "NRJ8N Workflow Automation",
-  "short_name": "NRJ8N",
-  "start_url": ".",
-  "scope": ".",
-  "display": "standalone",
-  "background_color": "#111827",
-  "theme_color": "#111827",
-  "icons": [
-    {
-      "src": "nrj8n-offline-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ]
+	"id": ".",
+	"name": "NRJ8N Workflow Automation",
+	"short_name": "NRJ8N",
+	"start_url": ".",
+	"scope": ".",
+	"display": "standalone",
+	"background_color": "#111827",
+	"theme_color": "#111827",
+	"icons": [
+		{
+			"src": "nrj8n-offline-icon.svg",
+			"sizes": "any",
+			"type": "image/svg+xml",
+			"purpose": "any maskable"
+		}
+	]
 }
