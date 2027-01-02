@@ -1,5 +1,17 @@
-import { randomBytes,generateKeyPairSync,randomUUID } from 'node:crypto';
-import { signPortfolioWebhook,verifyPortfolioWebhook,portfolioDigest,portfolioIdentity,portfolioSubject,validTraceparent,signJetStreamReceipt,verifyJetStreamReceipt,buildJetStreamPublish,type PortfolioCloudEvent,type JetStreamReceipt } from '../../../prod-batch-10/features/r03-f50-portfolio-protocol';
+import { randomBytes, generateKeyPairSync, randomUUID } from 'node:crypto';
+import {
+	signPortfolioWebhook,
+	verifyPortfolioWebhook,
+	portfolioDigest,
+	portfolioIdentity,
+	portfolioSubject,
+	validTraceparent,
+	signJetStreamReceipt,
+	verifyJetStreamReceipt,
+	buildJetStreamPublish,
+	type PortfolioCloudEvent,
+	type JetStreamReceipt,
+} from '../../../prod-batch-10/features/r03-f50-portfolio-protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -39,23 +51,69 @@ describe('R03-F50 (cloudevents-bus) isolated branch verification', () => {
 	});
 });
 
-describe('F50 signed exact-body ingress and JetStream scope',()=>{
-	it('rejects modified bytes, tenant, timestamps and trace zero IDs, binds broker ack and namespace',()=>{
-		const key=randomBytes(32),now=Date.now(),scope={tenantId:'tenant',sourceRepo:'repo',timestampMs:now,nonce:randomBytes(16).toString('hex')};
-		const e:PortfolioCloudEvent={specversion:'1.0',id:'event',source:'/source',type:'signet.doc.signed',time:new Date(now).toISOString(),datacontenttype:'application/json',traceparent:'00-'+'1'.repeat(32)+'-'+'2'.repeat(16)+'-01',data:{x:1}};
-		const raw=Buffer.from(JSON.stringify(e)),sig=signPortfolioWebhook(scope,raw,key);
-		expect(()=>verifyPortfolioWebhook(scope,raw,sig,key,now)).not.toThrow();
-		expect(()=>verifyPortfolioWebhook({...scope,tenantId:'other'},raw,sig,key,now)).toThrow();
-		expect(()=>verifyPortfolioWebhook(scope,Buffer.concat([raw,Buffer.from(' ')]),sig,key,now)).toThrow();
-		expect(()=>verifyPortfolioWebhook(scope,raw,sig,key,now+300001)).toThrow();
-		expect(validTraceparent('00-'+'0'.repeat(32)+'-'+'2'.repeat(16)+'-01')).toBe(false);
-		expect(portfolioIdentity('tenant','repo',e)).not.toBe(portfolioIdentity('other','repo',e));
-		expect(()=>portfolioSubject('tenant','signet.*')).toThrow();
-		const b={tenantId:'tenant',deliveryId:randomUUID(),canonicalJobId:'job',messageId:'a'.repeat(64),subject:portfolioSubject('tenant',e.type),eventDigest:portfolioDigest(e)};
-		expect(buildJetStreamPublish(b,e).headers).toMatchObject({'Nats-Msg-Id':b.messageId,traceparent:e.traceparent});
-		const keys=generateKeyPairSync('ed25519'),r:JetStreamReceipt={...b,stream:'PORTFOLIO',sequence:1,keyId:'broker',duplicate:false,durationMs:1};
-		const receiptSignature=signJetStreamReceipt(r,keys.privateKey);
-		expect(verifyJetStreamReceipt(r,b,receiptSignature,keys.publicKey)).toEqual(r);
-		expect(()=>verifyJetStreamReceipt(r,{...b,eventDigest:'b'.repeat(64)},receiptSignature,keys.publicKey)).toThrow();
+describe('F50 signed exact-body ingress and JetStream scope', () => {
+	it('rejects modified bytes, tenant, timestamps and trace zero IDs, binds broker ack and namespace', () => {
+		const key = randomBytes(32),
+			now = Date.now(),
+			scope = {
+				tenantId: 'tenant',
+				sourceRepo: 'repo',
+				timestampMs: now,
+				nonce: randomBytes(16).toString('hex'),
+			};
+		const e: PortfolioCloudEvent = {
+			specversion: '1.0',
+			id: 'event',
+			source: '/source',
+			type: 'signet.doc.signed',
+			time: new Date(now).toISOString(),
+			datacontenttype: 'application/json',
+			traceparent: '00-' + '1'.repeat(32) + '-' + '2'.repeat(16) + '-01',
+			data: { x: 1 },
+		};
+		const raw = Buffer.from(JSON.stringify(e)),
+			sig = signPortfolioWebhook(scope, raw, key);
+		expect(() => verifyPortfolioWebhook(scope, raw, sig, key, now)).not.toThrow();
+		expect(() =>
+			verifyPortfolioWebhook({ ...scope, tenantId: 'other' }, raw, sig, key, now),
+		).toThrow();
+		expect(() =>
+			verifyPortfolioWebhook(scope, Buffer.concat([raw, Buffer.from(' ')]), sig, key, now),
+		).toThrow();
+		expect(() => verifyPortfolioWebhook(scope, raw, sig, key, now + 300001)).toThrow();
+		expect(validTraceparent('00-' + '0'.repeat(32) + '-' + '2'.repeat(16) + '-01')).toBe(false);
+		expect(portfolioIdentity('tenant', 'repo', e)).not.toBe(portfolioIdentity('other', 'repo', e));
+		expect(() => portfolioSubject('tenant', 'signet.*')).toThrow();
+		const b = {
+			tenantId: 'tenant',
+			deliveryId: randomUUID(),
+			canonicalJobId: 'job',
+			messageId: 'a'.repeat(64),
+			subject: portfolioSubject('tenant', e.type),
+			eventDigest: portfolioDigest(e),
+		};
+		expect(buildJetStreamPublish(b, e).headers).toMatchObject({
+			'Nats-Msg-Id': b.messageId,
+			traceparent: e.traceparent,
+		});
+		const keys = generateKeyPairSync('ed25519'),
+			r: JetStreamReceipt = {
+				...b,
+				stream: 'PORTFOLIO',
+				sequence: 1,
+				keyId: 'broker',
+				duplicate: false,
+				durationMs: 1,
+			};
+		const receiptSignature = signJetStreamReceipt(r, keys.privateKey);
+		expect(verifyJetStreamReceipt(r, b, receiptSignature, keys.publicKey)).toEqual(r);
+		expect(() =>
+			verifyJetStreamReceipt(
+				r,
+				{ ...b, eventDigest: 'b'.repeat(64) },
+				receiptSignature,
+				keys.publicKey,
+			),
+		).toThrow();
 	});
 });

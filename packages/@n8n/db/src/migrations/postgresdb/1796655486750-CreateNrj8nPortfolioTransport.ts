@@ -1,8 +1,10 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
-export class CreateNrj8nPortfolioTransport1796655486750 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_portfolio_deliveries_f50'),dedup=escape.tableName('nrj8n_portfolio_dedup_f50'),nonce=escape.tableName('nrj8n_portfolio_nonces_f50');
+export class CreateNrj8nPortfolioTransport1796655486750 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_portfolio_deliveries_f50'),
+			dedup = escape.tableName('nrj8n_portfolio_dedup_f50'),
+			nonce = escape.tableName('nrj8n_portfolio_nonces_f50');
 		await runQuery(`CREATE TABLE ${events}(
 			id UUID PRIMARY KEY,tenant_id TEXT NOT NULL,source_repo TEXT NOT NULL,event_identity CHAR(64) NOT NULL CHECK(event_identity~'^[a-f0-9]{64}$'),
 			event_digest CHAR(64) NOT NULL CHECK(event_digest~'^[a-f0-9]{64}$'),canonical_job_id TEXT NOT NULL,canonical_event_ref TEXT NOT NULL,
@@ -28,9 +30,15 @@ export class CreateNrj8nPortfolioTransport1796655486750 implements ReversibleMig
 			raw_digest CHAR(64) NOT NULL CHECK(raw_digest~'^[a-f0-9]{64}$'),delivery_id UUID NOT NULL,expires_at TIMESTAMPTZ NOT NULL,
 			PRIMARY KEY(tenant_id,source_repo,nonce),FOREIGN KEY(tenant_id,delivery_id) REFERENCES ${events}(tenant_id,id) DEFERRABLE INITIALLY DEFERRED
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f50_expired_dedup')} ON ${dedup}(tenant_id,expires_at)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f50_expired_nonce')} ON ${nonce}(tenant_id,expires_at)`);
-		const deliveryGuard=escape.functionName('nrj8n_f50_delivery_guard'),dedupGuard=escape.functionName('nrj8n_f50_dedup_guard'),nonceGuard=escape.functionName('nrj8n_f50_nonce_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f50_expired_dedup')} ON ${dedup}(tenant_id,expires_at)`,
+		);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f50_expired_nonce')} ON ${nonce}(tenant_id,expires_at)`,
+		);
+		const deliveryGuard = escape.functionName('nrj8n_f50_delivery_guard'),
+			dedupGuard = escape.functionName('nrj8n_f50_dedup_guard'),
+			nonceGuard = escape.functionName('nrj8n_f50_nonce_guard');
 		await runQuery(`CREATE FUNCTION ${deliveryGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='delivered' THEN RAISE EXCEPTION 'Portfolio delivery history is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.source_repo,NEW.event_identity,NEW.event_digest,NEW.canonical_job_id,NEW.canonical_event_ref,NEW.message_id,NEW.subject,NEW.traceparent,NEW.max_attempts) IS DISTINCT FROM
@@ -44,7 +52,9 @@ export class CreateNrj8nPortfolioTransport1796655486750 implements ReversibleMig
 				THEN RAISE EXCEPTION 'Invalid delivery outcome'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_delivery_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${deliveryGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_delivery_immutable')} BEFORE UPDATE OR DELETE ON ${events} FOR EACH ROW EXECUTE FUNCTION ${deliveryGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${dedupGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF OLD.expires_at>clock_timestamp() OR NOT EXISTS(SELECT 1 FROM ${events} WHERE tenant_id=OLD.tenant_id AND id=OLD.delivery_id AND (status='delivered' OR (status='dlq' AND dlq_until<=clock_timestamp())))
 				THEN RAISE EXCEPTION 'Active or recoverable portfolio dedup identity is immutable'; END IF;
@@ -53,18 +63,28 @@ export class CreateNrj8nPortfolioTransport1796655486750 implements ReversibleMig
 				THEN RAISE EXCEPTION 'Invalid portfolio dedup replacement'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_dedup_immutable')} BEFORE UPDATE OR DELETE ON ${dedup} FOR EACH ROW EXECUTE FUNCTION ${dedupGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_dedup_immutable')} BEFORE UPDATE OR DELETE ON ${dedup} FOR EACH ROW EXECUTE FUNCTION ${dedupGuard}()`,
+		);
 		await runQuery(`CREATE FUNCTION ${nonceGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP<>'DELETE' OR OLD.expires_at>clock_timestamp() THEN RAISE EXCEPTION 'Portfolio nonce evidence is immutable until expiry'; END IF;
 			RETURN OLD;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_nonce_immutable')} BEFORE UPDATE OR DELETE ON ${nonce} FOR EACH ROW EXECUTE FUNCTION ${nonceGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f50_nonce_immutable')} BEFORE UPDATE OR DELETE ON ${nonce} FOR EACH ROW EXECUTE FUNCTION ${nonceGuard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const events=escape.tableName('nrj8n_portfolio_deliveries_f50'),dedup=escape.tableName('nrj8n_portfolio_dedup_f50'),nonce=escape.tableName('nrj8n_portfolio_nonces_f50');
-		const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${dedup}) OR EXISTS(SELECT 1 FROM ${nonce}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw Error('Portfolio rollback blocked: retain durable delivery evidence.');
-		for(const t of [nonce,dedup,events])await runQuery(`DROP TABLE ${t}`);
-		for(const f of ['nrj8n_f50_nonce_guard','nrj8n_f50_dedup_guard','nrj8n_f50_delivery_guard'])await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const events = escape.tableName('nrj8n_portfolio_deliveries_f50'),
+			dedup = escape.tableName('nrj8n_portfolio_dedup_f50'),
+			nonce = escape.tableName('nrj8n_portfolio_nonces_f50');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${events}) OR EXISTS(SELECT 1 FROM ${dedup}) OR EXISTS(SELECT 1 FROM ${nonce}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw Error('Portfolio rollback blocked: retain durable delivery evidence.');
+		for (const t of [nonce, dedup, events]) await runQuery(`DROP TABLE ${t}`);
+		for (const f of ['nrj8n_f50_nonce_guard', 'nrj8n_f50_dedup_guard', 'nrj8n_f50_delivery_guard'])
+			await runQuery(`DROP FUNCTION ${escape.functionName(f)}()`);
 	}
 }
