@@ -60,3 +60,5 @@ export {
 	type RankedCandidate,
 	type FusedCandidate,
 } from './prod-batch-3/features/r03-f14-rank-fusion';
+
+export {ConfiguredF14Authority} from './prod-batch-3/features/r03-f14-configured-authority';

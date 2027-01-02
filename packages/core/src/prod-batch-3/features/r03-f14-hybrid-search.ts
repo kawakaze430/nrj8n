@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import {
 	type Nrj8nMutationCoordinator,
 	PostgresNrj8nOutbox,
+	type Nrj8nOutboxEvent,
 	canonicalNrj8nJson,
 } from '../../prod-batch-1/db/nrj8n-mutation';
 import {
@@ -39,7 +40,7 @@ export type CreateSearchIndexInput = z.infer<typeof CreateSearchIndexSchema>;
 export type UpdateSearchIndexInput = z.infer<typeof UpdateSearchIndexSchema>;
 export type HybridSearchPrincipal = { tenantId: string; actorId: string };
 type Action = 'index' | 'sync' | 'query' | 'read';
-type Document = {
+export type SearchDocument = {
 	tenantId: string;
 	indexName: string;
 	documentId: string;
@@ -48,14 +49,14 @@ type Document = {
 	contentDigest: string;
 	aclDigest: string;
 };
-type IndexScope = {
+export type IndexScope = {
 	tenantId: string;
 	indexName: string;
 	indexRevision: string;
 	aclGeneration: string;
 	indexRef: string;
 };
-type RankedResponse =
+export type RankedResponse =
 	| {
 			state: 'ranked';
 			scope: IndexScope;
@@ -64,7 +65,7 @@ type RankedResponse =
 			candidates: RankedCandidate[];
 	  }
 	| { state: 'unavailable' };
-type AuthorizedDoc = RankedCandidate & {
+export type AuthorizedDoc = RankedCandidate & {
 	tenantId: string;
 	indexName: string;
 	indexRevision: string;
@@ -72,7 +73,7 @@ type AuthorizedDoc = RankedCandidate & {
 	contentRef: string;
 	allowed: boolean;
 };
-type SyncReceipt = {
+export type SyncReceipt = {
 	tenantId: string;
 	indexName: string;
 	documentId: string;
@@ -84,18 +85,18 @@ type SyncReceipt = {
 	lexicalIndexed: boolean;
 	vectorIndexed: boolean;
 };
-export type HybridSearchPayload = Document;
+export type HybridSearchPayload = SearchDocument;
 export type HybridSearchAuthority = {
 	authorize(p: HybridSearchPrincipal, indexName: string, action: Action): Promise<boolean>;
 	/** F52 canonical, ACL-tagged committed CDC document; never index caller text. */
 	resolveDocument(
 		p: HybridSearchPrincipal,
 		input: CreateSearchIndexInput,
-	): Promise<Document | null>;
+	): Promise<SearchDocument | null>;
 	/** R24 index adapter must deduplicate stable operationId and return actual receipt. */
 	syncIndex(
 		p: HybridSearchPrincipal,
-		document: Document,
+		document: SearchDocument,
 		operationId: string,
 	): Promise<SyncReceipt | null>;
 	resolveIndex(p: HybridSearchPrincipal, indexName: string): Promise<IndexScope | null>;
@@ -127,7 +128,7 @@ type Row = Record<string, unknown> & {
 	index_name: string;
 	document_id: string;
 	revision: string;
-	document_json: Document;
+	document_json: SearchDocument;
 	document_digest: string;
 	status: 'pending' | 'indexed' | 'degraded_lexical';
 	version: number;
@@ -161,15 +162,29 @@ async function access(
 	if (!(await a.authorize(p, indexName, action)))
 		throw fail('SEARCH_FORBIDDEN', 'Search index access denied.', 403);
 }
-async function read(db: SqlQueryExecutor, p: HybridSearchPrincipal, id: string, lock = false) {
-	return (
-		(
-			await db.query<Row>(
-				`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
-				[p.tenantId, id],
-			)
-		).rows[0] ?? null
-	);
+async function read(db:SqlQueryExecutor,p:HybridSearchPrincipal,id:string,lock=false){
+	const result=await db.query<Row>(
+		`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR UPDATE':''}`,[p.tenantId,id]);
+	const row=result.rows[0]??null;
+	if(row){
+		if(row.document_digest!==hash(row.document_json)||row.id!==hash(['f14-document',row.tenant_id,row.index_name,row.document_id,row.revision])||
+			!checkedDocument(p,{indexName:row.index_name,documentId:row.document_id,revision:row.revision},row.document_json)||
+			(row.status==='pending'&&row.receipt_json!==null)||
+			(row.status!=='pending'&&(!verifiedIndex(row,row.receipt_json)||row.receipt_json.vectorIndexed!==(row.status==='indexed'))))
+			throw fail('SEARCH_DOCUMENT_INTEGRITY_FAILED','Committed search evidence is inconsistent.');
+	}
+	return row;
+}
+async function assertLease(db:SqlQueryExecutor,p:HybridSearchPrincipal,event:Nrj8nOutboxEvent|undefined,id:string){
+	if(!event)return;
+	const result=await db.query(`SELECT id FROM ${qualifyNrj8nTable(db,'nrj8n_mutation_outbox')}
+		WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND topic='nrj8n.search.sync' AND event_key=$4
+		AND payload_json->>'id'=$4 AND delivered_at IS NULL AND lease_until>clock_timestamp() FOR UPDATE`,
+		[p.tenantId,event.id,event.leaseId,id]);
+	if(result.rowCount!==1)throw fail('SEARCH_LEASE_LOST','Worker lease expired.');
+}
+async function audit(db:SqlQueryExecutor,p:HybridSearchPrincipal,id:string,action:string){
+	await new PostgresUsageLedgerRepository(db).append({...p,featureId:HYBRID_SEARCH_FEATURE_ID,entityId:id,action,latencyMs:0});
 }
 function dto(r: Row) {
 	return {
@@ -186,8 +201,8 @@ function dto(r: Row) {
 function checkedDocument(
 	p: HybridSearchPrincipal,
 	input: CreateSearchIndexInput,
-	d: Document | null,
-): d is Document {
+	d: SearchDocument | null,
+): d is SearchDocument {
 	return (
 		!!d &&
 		d.tenantId === p.tenantId &&
@@ -248,6 +263,7 @@ function checkRanked(s: IndexScope, id: string, channel: 'lexical' | 'vector', r
 }
 const candidateKey = (c: RankedCandidate) => JSON.stringify([c.documentId, c.revision]);
 function authorizedDocs(s: IndexScope, candidates: RankedCandidate[], docs: AuthorizedDoc[]) {
+	if(!Array.isArray(docs)||docs.length>candidates.length||docs.length>400)throw fail('SEARCH_ACL_SCOPE_MISMATCH','Invalid authorized document result.');
 	const ids = new Set(candidates.map(candidateKey)),
 		result = new Map<string, AuthorizedDoc>(),
 		documentIds = new Set<string>();
@@ -264,7 +280,7 @@ function authorizedDocs(s: IndexScope, candidates: RankedCandidate[], docs: Auth
 			!Ref.safeParse(doc.contentRef).success ||
 			!Object.is(doc.allowed, true)
 		)
-			throw fail('SEARCH_ACL_SCOPE_MISMATCH', 'Document ACL scope or identity changed.');
+			throw fail('SEARCH_ACL_SCOPE_MISMATCH', 'SearchDocument ACL scope or identity changed.');
 		result.set(id, doc);
 		documentIds.add(doc.documentId);
 	}
@@ -300,6 +316,7 @@ export class HybridSearchService {
 				request: { ...input, documentDigest: digest },
 			},
 			async (db) => {
+				await access(this.authority,p,input.indexName,'index');
 				const ins = await db.query(
 					`INSERT INTO ${table(db)}(id,tenant_id,index_name,document_id,revision,document_json,document_digest,status) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,'pending') ON CONFLICT(id) DO NOTHING RETURNING id`,
 					[
@@ -314,14 +331,16 @@ export class HybridSearchService {
 				);
 				const saved = await read(db, p, id, true);
 				if (!saved || saved.document_digest !== digest)
-					throw fail('SEARCH_DOCUMENT_CONFLICT', 'Document revision changed.');
-				if (ins.rowCount === 1)
+					throw fail('SEARCH_DOCUMENT_CONFLICT', 'SearchDocument revision changed.');
+				if (ins.rowCount === 1) {
+					await audit(db,p,id,'document_index_registered');
 					await new PostgresNrj8nOutbox(db).enqueue({
 						tenantId: p.tenantId,
 						eventKey: id,
 						topic: 'nrj8n.search.sync',
 						payload: { id },
 					});
+				}
 				return { id };
 			},
 		);
@@ -332,25 +351,53 @@ export class HybridSearchService {
 		scope(p);
 		const row = await read(this.db, p, id);
 		if (!row) return null;
-		await access(this.authority, p, row.index_name, 'read');
+		await access(this.authority,p,row.index_name,'read');
+		if(!(await this.canReadDocument(p,row)))return null;
 		return dto(row);
 	}
-	async update(p: HybridSearchPrincipal, raw: UpdateSearchIndexInput) {
+	private async canReadDocument(p:HybridSearchPrincipal,row:Row){
+		const index=await this.authority.resolveIndex(p,row.index_name);
+		if(!validScope(p,row.index_name,index))throw fail('SEARCH_INDEX_UNVERIFIED','R24 index scope unavailable.',503);
+		const candidate={documentId:row.document_id,revision:row.revision};
+		const allowed=authorizedDocs(index,[candidate],await this.authority.filterAuthorized(p,index,[candidate]));
+		await access(this.authority,p,row.index_name,'read');
+		const current=await this.authority.resolveIndex(p,row.index_name);
+		if(!validScope(p,row.index_name,current)||hash(current)!==hash(index))throw fail('SEARCH_ACL_CHANGED','Index permission generation changed.');
+		return allowed.has(candidateKey(candidate));
+	}
+	async list(p:HybridSearchPrincipal,indexName:string,limit=25,offset=0){
+		Ref.parse(indexName);scope(p);
+		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)
+			throw fail('INVALID_PAGE','Invalid search index page.',400);
+		await access(this.authority,p,indexName,'read');
+		const ids=await this.db.query<{id:string}>(`SELECT id FROM ${table(this.db)} WHERE tenant_id=$1 AND index_name=$2
+			ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`,[p.tenantId,indexName,limit,offset]);
+		const result:Array<ReturnType<typeof dto>>=[];
+		for(const {id} of ids.rows){
+			const row=await read(this.db,p,id);
+			if(row&&await this.authority.authorize(p,indexName,'read')&&await this.canReadDocument(p,row))result.push(dto(row));
+		}
+		return result;
+	}
+	async update(p: HybridSearchPrincipal, raw: UpdateSearchIndexInput,lease?:Nrj8nOutboxEvent) {
 		const { id } = UpdateSearchIndexSchema.parse(raw),
 			row = await this.required(p, id, 'sync');
 		if (row.status === 'indexed') return dto(row);
+		await assertLease(this.db,p,lease,id);
 		const source = await this.authority.resolveDocument(p, {
 			indexName: row.index_name,
 			documentId: row.document_id,
 			revision: row.revision,
 		});
 		if (
-			!source ||
-			source.tenantId !== p.tenantId ||
+			!checkedDocument(p,{indexName:row.index_name,documentId:row.document_id,revision:row.revision},source) ||
+			source.contentRef!==row.document_json.contentRef ||
 			source.contentDigest !== row.document_json.contentDigest ||
 			source.aclDigest !== row.document_json.aclDigest
 		)
 			throw fail('SEARCH_DOCUMENT_CHANGED', 'Source or ACL revision changed.');
+		await access(this.authority,p,row.index_name,'sync');
+		await assertLease(this.db,p,lease,id);
 		const received = await this.authority.syncIndex(p, row.document_json, hash(['f14-sync', id]));
 		if (!verifiedIndex(row, received))
 			throw fail('SEARCH_PROVIDER_PENDING', 'Real lexical index acknowledgement missing.', 503);
@@ -367,6 +414,11 @@ export class HybridSearchService {
 			vectorIndexed: received.vectorIndexed,
 		};
 		const status = receipt.vectorIndexed ? 'indexed' : 'degraded_lexical';
+		const currentSource=await this.authority.resolveDocument(p,{indexName:row.index_name,documentId:row.document_id,revision:row.revision});
+		if(!checkedDocument(p,{indexName:row.index_name,documentId:row.document_id,revision:row.revision},currentSource)||
+			currentSource.contentRef!==row.document_json.contentRef||currentSource.contentDigest!==row.document_json.contentDigest||
+			currentSource.aclDigest!==row.document_json.aclDigest)
+			throw fail('SEARCH_DOCUMENT_CHANGED','Source or ACL revision changed during indexing.');
 		await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
@@ -376,6 +428,8 @@ export class HybridSearchService {
 				request: { id, receiptDigest: hash(receipt) },
 			},
 			async (db) => {
+				await assertLease(db,p,lease,id);
+				await access(this.authority,p,row.index_name,'sync');
 				const current = await read(db, p, id, true);
 				if (!current) throw Error('Index record missing.');
 				if (current.status === 'indexed') {
@@ -392,6 +446,7 @@ export class HybridSearchService {
 					`UPDATE ${table(db)} SET status=$3,receipt_json=$4::jsonb,version=version+1 WHERE tenant_id=$1 AND id=$2`,
 					[p.tenantId, id, status, JSON.stringify(receipt)],
 				);
+				await audit(db,p,id,'document_index_'+status);
 				return { id };
 			},
 		);
@@ -452,16 +507,20 @@ export class HybridSearchService {
 			action: 'query_' + mode,
 			latencyMs: elapsedMs,
 		});
-		return { mode, degradedFallbackUsed: mode !== 'hybrid', results: result, elapsedMs };
+		await access(this.authority,p,input.indexName,'query');
+		const afterAudit=await this.authority.resolveIndex(p,input.indexName);
+		if(!validScope(p,input.indexName,afterAudit)||hash(afterAudit)!==hash(index))
+			throw fail('SEARCH_ACL_CHANGED','Index permission generation changed before release.');
+		return { mode, degradedFallbackUsed: mode !== 'hybrid', results: result, elapsedMs:Math.max(elapsedMs,Math.round(performance.now()-start)) };
 	}
 	async dispatch(p: HybridSearchPrincipal) {
 		scope(p);
 		const box = new PostgresNrj8nOutbox(this.db),
-			[event] = await box.claim(p.tenantId, 1, 30, 'nrj8n.search.sync');
+			[event] = await box.claim(p.tenantId, 1, 90, 'nrj8n.search.sync');
 		if (!event) return null;
 		try {
 			const { id } = z.object({ id: Hex }).strict().parse(event.payload),
-				result = await this.update(p, { id });
+				result = await this.update(p, { id },event);
 			if (result.status === 'indexed') {
 				if (!(await box.complete(p.tenantId, event.id, event.leaseId)))
 					throw fail('SEARCH_LEASE_LOST', 'Worker lease expired.');
