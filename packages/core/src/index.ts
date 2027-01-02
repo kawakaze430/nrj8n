@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	AiRouterDlpService,
+	DlpGuardrailError,
+	CreateAiRouteSchema,
+	UpdateAiRouteSchema,
+	type AiRouterDlpPrincipal,
+	type AiGatewayRequest,
+	type AiRouteAuthorizer,
+	type AiQuoteProvider,
+	type AiBudgetProvider,
+	type AiDlpProvider,
+	type R38Gateway,
+	type AiRouteQuote,
+	type ModelExecutionReceipt,
+} from './prod-batch-2/features/r03-f10-ai-router-dlp';
+
+export { ConfiguredF10Authority } from './prod-batch-2/features/r03-f10-configured-authority';
