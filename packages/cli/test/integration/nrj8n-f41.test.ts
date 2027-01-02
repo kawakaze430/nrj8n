@@ -209,8 +209,15 @@ describe('F41 actual durable execution journal', () => {
 		});
 		expect(journal.events.filter((e) => e.kind === 'step_completed')).toHaveLength(15);
 		const projection = await service.projection(owner, id);
-		expect(projection).toMatchObject({ runId: id, status: 'completed', sequence: 32, tailHash: journal.tailHash });
-		expect(projection.completedStepIds).toEqual(Array.from({ length: 15 }, (_, index) => 'step-' + String(index + 1).padStart(2, '0')));
+		expect(projection).toMatchObject({
+			runId: id,
+			status: 'completed',
+			sequence: 32,
+			tailHash: journal.tailHash,
+		});
+		expect(projection.completedStepIds).toEqual(
+			Array.from({ length: 15 }, (_, index) => 'step-' + String(index + 1).padStart(2, '0')),
+		);
 		expect(await service.getById({ ...owner, tenantId: randomUUID() }, id)).toBeNull();
 		const tampered = journal.events.map((e, i) =>
 			i === 4 ? { ...e, eventHash: 'b'.repeat(64) } : e,
