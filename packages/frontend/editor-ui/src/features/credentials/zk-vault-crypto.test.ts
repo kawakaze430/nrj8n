@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { generateVaultKey, openVaultSecret, sealVaultSecret } from './zk-vault-crypto';
+import { generateVaultKey, openVaultSecret, sealVaultSecret,generateRecoverableVaultKey,recoverVaultKey,parseVaultRecoveryPackage } from './zk-vault-crypto';
 
 describe('F18 user-held ciphertext protocol', () => {
 	afterEach(() => vi.unstubAllGlobals());
@@ -45,4 +45,26 @@ describe('F18 user-held ciphertext protocol', () => {
 		await expect(sealVaultSecret(key, scope, '')).rejects.toThrow();
 		await expect(sealVaultSecret(key, scope, 'x'.repeat(8193))).rejects.toThrow();
 	});
+});
+
+describe('F18 user-controlled recovery file',()=>{
+	afterEach(()=>vi.unstubAllGlobals());
+	it('restores only the exact vault generation and retains a nonextractable key',async()=>{
+		vi.stubGlobal('crypto',webcrypto);
+		const scope={tenantId:'tenant-one',vaultId:'ce02257d-6891-4be1-87eb-4c28fc4c9558',keyVersion:1,version:1},pass='unique fixture recovery passphrase';
+		const {key,recovery}=await generateRecoverableVaultKey(scope,pass),secret='private recovery 🔒';
+		expect(key.extractable).toBe(false);
+		expect(JSON.stringify(recovery)).not.toContain(pass);
+		const sealed=await sealVaultSecret(key,scope,secret);
+		const restored=await recoverVaultKey(scope,JSON.parse(JSON.stringify(recovery)),pass);
+		expect(restored.extractable).toBe(false);
+		expect(await openVaultSecret(restored,scope,sealed)).toBe(secret);
+		await expect(recoverVaultKey(scope,recovery,'incorrect separate passphrase')).rejects.toThrow();
+		await expect(recoverVaultKey({...scope,keyVersion:2},recovery,pass)).rejects.toThrow();
+		await expect(recoverVaultKey({...scope,tenantId:'other'},recovery,pass)).rejects.toThrow();
+		await expect(recoverVaultKey(scope,{...recovery,wrappedKeyHex:(recovery.wrappedKeyHex.startsWith('00')?'01':'00')+recovery.wrappedKeyHex.slice(2)},pass)).rejects.toThrow();
+		expect(()=>parseVaultRecoveryPackage({...recovery,iterations:1})).toThrow();
+		expect(()=>parseVaultRecoveryPackage({...recovery,rawKey:'secret'})).toThrow();
+		await expect(crypto.subtle.exportKey('raw',restored)).rejects.toThrow();
+	},20000);
 });

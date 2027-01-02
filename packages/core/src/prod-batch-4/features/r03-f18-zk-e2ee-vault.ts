@@ -165,6 +165,7 @@ export class ZkE2eeVaultService {
 		p: ZkVaultPrincipal,
 		row: VaultRow,
 		action: ZkVaultAction,
+		started: number,
 	) {
 		const data = metadata(row);
 		await new PostgresUsageLedgerRepository(db).append({
@@ -173,7 +174,7 @@ export class ZkE2eeVaultService {
 			featureId: FEATURE_ID,
 			entityId: row.vault_id,
 			action,
-			latencyMs: 0,
+			latencyMs: Math.max(0,Date.now()-started),
 		});
 		await new PostgresNrj8nOutbox(db).enqueue({
 			tenantId: p.tenantId,
@@ -185,13 +186,14 @@ export class ZkE2eeVaultService {
 	}
 
 	async create(p: ZkVaultPrincipal, idempotencyKey: string, rawInput: unknown) {
+		const started=Date.now();
 		const input = CreateZkVaultItemSchema.parse(rawInput);
 		await this.authorize(p, input.vaultId, 'create');
 		const digest = checksum({ tenantId: p.tenantId, version: 1, ...input });
 		const ciphertextSha256 = createHash('sha256')
 			.update(Buffer.from(input.ciphertextHex, 'hex'))
 			.digest('hex');
-		return await this.coordinator.execute(
+		const result=await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -200,6 +202,7 @@ export class ZkE2eeVaultService {
 				request: { vaultId: input.vaultId, digest },
 			},
 			async (db) => {
+				await this.authorize(p, input.vaultId, 'create');
 				const table = qualifyNrj8nTable(db, 'nrj8n_sealed_vault_f18');
 				const result = await db.query<VaultRow>(
 					`INSERT INTO ${table}(tenant_id,vault_id,version,key_version,status,nonce_hex,ciphertext_hex,ciphertext_sha256)
@@ -210,27 +213,33 @@ export class ZkE2eeVaultService {
 				const row = result.rows[0];
 				if (!row) throw new ZkVaultError(409, 'VAULT_EXISTS', 'Vault identifier already reserved.');
 				await this.reserveNonce(db, p, input.vaultId, 1, input.nonceHex);
-				return await this.evidence(db, p, row, 'create');
+				return await this.evidence(db, p, row, 'create',started);
 			},
 		);
+		await this.authorize(p,input.vaultId,'create');
+		return result;
 	}
 
 	async getById(p: ZkVaultPrincipal, id: string) {
+		const started=Date.now();
 		vaultId(id);
 		await this.authorize(p, id, 'read');
 		const row = await this.row(this.db, p, id);
+		if(!row.ciphertext_hex||!row.nonce_hex||createHash('sha256').update(Buffer.from(row.ciphertext_hex,'hex')).digest('hex')!==row.ciphertext_sha256)throw new ZkVaultError(503,'VAULT_INTEGRITY','Stored ciphertext unavailable.');
 		await new PostgresUsageLedgerRepository(this.db).append({
 			tenantId: p.tenantId,
 			actorId: p.actorId,
 			featureId: FEATURE_ID,
 			entityId: id,
 			action: 'read',
-			latencyMs: 0,
+			latencyMs: Math.max(0,Date.now()-started),
 		});
+		await this.authorize(p,id,'read');
 		return { ...metadata(row), nonceHex: row.nonce_hex, ciphertextHex: row.ciphertext_hex };
 	}
 
 	async update(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
+		const started=Date.now();
 		vaultId(id);
 		const input = UpdateZkVaultItemSchema.parse(rawInput);
 		await this.authorize(p, id, 'write');
@@ -238,7 +247,7 @@ export class ZkE2eeVaultService {
 		const ciphertextSha256 = createHash('sha256')
 			.update(Buffer.from(input.ciphertextHex, 'hex'))
 			.digest('hex');
-		return await this.coordinator.execute(
+		const result=await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -247,6 +256,7 @@ export class ZkE2eeVaultService {
 				request: { vaultId: id, digest },
 			},
 			async (db) => {
+				await this.authorize(p, id, 'write');
 				const current = await this.row(db, p, id, true);
 				if (
 					current.version !== input.version ||
@@ -277,16 +287,19 @@ export class ZkE2eeVaultService {
 				);
 				const row = result.rows[0];
 				if (!row) throw new ZkVaultError(409, 'VAULT_VERSION_CONFLICT', 'Vault revision conflict.');
-				return await this.evidence(db, p, row, 'write');
+				return await this.evidence(db, p, row, 'write',started);
 			},
 		);
+		await this.authorize(p,id,'write');
+		return result;
 	}
 
 	async remove(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
+		const started=Date.now();
 		vaultId(id);
 		const input = revokeSchema.parse(rawInput);
 		await this.authorize(p, id, 'revoke');
-		return await this.coordinator.execute(
+		const result=await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -295,6 +308,7 @@ export class ZkE2eeVaultService {
 				request: { vaultId: id, version: input.version },
 			},
 			async (db) => {
+				await this.authorize(p, id, 'revoke');
 				const table = qualifyNrj8nTable(db, 'nrj8n_sealed_vault_f18');
 				const result = await db.query<VaultRow>(
 					`UPDATE ${table} SET version=version+1,status='revoked',nonce_hex=NULL,ciphertext_hex=NULL
@@ -309,8 +323,10 @@ export class ZkE2eeVaultService {
 						'VAULT_VERSION_CONFLICT',
 						'Vault missing or revision conflict.',
 					);
-				return await this.evidence(db, p, row, 'revoke');
+				return await this.evidence(db, p, row, 'revoke',started);
 			},
 		);
+		await this.authorize(p,id,'revoke');
+		return result;
 	}
 }

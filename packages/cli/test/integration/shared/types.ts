@@ -47,6 +47,7 @@ type EndpointGroup =
 	| 'project'
 	| 'nrj8n-foundation'
 	| 'nrj8n-durable-dag'
+	| 'nrj8n-zk-vault'
 	| 'role'
 	| 'roleMappingRule'
 	| 'provisioning'

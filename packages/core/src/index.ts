@@ -58,5 +58,9 @@ export {
 	ZkE2eeVaultService,
 	ZkVaultError,
 	ZK_VAULT_EVENT_TYPE,
+	CreateZkVaultItemSchema,
+	UpdateZkVaultItemSchema,
+	type ZkVaultPrincipal,
+	type ZkVaultAction,
 	type ZkVaultAuthority,
 } from './prod-batch-4/features/r03-f18-zk-e2ee-vault';
