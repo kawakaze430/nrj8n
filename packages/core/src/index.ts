@@ -63,4 +63,7 @@ export {
 
 export { ConfiguredShadowEvalAuthority } from './prod-batch-10/features/r03-f46-configured-authority';
 
-export { ConfiguredShadowCanonicalPromotion, ShadowPromotionConfigSchema } from './prod-batch-10/features/r03-f46-canonical-promotion';
+export {
+	ConfiguredShadowCanonicalPromotion,
+	ShadowPromotionConfigSchema,
+} from './prod-batch-10/features/r03-f46-canonical-promotion';
