@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export * from './prod-batch-3/features/r03-f12-strict-schema';
+export {
+	McpTypedNodeService,
+	McpTypedNodeError,
+	type McpTypedNodeAuthority,
+	type VerifiedMcpCatalog,
+} from './prod-batch-10/features/r03-f48-mcp-typed-nodes';
+export {
+	compileTypedMcpContract,
+	compileTypedMcpCatalog,
+	discoverBoundedMcpTools,
+	validateTypedMcpEndpoint,
+	assertTypedMcpPin,
+	validateTypedMcpInput,
+	validateTypedMcpOutput,
+	type TypedMcpDescriptor,
+} from './prod-batch-10/features/r03-f48-typed-catalog';

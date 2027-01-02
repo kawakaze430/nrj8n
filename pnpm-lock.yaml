@@ -5896,6 +5896,9 @@ importers:
       '@sentry/profiling-node':
         specifier: catalog:sentry
         version: 11.8.0(@babel/core@7.29.0(supports-color@8.1.1))(rollup@4.52.4)
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       callsites:
         specifier: 'catalog:'
         version: 3.1.0

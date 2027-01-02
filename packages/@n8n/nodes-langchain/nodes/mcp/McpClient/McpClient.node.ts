@@ -1,3 +1,11 @@
+import {
+	assertTypedMcpPin,
+	compileTypedMcpContract,
+	discoverBoundedMcpTools,
+	validateTypedMcpEndpoint,
+	validateTypedMcpInput,
+	validateTypedMcpOutput,
+} from 'n8n-core';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type {
 	IBinaryKeyData,
@@ -15,7 +23,12 @@ import { prettifyError } from 'zod/v4/core';
 import * as listSearch from './listSearch';
 import * as resourceMapping from './resourceMapping';
 import { credentials, transportSelect } from '../shared/descriptions';
-import type { McpAuthenticationOption, McpServerTransport } from '../shared/types';
+import {
+	isMcpOAuth2Authentication,
+	type McpAuthenticationOption,
+	type McpServerTransport,
+} from '../shared/types';
+import { getTypedContractDigest } from './typedLoadOptions';
 import {
 	connectMcpClientForCredential,
 	isStructuredContent,
@@ -32,7 +45,7 @@ export class McpClient implements INodeType {
 			dark: 'file:../mcp.dark.svg',
 		},
 		group: ['transform'],
-		version: [1, 1.1],
+		version: [1, 1.1, 1.2],
 		defaultVersion: 1.1,
 		defaults: {
 			name: 'MCP Client',
@@ -129,6 +142,22 @@ export class McpClient implements INodeType {
 						type: 'string',
 					},
 				],
+			},
+			{
+				displayName: 'Typed Contract Digest Name or ID',
+				name: 'typedContractDigest',
+				type: 'options',
+				default: '',
+				required: true,
+				noDataExpression: true,
+				description:
+					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+				hint: 'Select the pinned contract digest; expressions are disabled to protect schema integrity.',
+				typeOptions: {
+					loadOptionsMethod: 'getTypedContractDigest',
+					loadOptionsDependsOn: ['tool.value'],
+				},
+				displayOptions: { show: { '@version': [1.2] } },
 			},
 			{
 				displayName: 'Input Mode',
@@ -228,6 +257,7 @@ export class McpClient implements INodeType {
 	methods = {
 		listSearch,
 		resourceMapping,
+		loadOptions: { getTypedContractDigest },
 	};
 
 	async execute(
@@ -237,6 +267,16 @@ export class McpClient implements INodeType {
 		const serverTransport = this.getNodeParameter('serverTransport', 0) as McpServerTransport;
 		const endpointUrl = this.getNodeParameter('endpointUrl', 0) as string;
 		const node = this.getNode();
+		const typed = node.typeVersion >= 1.2;
+		if (typed) {
+			if (!isMcpOAuth2Authentication(authentication))
+				throw new NodeOperationError(node, 'Typed MCP requires an OAuth2 credential.');
+			try {
+				validateTypedMcpEndpoint(endpointUrl);
+			} catch {
+				throw new NodeOperationError(node, 'Typed MCP requires a verified public HTTPS endpoint.');
+			}
+		}
 		const client = await connectMcpClientForCredential(this, {
 			authentication,
 			serverTransport,
@@ -249,6 +289,9 @@ export class McpClient implements INodeType {
 		}
 
 		try {
+			const typedTools = typed
+				? await discoverBoundedMcpTools(async (cursor) => await client.result.listTools({ cursor }))
+				: null;
 			const inputMode = this.getNodeParameter('inputMode', 0, 'manual') as 'manual' | 'json';
 			const items = this.getInputData();
 			const returnData: INodeExecutionData[] = [];
@@ -262,6 +305,21 @@ export class McpClient implements INodeType {
 					} else {
 						parameters = this.getNodeParameter('jsonInput', itemIndex) as IDataObject;
 					}
+
+					const typedContract = typedTools
+						? (() => {
+								const discovered = typedTools.find((t) => t.name === tool);
+								if (!discovered || typedTools.filter((t) => t.name === tool).length !== 1)
+									throw Error('Typed MCP tool is missing or ambiguous.');
+								const contract = compileTypedMcpContract(discovered);
+								assertTypedMcpPin(
+									contract,
+									this.getNodeParameter('typedContractDigest', itemIndex) as string,
+								);
+								validateTypedMcpInput(contract, parameters);
+								return contract;
+							})()
+						: null;
 
 					const result = (await client.result.callTool(
 						{
@@ -289,6 +347,18 @@ export class McpClient implements INodeType {
 							message: continueOnFail ? errorMessage : serverMessage,
 							description: continueOnFail ? `${serverMessage}\n\n${description}` : description,
 						});
+					}
+
+					if (typedContract) {
+						validateTypedMcpOutput(typedContract, result.structuredContent);
+						if (!isStructuredContent(result.structuredContent))
+							throw Error('Typed MCP structured output required.');
+						// Do not expose untyped text/binary content as successful schema output.
+						returnData.push({
+							json: { structuredContent: { ...result.structuredContent } },
+							pairedItem: { item: itemIndex },
+						});
+						continue;
 					}
 
 					let binaryIndex = 0;
