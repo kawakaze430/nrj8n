@@ -184,7 +184,8 @@ export class Nrj8nReplayController {
 		try {
 			const {p,ctx} = await this.access(req,res,projectId);
 			await this.own(ctx,p,id);
-			const release = reserve(p), abort = new AbortController(), self = this;
+			const release = reserve(p), abort = new AbortController();
+			const readCurrent = async () => await this.own(ctx,p,id);
 			const close = () => {abort.abort(); release();};
 			res.setHeader('Content-Type','text/event-stream; charset=utf-8');
 			res.setHeader('X-Accel-Buffering','no');
@@ -194,7 +195,7 @@ export class Nrj8nReplayController {
 				let version = 0;
 				try {
 					while (!abort.signal.aborted && Date.now()<deadline) {
-						const row = await self.own(ctx,p,id);
+						const row = await readCurrent();
 						if (row.version !== version) {
 							version = row.version;
 							yield 'id: '+version+'\nevent: progress\ndata: '+JSON.stringify(metadata(row))+'\n\n';

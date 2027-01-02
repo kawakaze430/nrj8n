@@ -162,9 +162,9 @@ export class Nrj8nReplayHost {
 		if (!binding) throw unavailable();
 		const source = this.source, rawConfig = process.env.NRJ8N_F08_AUTHORITY;
 		const db = createNrj8nQueryExecutor({
-			async query(sql, params, structured) {
+			async query(sql, params) {
 				const runner = source.createQueryRunner();
-				try { return await runner.query(sql, params, structured); }
+				try { return await runner.query(sql, params, true); }
 				finally { await runner.release(); }
 			},
 		}, this.config.tablePrefix);
