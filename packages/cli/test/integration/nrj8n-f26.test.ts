@@ -67,17 +67,17 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 				rotated = false,
 				calls = 0;
 			const authority: BrandedEmailAuthority = {
-				authorize: (p, w, action) =>
-					Promise.resolve(
+				authorize: async (p, w, action) =>
+					await Promise.resolve(
 						p.tenantId === tenantId &&
 							w === 'workspace' &&
 							(action === 'dispatch' || action === 'reply'
 								? p.actorId === 'worker'
 								: p.actorId === 'owner'),
 					),
-				authorizeWorker: (p) => Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
-				prepare: (p, i) =>
-					Promise.resolve<VerifiedMailProfile>({
+				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				prepare: async (p, i) =>
+					await Promise.resolve<VerifiedMailProfile>({
 						...i,
 						tenantId: foreign ? other.tenantId : p.tenantId,
 						profileRevision: rotated ? 'v2' : 'v1',
@@ -91,16 +91,16 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 						dmarcAligned: true,
 						mtaStsEnforced: true,
 					}),
-				replyKey: (p, keyId) =>
-					Promise.resolve(
+				replyKey: async (p, keyId) =>
+					await Promise.resolve(
 						p.tenantId === tenantId && (keyId === undefined || keyId === 'reply-v1')
 							? { keyId: 'reply-v1', key: aliasKey }
 							: null,
 					),
-				inboundWebhookKey: (p) =>
-					Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker' ? inboundKey : null),
-				authorizeInbound: (p, event, profile) =>
-					Promise.resolve(
+				inboundWebhookKey: async (p) =>
+					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker' ? inboundKey : null),
+				authorizeInbound: async (p, event, profile) =>
+					await Promise.resolve(
 						p.tenantId === tenantId &&
 							profile.tenantId === tenantId &&
 							(event.kind !== 'reply' || event.peerRef === profile.recipientRef),
@@ -139,8 +139,8 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 					}
 					return { receipt, signature };
 				},
-				resolveSigner: (p, k) =>
-					Promise.resolve(p.tenantId === tenantId && k === 'fixture-r25' ? signer.publicKey : null),
+				resolveSigner: async (p, k) =>
+					await Promise.resolve(p.tenantId === tenantId && k === 'fixture-r25' ? signer.publicKey : null),
 			};
 			const service = new BrandedEmailService(db, coordinator, authority);
 			const input = {
