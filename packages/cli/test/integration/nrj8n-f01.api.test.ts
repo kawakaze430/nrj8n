@@ -117,8 +117,12 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		expect(v2Replay.status).toBe(200);
 		expect(v2Replay.body.data.executionId).toBe(executionId);
 		expect((await v2Agent.get(v2 + '/' + executionId)).body.data).toEqual(read.body.data);
-		expect((await testServer.restlessAgent.get(v2 + '/' + executionId + '/events')).status).toBe(401);
-		const stream = await v2Agent.get(v2 + '/' + executionId + '/events').set('Accept', 'text/event-stream');
+		expect((await testServer.restlessAgent.get(v2 + '/' + executionId + '/events')).status).toBe(
+			401,
+		);
+		const stream = await v2Agent
+			.get(v2 + '/' + executionId + '/events')
+			.set('Accept', 'text/event-stream');
 		expect(stream.status).toBe(200);
 		expect(stream.text).toContain('event: dag-progress');
 		expect(stream.text).toContain('"completedNodes":[]');

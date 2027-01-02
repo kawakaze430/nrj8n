@@ -356,7 +356,8 @@ export class DurableDagWorkflowService {
 		const dispatch = this.poolDispatchFn;
 		// Canonical-target executions are dispatched only through the durable F41
 		// handoff; the legacy callback must never run a second execution.
-		if (input.executionTarget || !dispatch) return { record, deduplicated: false, degradedFallbackUsed: true };
+		if (input.executionTarget || !dispatch)
+			return { record, deduplicated: false, degradedFallbackUsed: true };
 		const outcome = await this.circuitBreaker.execute(
 			async () => {
 				await dispatch(topologicalOrder, {
@@ -425,7 +426,11 @@ export class DurableDagWorkflowService {
 		const input = UpdateDurableDagSchema.parse(rawInput);
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return null;
-		if (existing.payload.executionTarget) throw new DagConflictError('CANONICAL_RUNTIME_OWNS_STATE', 'Canonical F41 runtime owns this execution state.');
+		if (existing.payload.executionTarget)
+			throw new DagConflictError(
+				'CANONICAL_RUNTIME_OWNS_STATE',
+				'Canonical F41 runtime owns this execution state.',
+			);
 
 		const currentStatus = UpdateDurableDagSchema.shape.status.safeParse(existing.status);
 		if (!currentStatus.success || !VALID_TRANSITIONS[currentStatus.data].includes(input.status)) {
@@ -513,7 +518,11 @@ export class DurableDagWorkflowService {
 		const startMs = Date.now();
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return false;
-		if (existing.payload.executionTarget) throw new DagConflictError('CANONICAL_HISTORY_IMMUTABLE', 'Preserve canonical execution history.');
+		if (existing.payload.executionTarget)
+			throw new DagConflictError(
+				'CANONICAL_HISTORY_IMMUTABLE',
+				'Preserve canonical execution history.',
+			);
 		if (!['completed', 'failed', 'cancelled'].includes(existing.status)) {
 			throw new DagConflictError(
 				'WORKFLOW_ACTIVE',

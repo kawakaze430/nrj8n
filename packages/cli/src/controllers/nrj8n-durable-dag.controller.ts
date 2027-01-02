@@ -1,6 +1,19 @@
 import { DatabaseConfig } from '@n8n/config';
-import { DataSource, ProjectRepository, SharedWorkflowRepository, UserRepository, type AuthenticatedRequest } from '@n8n/db';
-import { Get, Param, Post, ProjectScope, RestController, RootLevelController } from '@n8n/decorators';
+import {
+	DataSource,
+	ProjectRepository,
+	SharedWorkflowRepository,
+	UserRepository,
+	type AuthenticatedRequest,
+} from '@n8n/db';
+import {
+	Get,
+	Param,
+	Post,
+	ProjectScope,
+	RestController,
+	RootLevelController,
+} from '@n8n/decorators';
 import {
 	BadRequestError,
 	ConflictError,
@@ -83,12 +96,23 @@ export class Nrj8nDurableDagController {
 		}
 	}
 
-	private async actualWorkflowAcl(p: CanonicalDagPrincipal, target: DagExecutionTarget, action: CanonicalDagAction) {
-		if (!(await this.sharedWorkflowRepository.existsBy({ projectId: p.tenantId, workflowId: target.workflowId }))) return false;
+	private async actualWorkflowAcl(
+		p: CanonicalDagPrincipal,
+		target: DagExecutionTarget,
+		action: CanonicalDagAction,
+	) {
+		if (
+			!(await this.sharedWorkflowRepository.existsBy({
+				projectId: p.tenantId,
+				workflowId: target.workflowId,
+			}))
+		)
+			return false;
 		const user = await this.userRepository.findByIdWithRole(p.actorId);
 		if (!user) return false;
 		try {
-			const scope = action === 'create' || action === 'dispatch' ? 'workflow:update' : 'workflow:read';
+			const scope =
+				action === 'create' || action === 'dispatch' ? 'workflow:update' : 'workflow:read';
 			return await userHasScopes(user, [scope], false, { workflowId: target.workflowId });
 		} catch {
 			return false;
@@ -103,41 +127,82 @@ export class Nrj8nDurableDagController {
 			throw new ConflictError(error.message);
 		}
 		if (error instanceof z.ZodError) throw new BadRequestError('Invalid canonical DAG request.');
-		if (error instanceof Nrj8nIdempotencyConflict || error instanceof DagConflictError) throw new ConflictError(error.message);
+		if (error instanceof Nrj8nIdempotencyConflict || error instanceof DagConflictError)
+			throw new ConflictError(error.message);
 		throw error;
 	}
 
-	async canonical(req: Request, res: Response, p: CanonicalDagPrincipal, work: (service: CanonicalDagHandoffService, authority: ConfiguredCanonicalDagAuthority) => Promise<unknown>, preauth?: (authority: ConfiguredCanonicalDagAuthority) => void) {
+	async canonical(
+		req: Request,
+		res: Response,
+		p: CanonicalDagPrincipal,
+		work: (
+			service: CanonicalDagHandoffService,
+			authority: ConfiguredCanonicalDagAuthority,
+		) => Promise<unknown>,
+		preauth?: (authority: ConfiguredCanonicalDagAuthority) => void,
+	) {
 		for (const [header, value] of Object.entries(req.headers)) {
-			if (value !== undefined && SPOOFABLE_IDENTITY_HEADERS.some((name) => name === header.toLowerCase())) throw new ForbiddenError('Spoofed identity headers are forbidden.');
+			if (
+				value !== undefined &&
+				SPOOFABLE_IDENTITY_HEADERS.some((name) => name === header.toLowerCase())
+			)
+				throw new ForbiddenError('Spoofed identity headers are forbidden.');
 		}
 		const authority = this.configuredAuthority();
-		try { preauth?.(authority); } catch (error) { return this.canonicalFailure(error); }
-		if (!(await this.projectRepository.existsBy({ id: p.tenantId }))) throw new NotFoundError('Project not found.');
-		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres') throw new ServiceUnavailableError('Canonical durable DAG requires PostgreSQL.');
-		const source = this.dataSource;
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params) {
-				const runner = source.createQueryRunner();
-				try { return await runner.query(sql, params, true); }
-				finally { await runner.release(); }
-			},
-		}, this.databaseConfig.tablePrefix);
 		try {
-			const limit = await new PostgresTenantRateLimiter(db, { capacity: 120, refillPerSecond: 2 }).consume(p.tenantId, 'f01:canonical:' + p.actorId);
-			if (!limit.allowed) { res.setHeader('Retry-After', String(limit.retryAfterSeconds)); throw new TooManyRequestsError('Canonical DAG request rate exceeded.'); }
+			preauth?.(authority);
+		} catch (error) {
+			return this.canonicalFailure(error);
+		}
+		if (!(await this.projectRepository.existsBy({ id: p.tenantId })))
+			throw new NotFoundError('Project not found.');
+		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres')
+			throw new ServiceUnavailableError('Canonical durable DAG requires PostgreSQL.');
+		const source = this.dataSource;
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params) {
+					const runner = source.createQueryRunner();
+					try {
+						return await runner.query(sql, params, true);
+					} finally {
+						await runner.release();
+					}
+				},
+			},
+			this.databaseConfig.tablePrefix,
+		);
+		try {
+			const limit = await new PostgresTenantRateLimiter(db, {
+				capacity: 120,
+				refillPerSecond: 2,
+			}).consume(p.tenantId, 'f01:canonical:' + p.actorId);
+			if (!limit.allowed) {
+				res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+				throw new TooManyRequestsError('Canonical DAG request rate exceeded.');
+			}
 			res.setHeader('Cache-Control', 'no-store');
-			const service = new CanonicalDagHandoffService(db, new Nrj8nMutationCoordinator({
-				databaseType: source.options.type,
-				createRunner: () => source.createQueryRunner(),
-				tablePrefix: this.databaseConfig.tablePrefix,
-			}), this.encryptionKey(), authority);
+			const service = new CanonicalDagHandoffService(
+				db,
+				new Nrj8nMutationCoordinator({
+					databaseType: source.options.type,
+					createRunner: () => source.createQueryRunner(),
+					tablePrefix: this.databaseConfig.tablePrefix,
+				}),
+				this.encryptionKey(),
+				authority,
+			);
 			return await work(service, authority);
-		} catch (error) { return this.canonicalFailure(error); }
+		} catch (error) {
+			return this.canonicalFailure(error);
+		}
 	}
 
 	private encryptionKey() {
-		return createHmac('sha256', this.instanceSettings.encryptionKey).update('nrj8n-durable-dag-v1').digest('hex');
+		return createHmac('sha256', this.instanceSettings.encryptionKey)
+			.update('nrj8n-durable-dag-v1')
+			.digest('hex');
 	}
 
 	private async requireProject(req: AuthenticatedRequest, projectId: string) {
@@ -200,9 +265,12 @@ export class Nrj8nDurableDagController {
 			tablePrefix: this.databaseConfig.tablePrefix,
 		});
 		try {
-			if (input.data.executionTarget) await authorizeCanonicalDagDefinition(
-				this.configuredAuthority(), { tenantId: projectId, actorId: req.user.id }, input.data,
-			);
+			if (input.data.executionTarget)
+				await authorizeCanonicalDagDefinition(
+					this.configuredAuthority(),
+					{ tenantId: projectId, actorId: req.user.id },
+					input.data,
+				);
 			const created = await createDurableDagExecution(
 				coordinator,
 				{ tenantId: projectId, actorId: req.user.id },
@@ -288,19 +356,34 @@ export class Nrj8nDurableDagV2Controller {
 
 	@Post('/:projectId/canonical/dispatch')
 	@ProjectScope('project:update')
-	async dispatch(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string): Promise<unknown> {
+	async dispatch(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+	): Promise<unknown> {
 		const p = { tenantId: projectId, actorId: req.user.id };
-		return await this.legacy.canonical(req,res,p,async(service,authority)=>{
-			if (!await authority.canDispatchTenant(p)) throw new ForbiddenError('Canonical worker grant required.');
+		return await this.legacy.canonical(req, res, p, async (service, authority) => {
+			if (!(await authority.canDispatchTenant(p)))
+				throw new ForbiddenError('Canonical worker grant required.');
 			return await service.dispatch(p);
 		});
 	}
 
 	@Post('/:projectId/:executionId/refresh')
 	@ProjectScope('project:update')
-	async refresh(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('executionId') executionId: string): Promise<unknown> {
+	async refresh(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('executionId') executionId: string,
+	): Promise<unknown> {
 		const p = { tenantId: projectId, actorId: req.user.id };
-		return await this.legacy.canonical(req,res,p,async service=>await service.refresh(p,executionId));
+		return await this.legacy.canonical(
+			req,
+			res,
+			p,
+			async (service) => await service.refresh(p, executionId),
+		);
 	}
 
 	private bearer(req: Request) {
@@ -313,10 +396,28 @@ export class Nrj8nDurableDagV2Controller {
 	async planRead(req: Request, res: Response): Promise<void> {
 		const input = CanonicalDagSourceReadSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid canonical plan request.');
-		const { principal, workflowId, request } = input.data,token=this.bearer(req);
-		const result = await this.legacy.canonical(req,res,principal,async(service,authority)=>{
-			return authority.signSource(principal,workflowId,'plan/read',request,await service.planRead(principal,workflowId,request.executionId,request.revision));
-		},authority=>authority.authenticateSource(principal,{workflowId,revisionDigest:request.revision},token));
+		const { principal, workflowId, request } = input.data,
+			token = this.bearer(req);
+		const result = await this.legacy.canonical(
+			req,
+			res,
+			principal,
+			async (service, authority) => {
+				return authority.signSource(
+					principal,
+					workflowId,
+					'plan/read',
+					request,
+					await service.planRead(principal, workflowId, request.executionId, request.revision),
+				);
+			},
+			(authority) =>
+				authority.authenticateSource(
+					principal,
+					{ workflowId, revisionDigest: request.revision },
+					token,
+				),
+		);
 		res.status(200).json(result);
 	}
 
@@ -324,11 +425,30 @@ export class Nrj8nDurableDagV2Controller {
 	async inputRead(req: Request, res: Response): Promise<void> {
 		const input = CanonicalDagInputReadSchema.safeParse(req.body);
 		if (!input.success) throw new BadRequestError('Invalid canonical checkpoint request.');
-		const { principal, workflowId, request } = input.data,token=this.bearer(req);
-		const result = await this.legacy.canonical(req,res,principal,async(service,authority)=>{
-			const value=await service.inputRead(principal,workflowId,request.executionId,request.revision,request.inputRef,request.inputDigest);
-			return authority.signSource(principal,workflowId,'input/read',request,value);
-		},authority=>authority.authenticateSource(principal,{workflowId,revisionDigest:request.revision},token));
+		const { principal, workflowId, request } = input.data,
+			token = this.bearer(req);
+		const result = await this.legacy.canonical(
+			req,
+			res,
+			principal,
+			async (service, authority) => {
+				const value = await service.inputRead(
+					principal,
+					workflowId,
+					request.executionId,
+					request.revision,
+					request.inputRef,
+					request.inputDigest,
+				);
+				return authority.signSource(principal, workflowId, 'input/read', request, value);
+			},
+			(authority) =>
+				authority.authenticateSource(
+					principal,
+					{ workflowId, revisionDigest: request.revision },
+					token,
+				),
+		);
 		res.status(200).json(result);
 	}
 
