@@ -1,5 +1,11 @@
 import { DatabaseConfig } from '@n8n/config';
-import { DataSource, ProjectRepository, SharedWorkflowRepository, UserRepository, type AuthenticatedRequest } from '@n8n/db';
+import {
+	DataSource,
+	ProjectRepository,
+	SharedWorkflowRepository,
+	UserRepository,
+	type AuthenticatedRequest,
+} from '@n8n/db';
 import { Get, Post, Param, ProjectScope, RootLevelController } from '@n8n/decorators';
 import {
 	BadRequestError,
@@ -61,11 +67,13 @@ export class Nrj8nGitOpsController {
 			if (value !== undefined && SPOOFABLE_IDENTITY_HEADERS.some((h) => h === key.toLowerCase()))
 				throw new ForbiddenError('Spoofed identity headers are forbidden.');
 		}
-		if (!(await this.projectRepository.existsBy({ id: projectId }))) throw new NotFoundError('Project not found.');
-		if (workflowId !== undefined && (
-			!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId })) ||
-			!(await userHasScopes(req.user, ['workflow:read'], false, { workflowId }))
-		))
+		if (!(await this.projectRepository.existsBy({ id: projectId })))
+			throw new NotFoundError('Project not found.');
+		if (
+			workflowId !== undefined &&
+			(!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId })) ||
+				!(await userHasScopes(req.user, ['workflow:read'], false, { workflowId })))
+		)
 			throw new NotFoundError('Workflow not found.');
 		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres')
 			throw new ServiceUnavailableError('Native GitOps evidence requires PostgreSQL.');
@@ -75,15 +83,33 @@ export class Nrj8nGitOpsController {
 				process.env.NRJ8N_GITOPS_AUTHORITY ?? '',
 				(name) => process.env[name],
 				async (p, s, action) => {
-					if (p.tenantId !== projectId || s.workspaceId !== projectId ||
-						(workflowId !== undefined && (p.actorId !== req.user.id || s.workflowId !== workflowId || action === 'worker'))) return false;
-					if (!await this.sharedWorkflowRepository.existsBy({projectId,workflowId:s.workflowId})) return false;
-					const user = p.actorId === req.user.id ? req.user : await this.userRepository.findByIdWithRole(p.actorId);
+					if (
+						p.tenantId !== projectId ||
+						s.workspaceId !== projectId ||
+						(workflowId !== undefined &&
+							(p.actorId !== req.user.id || s.workflowId !== workflowId || action === 'worker'))
+					)
+						return false;
+					if (
+						!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId: s.workflowId }))
+					)
+						return false;
+					const user =
+						p.actorId === req.user.id
+							? req.user
+							: await this.userRepository.findByIdWithRole(p.actorId);
 					if (!user) return false;
 					try {
-						const scope = action === 'read' ? 'workflow:read' : action === 'promote' ? 'workflow:publish' : 'workflow:update';
-						return await userHasScopes(user,[scope],false,{workflowId:s.workflowId});
-					} catch { return false; }
+						const scope =
+							action === 'read'
+								? 'workflow:read'
+								: action === 'promote'
+									? 'workflow:publish'
+									: 'workflow:update';
+						return await userHasScopes(user, [scope], false, { workflowId: s.workflowId });
+					} catch {
+						return false;
+					}
 				},
 			);
 		} catch {
@@ -91,18 +117,24 @@ export class Nrj8nGitOpsController {
 		}
 		const source = this.dataSource;
 		// Never reserve a read connection while the coordinator opens its own transaction.
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params){
-				const runner=source.createQueryRunner();
-				try{return await runner.query(sql, params, true);}
-				finally{await runner.release();}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params) {
+					const runner = source.createQueryRunner();
+					try {
+						return await runner.query(sql, params, true);
+					} finally {
+						await runner.release();
+					}
+				},
 			},
-		}, this.databaseConfig.tablePrefix);
+			this.databaseConfig.tablePrefix,
+		);
 		try {
 			const limit = await new PostgresTenantRateLimiter(db, {
-					capacity: 120,
-					refillPerSecond: 2,
-				}).consume(projectId, 'gitops:api');
+				capacity: 120,
+				refillPerSecond: 2,
+			}).consume(projectId, 'gitops:api');
 			if (!limit.allowed) {
 				res.setHeader('Retry-After', String(limit.retryAfterSeconds));
 				throw new TooManyRequestsError('GitOps API rate exceeded.');
@@ -146,11 +178,13 @@ export class Nrj8nGitOpsController {
 		@Param('projectId') projectId: string,
 		@Param('kind') kind: string,
 	): Promise<unknown> {
-		if (kind !== 'preview' && kind !== 'promotion') throw new BadRequestError('Invalid GitOps worker topic.');
-		const worker = {tenantId:projectId,actorId:req.user.id};
-		return await this.service(req,res,projectId,undefined,async(svc,authority)=>{
-			if (!await authority.canWork(worker)) throw new ForbiddenError('Scoped GitOps worker grant required.');
-			return kind==='preview' ? await svc.previewNext(worker) : await svc.promotionNext(worker);
+		if (kind !== 'preview' && kind !== 'promotion')
+			throw new BadRequestError('Invalid GitOps worker topic.');
+		const worker = { tenantId: projectId, actorId: req.user.id };
+		return await this.service(req, res, projectId, undefined, async (svc, authority) => {
+			if (!(await authority.canWork(worker)))
+				throw new ForbiddenError('Scoped GitOps worker grant required.');
+			return kind === 'preview' ? await svc.previewNext(worker) : await svc.promotionNext(worker);
 		});
 	}
 	@Get('/:projectId/:workflowId/:previewId')

@@ -559,11 +559,11 @@ export class GitOpsWorkflowService {
 			required.some(
 				(c) =>
 					review.requiredChecks.filter(
-						(v) => v.name === c.name && v.appId === c.appId && v.success === true,
+						(v) => v.name === c.name && v.appId === c.appId && Object.is(v.success, true),
 					).length !== 1,
 			) ||
 			review.approvedReviewerIds.length < r.profile_json.requiredApprovals ||
-			review.approved !== true
+			!Object.is(review.approved, true)
 		)
 			throw fail(
 				'GITOPS_REVIEW_REQUIRED',

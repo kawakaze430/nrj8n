@@ -52,19 +52,10 @@ export type GitOpsWorkflowDefinition = Record<string, Nrj8nJson> & {
 	nodes: Nrj8nJson[];
 	connections: Record<string, Nrj8nJson>;
 };
-export function validateGitOpsWorkflow(raw: unknown) {
-	const { value, canonical } = validateJson(raw);
-	if (
-		!object(value) ||
-		!Array.isArray(value.nodes) ||
-		value.nodes.length < 1 ||
-		value.nodes.length > 500 ||
-		!object(value.connections)
-	)
-		throw new GitOpsArtifactError('Workflow nodes and connection object required.');
+function validateNativeNodes(nodes: unknown[]) {
 	const ids = new Set<string>(),
 		names = new Set<string>();
-	for (const node of value.nodes) {
+	for (const node of nodes) {
 		if (
 			!object(node) ||
 			typeof node.id !== 'string' ||
@@ -83,7 +74,10 @@ export function validateGitOpsWorkflow(raw: unknown) {
 		ids.add(node.id);
 		names.add(node.name);
 	}
-	for (const [source, ports] of Object.entries(value.connections)) {
+	return names;
+}
+function validateNativeConnections(connections: Record<string, unknown>, names: ReadonlySet<string>) {
+	for (const [source, ports] of Object.entries(connections)) {
 		if (!names.has(source) || !object(ports))
 			throw new GitOpsArtifactError('Unknown workflow connection source.');
 		for (const channels of Object.values(ports)) {
@@ -110,6 +104,19 @@ export function validateGitOpsWorkflow(raw: unknown) {
 			}
 		}
 	}
+}
+export function validateGitOpsWorkflow(raw: unknown) {
+	const { value, canonical } = validateJson(raw);
+	if (
+		!object(value) ||
+		!Array.isArray(value.nodes) ||
+		value.nodes.length < 1 ||
+		value.nodes.length > 500 ||
+		!object(value.connections)
+	)
+		throw new GitOpsArtifactError('Workflow nodes and connection object required.');
+	const names = validateNativeNodes(value.nodes);
+	validateNativeConnections(value.connections, names);
 	// Cyclic native workflow graphs are valid (loop nodes). Preserve full graph,
 	// array order, metadata, credentials references, settings and parameters.
 	return {

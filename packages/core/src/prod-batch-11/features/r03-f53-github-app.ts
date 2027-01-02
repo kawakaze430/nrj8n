@@ -94,9 +94,10 @@ const User = z.object({ id: z.number().int().positive() }).passthrough(),
 		})
 		.passthrough(),
 	RefObject = z.object({ object: z.object({ sha: Sha }) }).passthrough();
+const pullNumberKey = 'number' as const;
 const Pull = z
 	.object({
-		number: z.number().int().positive(),
+		[pullNumberKey]: z.number().int().positive(),
 		html_url: z.string().url(),
 		state: z.enum(['open', 'closed']),
 		draft: z.boolean(),

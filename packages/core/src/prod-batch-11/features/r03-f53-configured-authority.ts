@@ -202,7 +202,8 @@ export class ConfiguredGitOpsAuthority implements GitOpsAuthority {
 		};
 		add(this.revisionKeys, this.config.revisionKeys);
 		add(this.bridgeKeys, this.config.bridgeKeys);
-		if ([...this.bridgeKeys.keys()].some(id => this.revisionKeys.has(id))) throw Error('Revision and bridge trust keys must be distinct.');
+		if ([...this.bridgeKeys.keys()].some((id) => this.revisionKeys.has(id)))
+			throw Error('Revision and bridge trust keys must be distinct.');
 		const identities = this.config.profiles.map((x) =>
 			digest([x.tenantId, x.workspaceId, x.workflowId, x.actorId, x.profileRef]),
 		);
@@ -223,7 +224,18 @@ export class ConfiguredGitOpsAuthority implements GitOpsAuthority {
 	}
 	async canWork(p: P) {
 		for (const g of this.config.grants) {
-			if (g.tenantId === p.tenantId && g.workspaceId === p.tenantId && g.actorId === p.actorId && g.actions.includes('worker') && await this.nativeAuthorize(p, {workspaceId:g.workspaceId,workflowId:g.workflowId}, 'worker')) return true;
+			if (
+				g.tenantId === p.tenantId &&
+				g.workspaceId === p.tenantId &&
+				g.actorId === p.actorId &&
+				g.actions.includes('worker') &&
+				(await this.nativeAuthorize(
+					p,
+					{ workspaceId: g.workspaceId, workflowId: g.workflowId },
+					'worker',
+				))
+			)
+				return true;
 		}
 		return false;
 	}
@@ -252,7 +264,8 @@ export class ConfiguredGitOpsAuthority implements GitOpsAuthority {
 			entry
 				? new GitHubAppGitOpsAdapter(
 						profile,
-						async () => await Promise.resolve(this.readSecret(entry.githubInstallationTokenEnv) ?? null),
+						async () =>
+							await Promise.resolve(this.readSecret(entry.githubInstallationTokenEnv) ?? null),
 						this.fetcher,
 					)
 				: null,
@@ -411,7 +424,7 @@ export class ConfiguredGitOpsAuthority implements GitOpsAuthority {
 		this.bridgeVerify(p, s, 'f53-export-decision-v1', result.body, result.signature);
 		const b = result.body;
 		return (
-			b.allowed === true &&
+			Object.is(b.allowed, true) &&
 			b.revisionDigest === revision.revisionDigest &&
 			b.contentDigest === revision.contentDigest &&
 			b.repository === profile.repository &&

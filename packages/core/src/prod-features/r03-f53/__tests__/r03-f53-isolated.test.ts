@@ -140,14 +140,70 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 			head: { ref: previewBranch, sha: head, repo: { full_name: profile.repository } },
 			base: { ref: 'main', sha: base, repo: { full_name: profile.repository } },
 		};
+		const out = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+		const reviewResponse = async (path: string) => {
+			if (path === '/pulls/7') return await Promise.resolve(out(candidate));
+			if (path === '/pulls/7/reviews')
+				return await Promise.resolve(
+					out([
+						{
+							id: 1,
+							user: { id: 2 },
+							state: 'APPROVED',
+							commit_id: head,
+							submitted_at: '2027-01-01T00:00:00Z',
+						},
+						{
+							id: 2,
+							user: { id: 3 },
+							state: 'APPROVED',
+							commit_id: stale ? base : head,
+							submitted_at: '2027-01-01T00:00:00Z',
+						},
+						...(blocked
+							? [
+									{
+										id: 3,
+										user: { id: 4 },
+										state: 'CHANGES_REQUESTED',
+										commit_id: head,
+										submitted_at: '2027-01-01T00:00:00Z',
+									},
+								]
+							: []),
+					]),
+				);
+			if (path === '/commits/' + head + '/check-runs')
+				return await Promise.resolve(
+					out({
+						total_count: 1,
+						check_runs: [
+							{
+								name: 'NRJ8N Ephemeral Workflow Preview',
+								status: 'completed',
+								conclusion: 'success',
+								head_sha: head,
+								app: { id: appId },
+							},
+						],
+					}),
+				);
+			return undefined;
+		};
+		const parseBody = (body: RequestInit['body']) => {
+			if (body !== undefined && body !== null && typeof body !== 'string')
+				throw Error('Expected Git API JSON request body.');
+			return typeof body === 'string' && body ? (JSON.parse(body) as Record<string, unknown>) : undefined;
+		};
 		const transport: typeof fetch = async (input, init) => {
-			const url = new URL(String(input)),
-				path = url.pathname.replace('/repos/team/workflows', ''),
-				method = init?.method ?? 'GET',
-				body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+			const url = new URL(
+				typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+			);
+			const path = url.pathname.replace('/repos/team/workflows', ''),
+				method = init?.method ?? 'GET';
+			const body = parseBody(init?.body);
 			expect(url.origin).toBe('https://api.github.com');
 			expect(init?.redirect).toBe('error');
-			const out = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 			if (path === '/git/ref/heads/main')
 				return await Promise.resolve(out({ object: { sha: base } }));
 			if (path === '/git/ref/heads/' + previewBranch)
@@ -204,52 +260,8 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 				}
 				return await Promise.resolve(out(candidate));
 			}
-			if (path === '/pulls/7') return await Promise.resolve(out(candidate));
-			if (path === '/pulls/7/reviews')
-				return await Promise.resolve(
-					out([
-						{
-							id: 1,
-							user: { id: 2 },
-							state: 'APPROVED',
-							commit_id: head,
-							submitted_at: '2027-01-01T00:00:00Z',
-						},
-						{
-							id: 2,
-							user: { id: 3 },
-							state: 'APPROVED',
-							commit_id: stale ? base : head,
-							submitted_at: '2027-01-01T00:00:00Z',
-						},
-						...(blocked
-							? [
-									{
-										id: 3,
-										user: { id: 4 },
-										state: 'CHANGES_REQUESTED',
-										commit_id: head,
-										submitted_at: '2027-01-01T00:00:00Z',
-									},
-								]
-							: []),
-					]),
-				);
-			if (path === '/commits/' + head + '/check-runs')
-				return await Promise.resolve(
-					out({
-						total_count: 1,
-						check_runs: [
-							{
-								name: 'NRJ8N Ephemeral Workflow Preview',
-								status: 'completed',
-								conclusion: 'success',
-								head_sha: head,
-								app: { id: appId },
-							},
-						],
-					}),
-				);
+			const review = await reviewResponse(path);
+			if (review) return review;
 			throw Error('Unexpected Git API call ' + method + ' ' + path);
 		};
 		const adapter = new GitHubAppGitOpsAdapter(
