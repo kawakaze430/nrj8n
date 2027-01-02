@@ -82,7 +82,7 @@ export class ConfiguredF14Authority implements HybridSearchAuthority{
 		if(action==='sync')return false;
 		return b.grants.some(g=>g.actorId===p.actorId&&g.indexes.includes(index)&&g.actions.includes(action));
 	}
-	authorize:HybridSearchAuthority['authorize']=(p,index,action)=>Promise.resolve(this.allowed(p,index,action));
+	authorize:HybridSearchAuthority['authorize']=async(p,index,action)=>await Promise.resolve(this.allowed(p,index,action));
 	private async send(endpoint:Transport,p:HybridSearchPrincipal,operationId:string,purpose:Op,request:unknown){
 		const key=this.keys.get(endpoint),token=this.secret(endpoint.tokenEnv);
 		if(!key||!token||!/^[!-~]{16,8192}$/.test(token))throw unavailable();

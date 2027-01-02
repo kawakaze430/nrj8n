@@ -38,8 +38,8 @@ export class Nrj8nHybridSearchHost{
 	context(tenant:string,active:()=>boolean=()=>true,worker?:HybridSearchPrincipal){
 		if(!this.ready)throw unavailable();
 		const source=this.source,raw=process.env.NRJ8N_F14_AUTHORITY,authority=this.authority();
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
-			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		const db=createNrj8nQueryExecutor({async query(sql, params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.databaseConfig.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.databaseConfig.tablePrefix,
