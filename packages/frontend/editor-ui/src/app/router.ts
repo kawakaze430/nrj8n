@@ -1108,6 +1108,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/sealed-vault',
+		name: 'Nrj8nSealedVault',
+		component: async () => await import('@/features/credentials/Nrj8nSealedVaultView.vue'),
+		meta: { middleware: ['authenticated'], title: 'NRJ8N sealed vault' },
+	},
+	{
 		path: '/prod-control-plane/batch-4',
 		name: 'ProdBatch4ControlPlane',
 		component: async () =>
