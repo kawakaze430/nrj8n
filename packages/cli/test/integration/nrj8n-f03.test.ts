@@ -6,6 +6,8 @@ import {
 	createHitlApprovalTransaction,
 	createNrj8nQueryExecutor,
 	decideHitlApprovalTransaction,
+	readF03CardSnapshot,
+	commitF03CardDecisionInTransaction,
 	type HitlApprovalPayload,
 	type HitlWorkflowAuthorizer,
 	Nrj8nMutationCoordinator,
@@ -169,4 +171,24 @@ describe('F03 PostgreSQL approval transaction', () => {
 			await runner.release();
 		}
 	});
+	it('shares the canonical transaction for signed card votes and rejects the original gate on edit',async()=>{
+		const source=Container.get(DataSource);if(source.options.type!=='postgres')return;
+		const tenantId=randomUUID(),owner={tenantId,actorId:'owner'},reviewer={tenantId,actorId:'reviewer'},prefix=Container.get(DatabaseConfig).tablePrefix;
+		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,createRunner:()=>source.createQueryRunner(),tablePrefix:prefix});
+		const authorize:HitlWorkflowAuthorizer=async(_db,p,w,a)=>p.tenantId===tenantId&&w==='workflow'&&a.every(id=>id==='reviewer');
+		const input={workflowId:'workflow',nodeId:'node',title:'Signed card',approvers:['reviewer'],requiredQuorum:1,expiresInSeconds:3600};
+		const approved=(await createHitlApprovalTransaction(coordinator,owner,'card-1',input,authorize)).result.approvalId;
+		const edited=(await createHitlApprovalTransaction(coordinator,owner,'card-2',input,authorize)).result.approvalId;
+		const binding={approvalId:approved,approvalVersion:1,recipientActorId:reviewer.actorId,previewDigest:'a'.repeat(64)};
+		const decide=async(id:string,action:'approve'|'reject'|'edit',key:string,version=1)=>await coordinator.execute({...reviewer,operation:'f54.fixture',idempotencyKey:key,request:{id,action,version}},async db=>await commitF03CardDecisionInTransaction(db,reviewer,{...binding,approvalId:id,approvalVersion:version},action,action==='edit'?'Correct draft amount':null,authorize));
+		await expect(decide(approved,'approve','wrong-version',2)).rejects.toMatchObject({code:'VERSION_CONFLICT'});
+		const result=await decide(approved,'approve','vote');expect(result.result).toMatchObject({approvalId:approved,approvalVersion:2,outcome:'approved'});
+		const edit=await decide(edited,'edit','edit');expect(edit.result).toMatchObject({approvalId:edited,approvalVersion:2,outcome:'edit_requested'});
+		const db=createNrj8nQueryExecutor({async query(sql,params){const runner=source.createQueryRunner();try{return await runner.query(sql,params,true);}finally{await runner.release();}}},prefix);
+		expect(await readF03CardSnapshot(db,tenantId,edited,reviewer.actorId)).toMatchObject({status:'rejected',recipientHasVoted:true});
+		const delivery=await new PostgresNrj8nOutbox(db).claim(tenantId,20);
+		expect(delivery.filter(event=>event.topic==='nrj8n.hitl.approval.edit-requested')).toHaveLength(1);
+		expect(JSON.stringify(delivery)).not.toContain('Correct draft amount');
+	});
+
 });
