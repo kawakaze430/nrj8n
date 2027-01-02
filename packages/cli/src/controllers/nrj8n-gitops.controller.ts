@@ -154,7 +154,7 @@ export class Nrj8nGitOpsController {
 		});
 	}
 	@Get('/:projectId/:workflowId/:previewId')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async preview(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -171,7 +171,7 @@ export class Nrj8nGitOpsController {
 		);
 	}
 	@Get('/:projectId/:workflowId/:previewId/diff')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async diff(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -188,7 +188,7 @@ export class Nrj8nGitOpsController {
 		);
 	}
 	@Post('/:projectId/:workflowId')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async create(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -216,7 +216,7 @@ export class Nrj8nGitOpsController {
 		);
 	}
 	@Post('/:projectId/:workflowId/:previewId')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async action(
 		req: AuthenticatedRequest,
 		res: Response,
