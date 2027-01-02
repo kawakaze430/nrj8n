@@ -322,6 +322,58 @@ export interface CompiledLocale {
 	messages: Record<string, { effectiveLocale: string; ast: IcuNode[] }>;
 }
 
+function checkSimpleIcuNode(n: unknown[], kind: string, inPlural: boolean): boolean {
+	if (kind === 'text') {
+		if (n.length !== 2 || typeof n[1] !== 'string' || n[1].length > 1024 || unsafe(n[1]))
+			throw Error('Unsafe compiled ICU text.');
+		return true;
+	}
+	if (kind === 'hash') {
+		if (n.length !== 1 || !inPlural) throw Error('Invalid compiled plural hash.');
+		return true;
+	}
+	if (['arg', 'number', 'date', 'time'].includes(kind)) {
+		if (n.length !== 2 || typeof n[1] !== 'string' || !safeKey(n[1]))
+			throw Error('Invalid compiled ICU argument.');
+		return true;
+	}
+	return false;
+}
+function checkIcuOptions(options: unknown[], kind: string, depth: number, inPlural: boolean, count: {value:number}) {
+	const seen = new Set<string>();
+	for (const opt of options) {
+		if (
+			!Array.isArray(opt) ||
+			opt.length !== 2 ||
+			typeof opt[0] !== 'string' ||
+			seen.has(opt[0]) ||
+			(kind === 'select'
+				? !safeKey(opt[0])
+				: !/^(?:zero|one|two|few|many|other|=[0-9]{1,9})$/.test(opt[0]))
+		)
+			throw Error('Invalid compiled ICU option.');
+		seen.add(opt[0]);
+		checkIcuAst(opt[1], depth + 1, inPlural || kind !== 'select', count);
+	}
+	if (!seen.has('other')) throw Error('Missing compiled ICU fallback.');
+}
+function checkIcuChoice(n: unknown[], kind: string, depth: number, inPlural: boolean, count: {value:number}) {
+	if (
+		!['select', 'plural', 'selectordinal'].includes(kind) ||
+		n.length !== 4 ||
+		typeof n[1] !== 'string' ||
+		!safeKey(n[1]) ||
+		typeof n[2] !== 'number' ||
+		!Number.isSafeInteger(n[2]) ||
+		n[2] < 0 ||
+		n[2] > 999 ||
+		(kind === 'select' && n[2] !== 0) ||
+		!Array.isArray(n[3]) ||
+		n[3].length > 24
+	)
+		throw Error('Invalid compiled ICU choice.');
+	checkIcuOptions(n[3], kind, depth, inPlural, count);
+}
 function checkIcuAst(
 	raw: unknown,
 	depth = 0,
@@ -333,50 +385,7 @@ function checkIcuAst(
 	for (const n of raw) {
 		if (++count.value > 512 || !Array.isArray(n) || typeof n[0] !== 'string')
 			throw Error('Invalid compiled ICU node.');
-		const kind = n[0];
-		if (kind === 'text') {
-			if (n.length !== 2 || typeof n[1] !== 'string' || n[1].length > 1024 || unsafe(n[1]))
-				throw Error('Unsafe compiled ICU text.');
-			continue;
-		}
-		if (kind === 'hash') {
-			if (n.length !== 1 || !inPlural) throw Error('Invalid compiled plural hash.');
-			continue;
-		}
-		if (['arg', 'number', 'date', 'time'].includes(kind)) {
-			if (n.length !== 2 || typeof n[1] !== 'string' || !safeKey(n[1]))
-				throw Error('Invalid compiled ICU argument.');
-			continue;
-		}
-		if (
-			!['select', 'plural', 'selectordinal'].includes(kind) ||
-			n.length !== 4 ||
-			typeof n[1] !== 'string' ||
-			!safeKey(n[1]) ||
-			!Number.isSafeInteger(n[2]) ||
-			n[2] < 0 ||
-			n[2] > 999 ||
-			(kind === 'select' && n[2] !== 0) ||
-			!Array.isArray(n[3]) ||
-			n[3].length > 24
-		)
-			throw Error('Invalid compiled ICU choice.');
-		const seen = new Set<string>();
-		for (const opt of n[3]) {
-			if (
-				!Array.isArray(opt) ||
-				opt.length !== 2 ||
-				typeof opt[0] !== 'string' ||
-				seen.has(opt[0]) ||
-				(kind === 'select'
-					? !safeKey(opt[0])
-					: !/^(?:zero|one|two|few|many|other|=[0-9]{1,9})$/.test(opt[0]))
-			)
-				throw Error('Invalid compiled ICU option.');
-			seen.add(opt[0]);
-			checkIcuAst(opt[1], depth + 1, inPlural || kind !== 'select', count);
-		}
-		if (!seen.has('other')) throw Error('Missing compiled ICU fallback.');
+		if (!checkSimpleIcuNode(n, n[0], inPlural)) checkIcuChoice(n, n[0], depth, inPlural, count);
 	}
 }
 export function validateCompiledLocale(raw: unknown): CompiledLocale {
