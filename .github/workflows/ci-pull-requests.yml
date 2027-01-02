@@ -44,6 +44,8 @@ jobs:
         uses: ./.github/actions/setup-nodejs
       - name: Verify real migrated host PostgreSQL API and scoped access
         run: pnpm --filter n8n test:postgres:integration:tc test/integration/nrj8n --maxWorkers=1
+      - name: Verify dependency-free embedded SDK and React adapter
+        run: node scripts/nrj8n-f55-sdk-check.mjs
 
   required-checks:
     name: Required standalone verification
