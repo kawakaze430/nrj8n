@@ -197,6 +197,17 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 				? (JSON.parse(body) as Record<string, unknown>)
 				: undefined;
 		};
+		const gitReadResponse = (path: string) => {
+			if (path === '/git/ref/heads/main')
+				return out({ object: { sha: base } });
+			if (path === '/git/ref/heads/' + previewBranch)
+				return branch ? out({ object: { sha: head } }) : out({}, 404);
+			if (path === '/git/commits/' + base)
+				return out({ sha: base, tree: { sha: tree }, parents: [], message: 'base' });
+			if (path === '/git/commits/' + head)
+				return out({ sha: head, tree: { sha: tree }, parents: [{ sha: base }], message: 'NRJ8N preview ' + operationId });
+			return undefined;
+		};
 		const transport: typeof fetch = async (input, init) => {
 			const url = new URL(
 				typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
@@ -206,23 +217,8 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 			const body = parseBody(init?.body);
 			expect(url.origin).toBe('https://api.github.com');
 			expect(init?.redirect).toBe('error');
-			if (path === '/git/ref/heads/main')
-				return await Promise.resolve(out({ object: { sha: base } }));
-			if (path === '/git/ref/heads/' + previewBranch)
-				return await Promise.resolve(branch ? out({ object: { sha: head } }) : out({}, 404));
-			if (path === '/git/commits/' + base)
-				return await Promise.resolve(
-					out({ sha: base, tree: { sha: tree }, parents: [], message: 'base' }),
-				);
-			if (path === '/git/commits/' + head)
-				return await Promise.resolve(
-					out({
-						sha: head,
-						tree: { sha: tree },
-						parents: [{ sha: base }],
-						message: 'NRJ8N preview ' + operationId,
-					}),
-				);
+			const read = gitReadResponse(path);
+			if (read) return read;
 			if (path === '/git/blobs' && method === 'POST') {
 				expect(body).toEqual({ content: bytes.toString('base64'), encoding: 'base64' });
 				return await Promise.resolve(out({ sha: blobSha }));
