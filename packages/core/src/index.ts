@@ -27,6 +27,7 @@ export { CUSTOM_NODES_PACKAGE_NAME } from './nodes-loader/constants';
 export {
 	createNrj8nQueryExecutor,
 	PostgresUsageLedgerRepository,
+	qualifyNrj8nTable,
 	PostgresTenantRateLimiter,
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
@@ -53,3 +54,19 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	EmbeddedAnalyticsService,
+	EmbeddedAnalyticsError,
+	CreateEmbeddedAnalyticsSchema,
+	UpdateEmbeddedAnalyticsSchema,
+	createEmbeddedAnalyticsTransaction,
+	EMBEDDED_ANALYTICS_EVENT_TYPE,
+	nextAnalyticsRefresh,
+	scheduleAnalyticsRefresh,
+	normalizeEmbedOrigin,
+	type EmbedSigningKeys,
+	type DatasetAuthorizer,
+	type EmbeddedAnalyticsPayload,
+} from './prod-batch-5/features/r03-f23-embedded-analytics';
+export { PostgresBatch5FeatureRepository } from './prod-batch-5/db/batch5-postgres-repository';
