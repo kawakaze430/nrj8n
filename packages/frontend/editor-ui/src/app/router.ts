@@ -1188,6 +1188,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/gitops',
+		name: 'Nrj8nGitOpsPreview',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nGitOpsPreview.vue'),
+		meta: { middleware: ['authenticated'], title: 'GitOps workflow preview' },
+	},
+	{
 		path: '/prod-control-plane/batch-12',
 		name: 'ProdBatch12ControlPlane',
 		component: async () =>
