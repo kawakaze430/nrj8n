@@ -53,3 +53,15 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	WorkflowRunbookService,
+	compileRunbook,
+	extractRunbookGraph,
+	type RunbookAuthority,
+	type RunbookPublisher,
+	type TrustedRunbookSnapshot,
+	type RunbookRevision,
+	type RunbookGraph,
+	type RunbookPolicy,
+} from './prod-batch-15/features/r03-f73-workflow-runbook';
