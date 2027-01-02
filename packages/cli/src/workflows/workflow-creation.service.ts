@@ -204,6 +204,8 @@ export class WorkflowCreationService {
 			/** For a caller that fills the workflow in a following update, which writes the first real version. */
 			skipHistoryVersion?: boolean;
 			batchContext?: WorkflowCreateBatchContext;
+			/** A caller owning a real outer transaction registers the normal post-commit notifications. */
+			deferAfterCommit?: (postCommitWork: () => Promise<void>) => void;
 		} = {},
 		ctx: OperationContext = {},
 	): Promise<WorkflowEntity> {
@@ -220,7 +222,10 @@ export class WorkflowCreationService {
 			versionDescription,
 			skipHistoryVersion = false,
 			batchContext,
+			deferAfterCommit,
 		} = options;
+		if (deferAfterCommit && !ctx.trx)
+			throw new InternalServerError('Deferred create requires an active native transaction.');
 
 		// Callers can preset the id, so every create path applies the REST workflow id rule.
 		if (newWorkflow.id && !isSafeObjectKey(newWorkflow.id)) {
@@ -249,9 +254,12 @@ export class WorkflowCreationService {
 
 		let project: Project | null =
 			batchContext?.project ??
-			(await this.projectService.getProjectWithScope(user, effectiveProjectId, [
-				'workflow:create',
-			]));
+			(await this.projectService.getProjectWithScope(
+				user,
+				effectiveProjectId,
+				['workflow:create'],
+				deferAfterCommit ? ctx : undefined,
+			));
 		if (!project) {
 			if (!(await this.projectRepository.exists({ where: { id: effectiveProjectId } }))) {
 				throw new NotFoundError('Project not found');
@@ -384,7 +392,7 @@ export class WorkflowCreationService {
 		const floor = batchContext?.redactionFloor ?? (await this.readActiveRedactionFloor());
 
 		const savedWorkflow = await this.workflowRepository.runInTransaction(
-			{ policyCleared: cleared },
+			deferAfterCommit ? { ...ctx, policyCleared: cleared } : { policyCleared: cleared },
 			async (transactionManager, trxCtx) => {
 				project = await this.projectService.getProjectWithScope(
 					user,
@@ -446,6 +454,7 @@ export class WorkflowCreationService {
 						versionName || versionDescription
 							? { name: versionName, description: versionDescription }
 							: undefined,
+						{ propagateErrors: !!deferAfterCommit },
 					);
 				}
 
@@ -474,22 +483,27 @@ export class WorkflowCreationService {
 			});
 		}
 
-		await this.externalHooks.run('workflow.afterCreate', [
-			savedWorkflow,
-			this.workflowHookContextService,
-			toWorkflowLifecycleHookActor(user),
-		]);
-		this.eventService.emit('workflow-created', {
-			user,
-			workflow: newWorkflow,
-			publicApi,
-			projectId: project.id,
-			projectType: project.type,
-			uiContext,
-			source,
-			loginId: loginIdOf(ctx),
-		});
-
+		const createdProject = project;
+		if (!createdProject) throw new InternalServerError('Created workflow project unavailable.');
+		const notifyAfterCommit = async () => {
+			await this.externalHooks.run('workflow.afterCreate', [
+				savedWorkflow,
+				this.workflowHookContextService,
+				toWorkflowLifecycleHookActor(user),
+			]);
+			this.eventService.emit('workflow-created', {
+				user,
+				workflow: newWorkflow,
+				publicApi,
+				projectId: createdProject.id,
+				projectType: createdProject.type,
+				uiContext,
+				source,
+				loginId: loginIdOf(ctx),
+			});
+		};
+		if (deferAfterCommit) deferAfterCommit(notifyAfterCommit);
+		else await notifyAfterCommit();
 		return savedWorkflow;
 	}
 

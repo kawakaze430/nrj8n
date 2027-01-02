@@ -1108,6 +1108,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/importer',
+		name: 'Nrj8nNativeImporter',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nImporterView.vue'),
+		meta: { middleware: ['authenticated'], title: 'NRJ8N workflow importer' },
+	},
+	{
 		path: '/prod-control-plane/batch-4',
 		name: 'ProdBatch4ControlPlane',
 		component: async () =>
