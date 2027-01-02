@@ -271,7 +271,7 @@ async function obtainReceipt(a: DurableAuthority, p: Principal, request: StepReq
 		throw fail('DURABLE_RECEIPT_INVALID', 'Checkpoint receipt signature or scope invalid.');
 	}
 }
-function validateProjectionGenesis(row:Run,first:JournalEvent|undefined){
+function validateProjectionGenesis(row: Run, first: JournalEvent | undefined) {
 	if (
 		!first ||
 		first.kind !== 'execution_created' ||

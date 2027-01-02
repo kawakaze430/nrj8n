@@ -736,8 +736,20 @@ describe('F41 canonical F03 durable human approval adapter', () => {
 		expect(calls.mock.calls.length).toBeGreaterThan(10);
 		const evidence = await agent.get(path + '/runs/' + runId + '/journal');
 		expect(evidence.status).toBe(200);
-		expect(evidence.body.data.events.map((event:{kind:string;stepId:string|null})=>[event.kind,event.stepId])).toEqual([
-			['execution_created',null],['step_reserved','a'],['step_completed','a'],['step_reserved','gate'],['step_completed','gate'],['step_reserved','c'],['step_completed','c'],['execution_completed',null],
+		expect(
+			evidence.body.data.events.map((event: { kind: string; stepId: string | null }) => [
+				event.kind,
+				event.stepId,
+			]),
+		).toEqual([
+			['execution_created', null],
+			['step_reserved', 'a'],
+			['step_completed', 'a'],
+			['step_reserved', 'gate'],
+			['step_completed', 'gate'],
+			['step_reserved', 'c'],
+			['step_completed', 'c'],
+			['execution_completed', null],
 		]);
 		expect(JSON.stringify(evidence.body.data)).not.toContain('private-before');
 	}, 90000);
