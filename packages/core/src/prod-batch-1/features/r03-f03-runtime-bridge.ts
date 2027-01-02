@@ -219,6 +219,47 @@ export class ConfiguredHitlRuntimeAuthority {
 			metadata: { [HITL_RUNTIME_METADATA]: { body, signature } },
 		};
 	}
+	private inspectDecisions(row: ApprovalRow, policy: ReturnType<ConfiguredHitlRuntimeAuthority['policy']>) {
+		const p = row.payload;
+		const created = Date.parse(p.cloudEvent.time),
+			expiry = Date.parse(p.expiresAt);
+		if (
+			!Number.isFinite(created) ||
+			!Number.isFinite(expiry) ||
+			expiry - created !== policy.expiresInSeconds * 1000 ||
+			p.cloudEvent.tenantid !== row.tenantId
+		)
+			throw invalid();
+		let clock = 0,
+			previous = created;
+		const actors = new Set<string>();
+		for (const vote of p.decisions) {
+			const at = Date.parse(vote.decidedAt);
+			if (
+				!policy.approvers.includes(vote.actorId) ||
+				actors.has(vote.actorId) ||
+				!['approve', 'reject', 'escalate'].includes(vote.decision) ||
+				!Number.isSafeInteger(vote.lamportClock) ||
+				vote.lamportClock <= clock ||
+				!Number.isFinite(at) ||
+				at < previous ||
+				at >= expiry
+			)
+				throw invalid();
+			actors.add(vote.actorId);
+			clock = vote.lamportClock;
+			previous = at;
+		}
+		const derived = deriveStatus(p);
+		if (
+			p.lamportClock !== clock ||
+			row.status !== derived.status ||
+			p.quorumMet !== derived.quorum ||
+			p.rejected !== derived.rejects
+		)
+			throw invalid();
+		return { derived, expiry };
+	}
 	private inspect(b: Binding, row: ApprovalRow, nowMs: number) {
 		const p = row.payload,
 			policy = this.policy(b),
@@ -277,43 +318,7 @@ export class ConfiguredHitlRuntimeAuthority {
 						payload: p,
 					});
 		if (checksum !== row.auditChecksum) throw invalid();
-		const created = Date.parse(p.cloudEvent.time),
-			expiry = Date.parse(p.expiresAt);
-		if (
-			!Number.isFinite(created) ||
-			!Number.isFinite(expiry) ||
-			expiry - created !== policy.expiresInSeconds * 1000 ||
-			p.cloudEvent.tenantid !== row.tenantId
-		)
-			throw invalid();
-		let clock = 0,
-			previous = created;
-		const actors = new Set<string>();
-		for (const vote of p.decisions) {
-			const at = Date.parse(vote.decidedAt);
-			if (
-				!policy.approvers.includes(vote.actorId) ||
-				actors.has(vote.actorId) ||
-				!['approve', 'reject', 'escalate'].includes(vote.decision) ||
-				!Number.isSafeInteger(vote.lamportClock) ||
-				vote.lamportClock <= clock ||
-				!Number.isFinite(at) ||
-				at < previous ||
-				at >= expiry
-			)
-				throw invalid();
-			actors.add(vote.actorId);
-			clock = vote.lamportClock;
-			previous = at;
-		}
-		const derived = deriveStatus(p);
-		if (
-			p.lamportClock !== clock ||
-			row.status !== derived.status ||
-			p.quorumMet !== derived.quorum ||
-			p.rejected !== derived.rejects
-		)
-			throw invalid();
+		const { derived, expiry } = this.inspectDecisions(row, policy);
 		const outcome =
 			derived.status === 'approved'
 				? 'completed'
