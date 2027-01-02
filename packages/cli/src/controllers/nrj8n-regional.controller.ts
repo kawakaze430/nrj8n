@@ -90,10 +90,22 @@ export class Nrj8nRegionalController {
 		} catch {
 			throw new ServiceUnavailableError('Trusted regional profiles are not configured.');
 		}
-		const runner = this.dataSource.createQueryRunner();
+		// Release each read connection before a separate mutation transaction.
+		const source = this.dataSource;
+		const executor = createNrj8nQueryExecutor(
+			{
+				async query(sql, params) {
+					const runner = source.createQueryRunner();
+					try {
+						return await runner.query(sql, params, true);
+					} finally {
+						await runner.release();
+					}
+				},
+			},
+			this.databaseConfig.tablePrefix,
+		);
 		try {
-			await runner.connect();
-			const executor = createNrj8nQueryExecutor(runner, this.databaseConfig.tablePrefix);
 			const limiter = new PostgresTenantRateLimiter(executor, {
 				capacity: 120,
 				refillPerSecond: 2,
@@ -125,8 +137,6 @@ export class Nrj8nRegionalController {
 			if (error instanceof z.ZodError)
 				throw new BadRequestError('Invalid regional request schema.');
 			throw error;
-		} finally {
-			await runner.release();
 		}
 	}
 	@Get('/:projectId/:directoryId')
@@ -156,7 +166,7 @@ export class Nrj8nRegionalController {
 		@Param('projectId') projectId: string,
 		@Param('directoryId') directoryId: string,
 	): Promise<unknown> {
-		const parsed = BodySchema.safeParse(req.body as unknown);
+		const parsed = BodySchema.safeParse(req.body);
 		if (!parsed.success) throw new BadRequestError('Invalid regional request schema.');
 		const i = parsed.data,
 			p = { tenantId: projectId, actorId: req.user.id },

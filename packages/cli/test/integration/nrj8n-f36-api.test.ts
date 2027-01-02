@@ -1,6 +1,8 @@
 import { createTeamProject, testDb } from '@n8n/backend-test-utils';
 import { DataSource } from '@n8n/db';
 import { Container } from '@n8n/di';
+import { ErrorReporter } from 'n8n-core';
+import { vi } from 'vitest';
 import {
 	geoDigest,
 	signRegionalHealth,
@@ -23,6 +25,7 @@ beforeEach(async () => {
 	await testDb.truncate(['User', 'Project']);
 });
 afterEach(() => {
+	vi.restoreAllMocks();
 	if (original === undefined) delete process.env[envKey];
 	else process.env[envKey] = original;
 });
@@ -85,19 +88,18 @@ describe('F36 authenticated public-path regional control surface', () => {
 				},
 			],
 		});
-		const invalid = await agent
-			.post(path)
-			.send({
-				action: 'create',
-				idempotencyKey: 'fake',
-				profileRef: 'profile',
-				simulatedEdgeTtfbMs: 1,
-			});
+		const invalid = await agent.post(path).send({
+			action: 'create',
+			idempotencyKey: 'fake',
+			profileRef: 'profile',
+			simulatedEdgeTtfbMs: 1,
+		});
 		expect(invalid.status).toBe(400);
+		const reported = vi.spyOn(Container.get(ErrorReporter), 'error');
 		const created = await agent
 			.post(path)
 			.send({ action: 'create', idempotencyKey: 'real', profileRef: 'profile' });
-		expect(created.status).toBe(200);
+		expect(created.status, JSON.stringify({body:created.body,errors:reported.mock.calls.map(([error])=>error instanceof Error?error.stack:String(error))})).toBe(200);
 		expect(created.body.data.result.topologyDigest).toBe(geoDigest(topology));
 		expect((await agent.get(path)).body.data.topology.tenantId).toBe(tenantId);
 		expect(
@@ -118,13 +120,11 @@ describe('F36 authenticated public-path regional control surface', () => {
 			ttfbSamplesMs: Array.from({ length: 20 }, (_, i) => 10 + i),
 			keyId: 'edge-key',
 		};
-		const measured = await agent
-			.post(path)
-			.send({
-				action: 'observe',
-				idempotencyKey: 'obs',
-				evidence: { observation, signature: signRegionalHealth(observation, signer.privateKey) },
-			});
+		const measured = await agent.post(path).send({
+			action: 'observe',
+			idempotencyKey: 'obs',
+			evidence: { observation, signature: signRegionalHealth(observation, signer.privateKey) },
+		});
 		expect(measured.status).toBe(200);
 		const selected = await agent.post(path).send({ action: 'route-read', edgeRef: 'edge' });
 		expect(selected.status).toBe(200);

@@ -128,7 +128,7 @@ export class ConfiguredRegionalAuthority implements RegionalAuthority {
 				d.directoryId === s.directoryId,
 		);
 	}
-	authorize(p: Principal, s: Scope, action: RegionalAction, target?: string): Promise<boolean> {
+	async authorize(p: Principal, s: Scope, action: RegionalAction, target?: string): Promise<boolean> {
 		const allowed =
 			this.directory(p, s)?.grants.some(
 				(g) =>
@@ -136,21 +136,21 @@ export class ConfiguredRegionalAuthority implements RegionalAuthority {
 					g.action === action &&
 					(target === undefined ? g.allowDirectory : g.targets.includes(target)),
 			) ?? false;
-		return Promise.resolve(allowed);
+		return await Promise.resolve(allowed);
 	}
-	resolveTopology(
+	async resolveTopology(
 		p: Principal,
 		s: Scope,
 		profileRef: string,
 		epoch: number,
 	): Promise<RegionalTopology | null> {
-		return Promise.resolve(
+		return await Promise.resolve(
 			this.directory(p, s)?.profiles.find(
 				(profile) => profile.profileRef === profileRef && profile.topology.epoch === epoch,
 			)?.topology ?? null,
 		);
 	}
-	resolveSigner(
+	async resolveSigner(
 		p: Principal,
 		s: Scope,
 		region: RegionCode,
@@ -159,7 +159,7 @@ export class ConfiguredRegionalAuthority implements RegionalAuthority {
 		edgeRef?: string,
 	): Promise<KeyObject | null> {
 		const d = this.directory(p, s);
-		if (!d) return Promise.resolve(null);
+		if (!d) return await Promise.resolve(null);
 		const k = d.keys.find(
 			(key) =>
 				key.region === region &&
@@ -167,9 +167,9 @@ export class ConfiguredRegionalAuthority implements RegionalAuthority {
 				key.purpose === purpose &&
 				key.edgeRef === (edgeRef ?? null),
 		);
-		if (!k || k.expiresAtMs <= Date.now()) return Promise.resolve(null);
+		if (!k || k.expiresAtMs <= Date.now()) return await Promise.resolve(null);
 		const id = geoDigest([d.tenantId, d.workspaceId, d.directoryId]);
-		return Promise.resolve(
+		return await Promise.resolve(
 			this.keyMap.get(geoDigest([id, region, keyId, purpose, edgeRef ?? null])) ?? null,
 		);
 	}

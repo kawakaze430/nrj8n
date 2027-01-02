@@ -75,7 +75,7 @@ export function validateRegionalTopology(t: RegionalTopology) {
 		typeof t.endpoints !== 'object' ||
 		Array.isArray(t.endpoints) ||
 		Object.keys(t.endpoints).sort().join(',') !== active.join(',') ||
-		active.some((r) => typeof t.endpoints[r] !== 'string' || !ref.test(t.endpoints[r]!))
+		active.some((r) => typeof t.endpoints[r] !== 'string' || !ref.test(t.endpoints[r]))
 	)
 		throw new RegionalProtocolError('Topology residency or endpoint scope mismatch.');
 	return t;

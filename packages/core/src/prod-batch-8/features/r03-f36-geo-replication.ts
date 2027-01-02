@@ -24,7 +24,6 @@ import {
 	mergeRegionalFrontier,
 	type RegionalTopology,
 	type RegionalHealth,
-	type RegionalFence,
 	type RegionalVersion,
 	type RegionCode,
 	type VerifiedHealth,
@@ -210,7 +209,7 @@ export class GeoReplicationService {
 	private async now(db: SqlQueryExecutor) {
 		const r = (
 			await db.query<{ now_ms: string }>(
-				`SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms`,
+				'SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms',
 			)
 		).rows[0];
 		const value = Number(r?.now_ms);
