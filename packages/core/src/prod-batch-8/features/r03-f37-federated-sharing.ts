@@ -248,7 +248,7 @@ export class FederatedSharingService {
 	private async clock(db: SqlQueryExecutor) {
 		const r = (
 			await db.query<{ now_ms: string }>(
-				`SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms`,
+				'SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms',
 			)
 		).rows[0];
 		const n = Number(r?.now_ms);

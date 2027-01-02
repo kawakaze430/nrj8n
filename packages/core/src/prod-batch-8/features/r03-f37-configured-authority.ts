@@ -115,13 +115,13 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 			this.keys.set(federationDigest([k.tenantId, k.workspaceId, k.keyId, k.purpose]), key);
 		}
 	}
-	authorize(
+	async authorize(
 		p: Principal,
 		s: Scope,
 		action: Parameters<FederationAuthority['authorize']>[2],
 		partnerTenantId?: string,
 	): Promise<boolean> {
-		return Promise.resolve(
+		return await Promise.resolve(
 			this.config.grants.some(
 				(g) =>
 					g.tenantId === p.tenantId &&
@@ -133,7 +133,7 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 			),
 		);
 	}
-	resolveSigner(
+	async resolveSigner(
 		tenantId: string,
 		workspaceId: string,
 		keyId: string,
@@ -147,12 +147,12 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 				r.purpose === purpose,
 		);
 		if (!k || k.state === 'revoked' || k.expiresAtMs <= Date.now())
-			return Promise.resolve({ state: 'denied' });
-		if (k.state === 'unavailable') return Promise.resolve({ state: 'unavailable' });
+			return await Promise.resolve({ state: 'denied' });
+		if (k.state === 'unavailable') return await Promise.resolve({ state: 'unavailable' });
 		const key = this.keys.get(federationDigest([tenantId, workspaceId, keyId, purpose]));
-		return Promise.resolve(key ? { state: 'key', key } : { state: 'denied' });
+		return await Promise.resolve(key ? { state: 'key', key } : { state: 'denied' });
 	}
-	checkApproval(
+	async checkApproval(
 		tenantId: string,
 		workspaceId: string,
 		decisionId: string,
@@ -165,7 +165,7 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 				r.decisionId === decisionId &&
 				r.bindingDigest === bindingDigest,
 		);
-		return Promise.resolve(
+		return await Promise.resolve(
 			!c || c.state === 'revoked' || c.expiresAtMs <= Date.now()
 				? 'revoked'
 				: c.state === 'unavailable'
@@ -173,7 +173,7 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 					: 'valid',
 		);
 	}
-	resolveAccessGrant(
+	async resolveAccessGrant(
 		p: Principal,
 		listing: FederationListing,
 		acceptance: FederationAcceptance,
@@ -188,18 +188,18 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 				g.bindingDigest === bindingDigest,
 		);
 		if (!a || a.state === 'revoked' || a.expiresAtMs <= Date.now())
-			return Promise.resolve({ state: 'denied' });
-		if (a.state === 'unavailable') return Promise.resolve({ state: 'unavailable' });
-		return Promise.resolve({ state: 'allowed', grantRef: a.grantRef, expiresAtMs: a.expiresAtMs });
+			return await Promise.resolve({ state: 'denied' });
+		if (a.state === 'unavailable') return await Promise.resolve({ state: 'unavailable' });
+		return await Promise.resolve({ state: 'allowed', grantRef: a.grantRef, expiresAtMs: a.expiresAtMs });
 	}
-	verifyAccessGrant(
+	async verifyAccessGrant(
 		grantRef: string,
 		bindingDigest: string,
 	): ReturnType<FederationAuthority['verifyAccessGrant']> {
 		const a = this.config.access.find(
 			(g) => g.grantRef === grantRef && g.bindingDigest === bindingDigest,
 		);
-		return Promise.resolve(
+		return await Promise.resolve(
 			!a || a.state === 'revoked' || a.expiresAtMs <= Date.now()
 				? 'revoked'
 				: a.state === 'unavailable'

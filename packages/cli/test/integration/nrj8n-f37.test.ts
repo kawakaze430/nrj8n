@@ -59,8 +59,8 @@ describe('F37 real PostgreSQL bilateral federation and marketplace', () => {
 			approvalValid = true,
 			grantCalls = 0;
 		const authority: FederationAuthority = {
-			authorize: (p, s, action) =>
-				Promise.resolve(
+			authorize: async (p, s, action) =>
+				await Promise.resolve(
 					s.ownerTenantId === owner.tenantId &&
 						s.listingId === 'listing' &&
 						((p.tenantId === owner.tenantId &&
@@ -73,8 +73,8 @@ describe('F37 real PostgreSQL bilateral federation and marketplace', () => {
 								p.actorId === worker.actorId &&
 								action === 'consume-access')),
 				),
-			resolveSigner: (tenant, workspace, keyId, purpose) =>
-				Promise.resolve(
+			resolveSigner: async (tenant, workspace, keyId, purpose) =>
+				await Promise.resolve(
 					offline
 						? { state: 'unavailable' }
 						: purpose === 'publisher' &&
@@ -93,22 +93,22 @@ describe('F37 real PostgreSQL bilateral federation and marketplace', () => {
 									? { state: 'key', key: approvalKey.publicKey }
 									: { state: 'denied' },
 				),
-			checkApproval: () =>
-				Promise.resolve(!approvalValid ? 'revoked' : offline ? 'unavailable' : 'valid'),
-			resolveAccessGrant: (p, l, a, r, b) => {
+			checkApproval: async () =>
+				await Promise.resolve(!approvalValid ? 'revoked' : offline ? 'unavailable' : 'valid'),
+			resolveAccessGrant: async (p, l, a, r, b) => {
 				grantCalls++;
 				expect(p.tenantId).toBe(partner.tenantId);
 				expect(l.resourceRef).toBe('dataset-opaque');
 				expect(a.partnerTenantId).toBe(partner.tenantId);
 				expect(b).toMatch(/^[a-f0-9]{64}$/);
-				return Promise.resolve(
+				return await Promise.resolve(
 					grantValid
 						? { state: 'allowed', grantRef: 'grant-opaque', expiresAtMs: now + 55000 }
 						: { state: 'denied' },
 				);
 			},
-			verifyAccessGrant: (ref) =>
-				Promise.resolve(ref === 'grant-opaque' && grantValid ? 'valid' : 'revoked'),
+			verifyAccessGrant: async (ref) =>
+				await Promise.resolve(ref === 'grant-opaque' && grantValid ? 'valid' : 'revoked'),
 		};
 		const svc = new FederatedSharingService(db, tx, authority),
 			s = { ownerTenantId: owner.tenantId, listingId: 'listing' };
