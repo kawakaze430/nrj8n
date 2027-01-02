@@ -53,3 +53,15 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	StandaloneWebService,
+	StandaloneWebError,
+	WEB_ROUTES,
+	ONBOARDING_STEPS,
+	CreateWebSessionSchema,
+	UpdateWebSessionSchema,
+	type WebRoute,
+	type WebPreferences,
+	type WebSessionSnapshot,
+} from './prod-batch-8/features/r03-f38-standalone-web';

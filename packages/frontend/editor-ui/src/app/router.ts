@@ -1056,6 +1056,22 @@ export const routes: RouteRecordRaw[] = [
 	},
 	...projectsRoutes,
 	{
+		path: '/nrj8n/workspace',
+		name: 'Nrj8nWorkspaceHome',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nWorkspaceHome.vue'),
+		meta: { middleware: ['authenticated'], title: 'Workspace home' },
+	},
+	{
+		path: '/ai-agents',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nWorkspaceHome.vue'),
+		meta: { middleware: ['authenticated'] },
+		beforeEnter: () =>
+			router.getRoutes().some((route) => route.path === '/home/agents')
+				? '/home/agents'
+				: { name: 'Nrj8nWorkspaceHome' },
+	},
+	{ path: '/admin/queues', redirect: { name: VIEWS.WORKER_VIEW } },
+	{
 		path: '/entity-not-found/:entityType(credential|workflow)',
 		props: true,
 		name: VIEWS.ENTITY_NOT_FOUND,
