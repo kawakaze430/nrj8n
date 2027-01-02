@@ -9,7 +9,7 @@ import { Nrj8nOAuthBrokerHost } from '@/credentials/nrj8n-oauth-broker-host';
 import { OauthService } from '@/oauth/oauth.service';
 import { ConfiguredNrj8nVaultKeys } from '@/credentials/nrj8n-vault-key-provider';
 
-import { createCredentials } from './shared/db/credentials';
+import { getCredentialById, saveCredential } from './shared/db/credentials';
 import { createMember, createOwner } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
 
@@ -240,7 +240,12 @@ describe('F07 native OAuth refresh broker', () => {
 		const owner = await createOwner();
 		const stranger = await createMember();
 		const [project, other] = await Promise.all([createTeamProject(undefined, owner), createTeamProject(undefined, owner)]);
-		const credential = await createCredentials({ name: 'OAuth fixture', type: 'oAuth2Api', data: 'fixture-ciphertext', usageScope: 'project', isResolvable: false }, project);
+		const endpoint='https://oauth.example.test/token';
+		const credential = await saveCredential({
+			name:'OAuth fixture',type:'oAuth2Api',isResolvable:false,
+			data:{clientId:'fixture-client',clientSecret:'fixture-secret',accessTokenUrl:endpoint,
+				oauthTokenData:{access_token:'initial-fixture-token',refresh_token:'initial-refresh-token'}},
+		},{project,role:'credential:owner'});
 		const path = (projectId: string) => '/api/v2/nrj8n/credential-vault-oauth-broker/' + projectId + '/oauth/' + credential.id;
 		const agent = server.authAgentFor(owner, { noRest: true });
 		const send = async (requestPath: string, key: string) => await agent.post(requestPath + '/refresh').set('Idempotency-Key', key).send({ schemaVersion: 1 });
@@ -262,6 +267,13 @@ describe('F07 native OAuth refresh broker', () => {
 				expect(revision).toBeUndefined();
 				expect(guard?.userId).toBe(owner.id);
 				expect(await guard?.authorize()).toBe(true);
+				expect(await guard?.authorizeEndpoint?.(endpoint)).toBe(true);
+				expect(await guard?.authorizeEndpoint?.(endpoint+'?changed=1')).toBe(false);
+				await guard?.onExchangeResult?.('success');
+				const previous=await getCredentialById(id);
+				if(!previous||!guard?.persistReceipt)throw Error('Native fixture missing.');
+				await oauth.encryptAndSaveData(previous,{oauthTokenData:{access_token:'private-fixture-token',refresh_token:'replacement-refresh',n8n_expires_at:2_000_000_000_000}},[],true,
+					async manager=>await guard.persistReceipt!(manager,2_000_000_000_000,'stored'));
 				return { headers: { Authorization: 'Bearer private-fixture-token' }, expiresAt: 2_000_000_000_000 };
 			});
 			expect((await server.restlessAgent.post(path(project.id) + '/refresh').set('Idempotency-Key', 'bad').send({schemaVersion:1})).status).toBe(401);

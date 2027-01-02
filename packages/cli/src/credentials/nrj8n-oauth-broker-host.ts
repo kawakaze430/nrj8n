@@ -7,6 +7,7 @@ import { Service } from '@n8n/di';
 import {
 	CredentialVaultError, InstanceSettings, NativeOAuthRefreshBroker, Nrj8nMutationCoordinator,
 	PostgresTenantRateLimiter, createNrj8nQueryExecutor, recordNativeOAuthReceipt, type VaultPrincipal,
+	oauthCircuitTarget, validateNativeOAuthCircuit, settleNativeOAuthCircuit,
 } from 'n8n-core';
 
 import { CredentialsService } from '@/credentials/credentials.service';
@@ -86,11 +87,30 @@ export class Nrj8nOAuthBrokerHost {
 		});
 		const broker = new NativeOAuthRefreshBroker(db, coordinator,
 			async (p,credentialId)=>(!scheduled||(!this.stopped&&this.instance.isLeader))&&await this.authorize(p,credentialId),
-			async (p, credentialId,jobId) => {
+			async (p, credentialId,jobId,target) => {
+				if(!target)throw new CredentialVaultError(503,'OAUTH_CIRCUIT_UNAVAILABLE','OAuth target admission unavailable.');
 				// No alternate token store or caller-supplied endpoint. Native uses
 				// credential-scoped policy, SSRF protection and its existing token exchange.
 				const result = await this.oauth.refreshOAuth2CredentialById(credentialId, p.tenantId, undefined, {
 					userId: p.actorId, authorize: async () => (!scheduled || (!this.stopped && this.instance.isLeader)) && await this.authorize(p, credentialId),
+					authorizeEndpoint:async endpoint=>{
+						if((scheduled&&(this.stopped||!this.instance.isLeader))||!await this.authorize(p,credentialId))return false;
+						const actual=oauthCircuitTarget(p.tenantId,endpoint,this.instance.encryptionKey);
+						if(actual.targetDigest!==target.targetDigest||actual.endpointDigest!==target.endpointDigest)return false;
+						return await validateNativeOAuthCircuit(db,p,credentialId,jobId,actual);
+					},
+					onExchangeResult:async outcome=>{
+						const runner=source.createQueryRunner();
+						try{
+							await runner.connect();
+							await runner.startTransaction('READ COMMITTED');
+							await settleNativeOAuthCircuit(createNrj8nQueryExecutor(runner,this.config.tablePrefix),p,credentialId,jobId,target,outcome);
+							await runner.commitTransaction();
+						}catch(error){
+							if(runner.isTransactionActive)await runner.rollbackTransaction();
+							throw error;
+						}finally{await runner.release();}
+					},
 					persistReceipt:async(manager,expiresAt,mode)=>{
 						const runner=manager.queryRunner;
 						if(!runner?.isTransactionActive||!this.ready||(scheduled&&(this.stopped||!this.instance.isLeader)))throw new CredentialVaultError(503,'OAUTH_RECEIPT_UNAVAILABLE','Native credential transaction unavailable.');
@@ -99,6 +119,11 @@ export class Nrj8nOAuthBrokerHost {
 					},
 				});
 				return result ? { expiresAt: result.expiresAt ?? null } : null;
+			},
+			async (p,credentialId)=>{
+				if((scheduled&&(this.stopped||!this.instance.isLeader))||!await this.authorize(p,credentialId))return null;
+				const endpoint=await this.oauth.resolveNativeOAuthBrokerEndpoint(credentialId,p.tenantId,p.actorId);
+				return endpoint?oauthCircuitTarget(p.tenantId,endpoint,this.instance.encryptionKey):null;
 			},
 		);
 		return { broker, rate: new PostgresTenantRateLimiter(db, { capacity: 60, refillPerSecond: 2 }) };

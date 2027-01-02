@@ -281,6 +281,26 @@ describe('ClientOAuth2', () => {
 			expect(result.fromErrorObject).toBe(false);
 		});
 
+		it('preserves 429 even when the OAuth body is a credential error', async () => {
+			mockTokenResponse({
+				status: 429,
+				headers: {'Content-Type':'application/json'},
+				body: JSON.stringify({error:'invalid_grant'}),
+			});
+			await expect(makeTokenCall()).rejects.toMatchObject({status:429,body:{error:'invalid_grant'}});
+		});
+
+		it('strict broker mode rejects a nominal success without an access token', async () => {
+			const strict=new ClientOAuth2({...client.options,requireAccessToken:true});
+			const call=async()=>await strict.accessTokenRequest({
+				url:config.accessTokenUri,method:'POST',body:{grant_type:'refresh_token',refresh_token:'test'},
+			});
+			mockTokenResponse({status:200,headers:{'Content-Type':'application/json'},body:JSON.stringify({refresh_token:'replacement'})});
+			await expect(call()).rejects.toMatchObject({code:'EEMPTYTOKEN',status:200});
+			mockTokenResponse({status:200,headers:{'Content-Type':'application/json'},body:JSON.stringify({access_token:config.accessToken})});
+			await expect(call()).resolves.toMatchObject({access_token:config.accessToken});
+		});
+
 		it('should reject 3xx responses with response errors', async () => {
 			mockTokenResponse({
 				status: 302,

@@ -27,6 +27,7 @@ export class AuthError extends Error {
 		readonly code = 'EAUTH',
 		/** True when `message` is the text of an `error` object in the server response. */
 		readonly fromErrorObject = false,
+		readonly status?: number,
 	) {
 		super(message);
 	}
@@ -47,16 +48,16 @@ function getErrorObjectText(value: unknown): string | undefined {
 export function getAuthError(body: {
 	error: string;
 	error_description?: string;
-}): Error | undefined {
+},status?:number): Error | undefined {
 	const message: unknown = ERROR_RESPONSES[body.error] ?? body.error_description ?? body.error;
 
 	if (!message) return undefined;
-	if (typeof message === 'string') return new AuthError(message, body);
+	if (typeof message === 'string') return new AuthError(message, body, undefined, false, status);
 
 	const errorObjectText = getErrorObjectText(message);
 	return errorObjectText
-		? new AuthError(errorObjectText, body, undefined, true)
-		: new AuthError(UNREADABLE_ERROR_MESSAGE, body);
+		? new AuthError(errorObjectText, body, undefined, true, status)
+		: new AuthError(UNREADABLE_ERROR_MESSAGE, body, undefined, false, status);
 }
 
 /**

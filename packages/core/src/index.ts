@@ -70,3 +70,10 @@ export {
 export { NativeOAuthRefreshBroker,recordNativeOAuthReceipt } from './prod-batch-2/features/r03-f07-native-oauth-broker';
 
 export { externalDekContext,sealCredentialWithWrapper,openCredentialWithWrapper,type VaultDekWrapper,type CredentialBinding,type VaultEnvelope } from './prod-batch-2/features/r03-f07-vault-envelope';
+
+export {
+	oauthCircuitTarget,
+	validateNativeOAuthCircuit,
+	settleNativeOAuthCircuit,
+	type OAuthCircuitOutcome,
+} from './prod-batch-2/features/r03-f07-oauth-circuit';

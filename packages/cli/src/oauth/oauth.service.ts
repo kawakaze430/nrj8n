@@ -19,7 +19,7 @@ import { Service } from '@n8n/di';
 import { isRecord } from '@n8n/utils/is-record';
 import Csrf from 'csrf';
 import type { Request, Response } from 'express';
-import { Credentials, Cipher } from 'n8n-core';
+import { Credentials, Cipher, type OAuthCircuitOutcome } from 'n8n-core';
 import type { ICredentialDataDecryptedObject, IWorkflowExecuteAdditionalData } from 'n8n-workflow';
 import { jsonParse, MANAGED_VERSION_KEY } from 'n8n-workflow';
 
@@ -146,8 +146,38 @@ export interface OAuth2CredentialRefreshResult {
 export interface OAuth2BrokerContext {
 	userId: string;
 	authorize: () => Promise<boolean>;
+	/** Recheck the admitted exact endpoint at the real transport boundary. */
+	authorizeEndpoint?: (endpoint: string) => Promise<boolean>;
+	onExchangeResult?: (outcome: OAuthCircuitOutcome) => Promise<void>;
+	/** Internal transport marker after endpoint and SSRF authorization. */
+	onTransportAuthorized?: () => void;
 	/** Metadata-only receipt, written in the exact native token transaction. */
 	persistReceipt?:(manager:EntityManager,expiresAt:number|null,mode:'stored'|'observed')=>Promise<void>;
+}
+
+class OAuthBrokerEndpointDenied extends Error {
+	constructor() { super('OAuth broker endpoint or lease unavailable.'); }
+}
+
+/** Distinguish provider outage from credential-specific rejection. The native
+ * client preserves HTTP status for OAuth errors, so a 429 cannot be mistaken
+ * for a credential error simply because the response included an OAuth body. */
+export function classifyOAuthBrokerOutcome(error: unknown): OAuthCircuitOutcome {
+	if (error instanceof OAuthBrokerEndpointDenied) return 'neutral';
+	const value: Record<string, unknown> = isRecord(error) ? error : {};
+	const response: Record<string, unknown> = isRecord(value.response) ? value.response : {};
+	const status = typeof value.status === 'number' ? value.status : response.status;
+	if (typeof status === 'number' && (status === 429 || status >= 500)) return 'target-failure';
+	if (error instanceof OAuth2AuthError) {
+		const body: unknown = error.body;
+		const code = isRecord(body) ? body.error : undefined;
+		if (typeof code === 'string' && [
+			'invalid_grant','invalid_client','invalid_scope','invalid_request',
+			'unauthorized_client','unsupported_grant_type',
+		].includes(code)) return 'neutral';
+	}
+	if (typeof status === 'number' && status >= 400 && status < 500) return 'neutral';
+	return 'target-failure';
 }
 
 export interface OAuth2CredentialTokenRevision {
@@ -920,7 +950,14 @@ export class OauthService {
 		if (!broker) return bridge;
 		if (bridge === undefined) throw new AuthError('OAuth broker network policy unavailable.');
 		return {
-			validateUrl: async (url) => await bridge.validateUrl(url),
+			validateUrl: async (url) => {
+				if (broker.authorizeEndpoint && !await broker.authorizeEndpoint(new URL(url).href))
+					throw new OAuthBrokerEndpointDenied();
+				const result=await bridge.validateUrl(url);
+				if(!result.ok)throw new OAuthBrokerEndpointDenied();
+				broker.onTransportAuthorized?.();
+				return result;
+			},
 			validateRedirectSync: () => { throw new BadRequestError('OAuth broker token redirects denied.'); },
 			createSecureLookup: () => bridge.createSecureLookup(),
 		};
@@ -951,6 +988,7 @@ export class OauthService {
 			ignoreSSLIssues: oauthCredentials.ignoreSSLIssues,
 			authentication: oauthCredentials.authentication ?? 'header',
 			ssrfBridge: this.refreshNetworkBridge(broker),
+			...(broker ? { requireAccessToken: true } : {}),
 		});
 	}
 
@@ -1018,8 +1056,31 @@ export class OauthService {
 	private requireBrokerEndpoint(broker: OAuth2BrokerContext | undefined, credentials: OAuth2CredentialData) {
 		if (!broker) return;
 		const endpoint = new URL(credentials.accessTokenUrl ?? '');
-		if (endpoint.protocol !== 'https:' || endpoint.username.length > 0 || endpoint.password.length > 0 || credentials.ignoreSSLIssues === true) {
+		if (endpoint.protocol !== 'https:' || endpoint.username.length > 0 || endpoint.password.length > 0 || endpoint.hash || credentials.ignoreSSLIssues === true) {
 			throw new BadRequestError('Broker token exchange requires verified HTTPS.');
+		}
+	}
+
+	/** The broker resolves only the actual native credential's HTTPS token URL,
+	 * after its project/actor authorization. No caller-supplied endpoint. */
+	async resolveNativeOAuthBrokerEndpoint(credentialId:string,projectId:string,userId:string) {
+		const credential=await this.credentialsRepository.findOne({
+			where:{id:credentialId,usageScope:'project',isResolvable:false},relations:{shared:true},
+		});
+		if(!credential||!this.credentialIsAccessibleToProject(credential,projectId))return null;
+		const data=await this.getOAuthCredentials<OAuth2CredentialData>(credential,userId);
+		if(!data.oauthTokenData||!data.accessTokenUrl||data.ignoreSSLIssues===true)return null;
+		try{
+			const url=new URL(data.accessTokenUrl);
+			if(url.protocol!=='https:'||url.username||url.password||url.hash)return null;
+			return url.href;
+		}catch{return null;}
+	}
+
+	private async notifyOAuthBrokerResult(broker:OAuth2BrokerContext|undefined,outcome:OAuthCircuitOutcome){
+		try{await broker?.onExchangeResult?.(outcome);}catch{
+			// A provider exchange may already have rotated the token. A health
+			// evidence outage must never cause the native token write to be skipped.
 		}
 	}
 
@@ -1074,12 +1135,23 @@ export class OauthService {
 						await broker.persistReceipt!(manager,observed.expiresAt??null,'observed');
 					});
 				}
+				await this.notifyOAuthBrokerResult(broker,'neutral');
 				return observed;
 			}
 
 			this.requireBrokerEndpoint(broker, currentOAuthCredentials);
+			if(broker?.authorizeEndpoint&&!await broker.authorizeEndpoint(new URL(currentOAuthCredentials.accessTokenUrl!).href)){
+				await this.notifyOAuthBrokerResult(broker,'neutral');
+				throw new OAuthBrokerEndpointDenied();
+			}
+			if(broker&&currentOAuthCredentials.grantType!=='clientCredentials'&&!currentTokenData.refresh_token){
+				await this.notifyOAuthBrokerResult(broker,'neutral');
+				return null;
+			}
 			const resource = this.resolveOAuth2Resource(currentOAuthCredentials, currentTokenData);
-			const oAuthClient = this.createOAuth2ClientForRefresh(currentOAuthCredentials, resource, broker);
+			let transportAuthorized=false;
+			const transportBroker=broker?{...broker,onTransportAuthorized:()=>{transportAuthorized=true;}}:undefined;
+			const oAuthClient = this.createOAuth2ClientForRefresh(currentOAuthCredentials, resource, transportBroker);
 			const token = oAuthClient.createToken(
 				{
 					...currentTokenData,
@@ -1099,7 +1171,10 @@ export class OauthService {
 						? await token.client.credentials.getToken()
 						: await token.refresh();
 			} catch (error) {
-				if (broker) return null; // Never log provider details from broker jobs.
+				if (broker) {
+					await this.notifyOAuthBrokerResult(broker,transportAuthorized?classifyOAuthBrokerOutcome(error):'neutral');
+					return null; // Never log provider details from broker jobs.
+				}
 				if (this.isRevokedOAuth2GrantError(error)) {
 					throw new UserError('This credential needs to be reconnected.', { cause: error });
 				}
@@ -1110,6 +1185,7 @@ export class OauthService {
 				return null;
 			}
 
+			await this.notifyOAuthBrokerResult(broker,transportAuthorized?'success':'neutral');
 			const refreshedTokenData = this.mergeRefreshedOAuthTokenData(
 				currentTokenData,
 				refreshed.data,

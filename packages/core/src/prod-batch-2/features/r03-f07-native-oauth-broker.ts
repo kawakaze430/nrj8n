@@ -3,12 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { canonicalNrj8nJson, PostgresNrj8nOutbox, type Nrj8nMutationCoordinator } from '../../prod-batch-1/db/nrj8n-mutation';
 import { PostgresUsageLedgerRepository, qualifyNrj8nTable, type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
 import { CredentialVaultError, type VaultPrincipal } from './r03-f07-credential-vault';
+import { admitNativeOAuthCircuit, OAuthCircuitHeld, type OAuthCircuitTarget } from './r03-f07-oauth-circuit';
 
 type Status = 'queued' | 'running' | 'succeeded' | 'denied' | 'unknown';
 type JobState = { id: string; tenantId: string; actorId: string; credentialId: string; status: Status; version: number; leaseUntil: number | null; expiresAt: number | null };
 type JobRow = { id: string; tenant_id: string; actor_id: string; credential_id: string; status: Status; version: number; lease_until: string | number | null; expires_at: string | number | null; audit_checksum: string } & Record<string, unknown>;
 type Authority = (p: VaultPrincipal, credentialId: string) => Promise<boolean>;
-type Refresh = (p: VaultPrincipal, credentialId: string, jobId:string) => Promise<{ expiresAt: number | null } | null>;
+type Refresh = (p: VaultPrincipal, credentialId: string, jobId: string, target?: OAuthCircuitTarget) => Promise<{ expiresAt: number | null } | null>;
+type ResolveTarget = (p: VaultPrincipal, credentialId: string) => Promise<OAuthCircuitTarget | null>;
 
 const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_f07_oauth_jobs');
 const sum = (job: JobState) => createHash('sha256').update(canonicalNrj8nJson(job)).digest('hex');
@@ -77,6 +79,7 @@ export class NativeOAuthRefreshBroker {
 		private readonly coordinator: Nrj8nMutationCoordinator,
 		private readonly authorize: Authority,
 		private readonly refresh: Refresh,
+		private readonly resolveTarget?: ResolveTarget,
 	) {}
 
 	private async allowed(p: VaultPrincipal, credentialId: string): Promise<boolean> {
@@ -122,7 +125,7 @@ export class NativeOAuthRefreshBroker {
 		return job ? metadata(job) : null;
 	}
 
-	private async transition(old: JobState, status: Status, expiresAt: number | null = null) {
+	private async transition(old: JobState, status: Status, expiresAt: number | null = null, target?: OAuthCircuitTarget) {
 		const started=performance.now();
 		const clock = status === 'running' ? await this.db.query<{ now_ms: string }>(
 			'SELECT floor(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint AS now_ms',
@@ -136,7 +139,7 @@ export class NativeOAuthRefreshBroker {
 		// Each contender gets a distinct reservation. Only the successful state CAS
 		// may act; replay of a different contender must not inherit that success.
 		const result = await this.coordinator.execute(
-			{ ...principal(old), operation: 'f07.oauth.transition', idempotencyKey: randomUUID(), request: { id: old.id, version: old.version, status } },
+			{ ...principal(old), operation: 'f07.oauth.transition', idempotencyKey: randomUUID(), request: { id: old.id, version: old.version, status, target: target ? {...target} : null } },
 			async (db) => {
 				const updated = await db.query<JobRow>(
 					`UPDATE ${table(db)} SET status=$2,version=$3,lease_until=$4,expires_at=$5,audit_checksum=$6,updated_at=clock_timestamp()
@@ -145,6 +148,8 @@ export class NativeOAuthRefreshBroker {
 					[next.id, next.status, next.version, next.leaseUntil, next.expiresAt, sum(next), old.tenantId, old.actorId, old.version, sum(old)],
 				);
 				if (!updated.rows[0]) return null;
+				if (status === 'running' && target)
+					await admitNativeOAuthCircuit(db, principal(old), old.credentialId, old.id, target);
 				await audit(db, next,started);
 				return metadata(readState(updated.rows[0]));
 			},
@@ -160,7 +165,25 @@ export class NativeOAuthRefreshBroker {
 			const denied = await this.transition(current, 'denied');
 			return denied ? metadata(denied) : null;
 		}
-		const claimed = await this.transition(current, 'running');
+		let target: OAuthCircuitTarget | undefined;
+		if (this.resolveTarget) {
+			const resolved=await this.resolveTarget(p,credentialId);
+			if(!resolved){
+				const denied=await this.transition(current,'denied');
+				return denied?metadata(denied):null;
+			}
+			target=resolved;
+		}
+		let claimed:JobState|null;
+		try {
+			claimed=await this.transition(current,'running',null,target);
+		} catch(error) {
+			// The entire claim (including CAS and reservation) rolled back. This
+			// is the one known pre-network condition that safely stays queued.
+			if(!(error instanceof OAuthCircuitHeld))throw error;
+			await this.defer(current);
+			return metadata(current);
+		}
 		if (!claimed) return null;
 		let outcome: { expiresAt: number | null } | null = null;
 		try {
@@ -169,14 +192,15 @@ export class NativeOAuthRefreshBroker {
 				const denied = await this.transition(claimed, 'denied');
 				return denied ? metadata(denied) : null;
 			}
-			outcome = await this.refresh(p, credentialId,id);
+			outcome = await this.refresh(p, credentialId,id,target);
 		} catch {
 			// A token server may have rotated a refresh token before the reply was lost.
 			// Never retry ambiguous results, or claim they are a successful refresh.
 		}
 		const receipt=await readReceipt(this.db,claimed);
 		const expires=receipt?receipt.expiresAt:outcome?.expiresAt??null;
-		const verified=!!receipt||(outcome!==null&&(expires===null||(Number.isSafeInteger(expires)&&expires>0)));
+		// The production native adapter always requires committed token evidence.
+		const verified=!!receipt||(!this.resolveTarget&&outcome!==null&&(expires===null||(Number.isSafeInteger(expires)&&expires>0)));
 		const finished=await this.transition(claimed,verified?'succeeded':'unknown',verified?expires:null);
 		return finished?metadata(finished):null;
 	}

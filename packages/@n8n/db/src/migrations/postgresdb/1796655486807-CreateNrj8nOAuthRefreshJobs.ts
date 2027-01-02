@@ -31,12 +31,56 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 			IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Native OAuth receipts are immutable'; END IF;
 			IF NOT EXISTS(SELECT 1 FROM ${table} j WHERE j.id=NEW.job_id AND j.tenant_id=NEW.tenant_id AND j.actor_id=NEW.actor_id AND j.credential_id=NEW.credential_id AND j.status='running' AND j.lease_until>EXTRACT(EPOCH FROM clock_timestamp())*1000)
 			THEN RAISE EXCEPTION 'Native OAuth receipt requires active exact lease'; END IF;
-			RETURN NEW; END; $`);
+			RETURN NEW; END; $$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f07_oauth_receipt_guard')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${immutable}()`);
 		await runQuery(`CREATE TABLE ${backoff}(
 			job_id TEXT PRIMARY KEY REFERENCES ${table}(id) ON DELETE RESTRICT,
 			attempts INTEGER NOT NULL CHECK(attempts>0),available_at TIMESTAMPTZ NOT NULL
 		)`);
+		const circuits = escape.tableName('nrj8n_f07_oauth_circuits');
+		const admissions = escape.tableName('nrj8n_f07_oauth_admissions');
+		await runQuery(`CREATE TABLE ${circuits}(
+			tenant_id TEXT NOT NULL,target_digest CHAR(64) NOT NULL CHECK(target_digest~'^[a-f0-9]{64}$'),
+			state TEXT NOT NULL DEFAULT 'closed' CHECK(state IN ('closed','open','half-open')),
+			generation BIGINT NOT NULL DEFAULT 1 CHECK(generation>0 AND generation<=9007199254740991),
+			failures INTEGER NOT NULL DEFAULT 0 CHECK(failures BETWEEN 0 AND 1000),
+			open_until BIGINT CHECK(open_until>0),probe_job_id TEXT REFERENCES ${table}(id) ON DELETE RESTRICT,
+			probe_until BIGINT CHECK(probe_until>0),updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY(tenant_id,target_digest),
+			CHECK((state='closed' AND open_until IS NULL AND probe_job_id IS NULL AND probe_until IS NULL) OR
+				(state='open' AND open_until IS NOT NULL AND probe_job_id IS NULL AND probe_until IS NULL) OR
+				(state='half-open' AND open_until IS NULL AND probe_job_id IS NOT NULL AND probe_until IS NOT NULL))
+		)`);
+		await runQuery(`CREATE TABLE ${admissions}(
+			job_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,actor_id TEXT NOT NULL,credential_id TEXT NOT NULL,
+			target_digest CHAR(64) NOT NULL CHECK(target_digest~'^[a-f0-9]{64}$'),
+			endpoint_digest CHAR(64) NOT NULL CHECK(endpoint_digest~'^[a-f0-9]{64}$'),
+			generation BIGINT NOT NULL CHECK(generation>0 AND generation<=9007199254740991),probe BOOLEAN NOT NULL,
+			outcome TEXT CHECK(outcome IN ('success','target-failure','neutral')),
+			observed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			CHECK((outcome IS NULL)=(observed_at IS NULL)),
+			FOREIGN KEY(job_id,tenant_id,actor_id,credential_id) REFERENCES ${table}(id,tenant_id,actor_id,credential_id) ON DELETE RESTRICT,
+			FOREIGN KEY(tenant_id,target_digest) REFERENCES ${circuits}(tenant_id,target_digest) ON DELETE RESTRICT
+		)`);
+		const circuitGuard=escape.functionName('nrj8n_f07_admission_guard');
+		await runQuery(`CREATE FUNCTION ${circuitGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'OAuth circuit admission evidence is immutable'; END IF;
+			IF TG_OP='INSERT' THEN
+				IF NEW.outcome IS NOT NULL OR NOT EXISTS(
+					SELECT 1 FROM ${table} j JOIN ${circuits} c ON c.tenant_id=j.tenant_id AND c.target_digest=NEW.target_digest
+					WHERE j.id=NEW.job_id AND j.tenant_id=NEW.tenant_id AND j.actor_id=NEW.actor_id AND j.credential_id=NEW.credential_id
+					AND j.status='running' AND j.lease_until>EXTRACT(EPOCH FROM clock_timestamp())*1000
+					AND c.generation=NEW.generation AND ((c.state='closed' AND NOT NEW.probe) OR
+						(c.state='half-open' AND NEW.probe AND c.probe_job_id=NEW.job_id AND c.probe_until>EXTRACT(EPOCH FROM clock_timestamp())*1000))
+				) THEN RAISE EXCEPTION 'OAuth circuit admission requires exact active lease'; END IF;
+				RETURN NEW;
+			END IF;
+			IF OLD.outcome IS NOT NULL OR NEW.outcome IS NULL OR
+				(to_jsonb(OLD)-ARRAY['outcome','observed_at']) IS DISTINCT FROM (to_jsonb(NEW)-ARRAY['outcome','observed_at'])
+			THEN RAISE EXCEPTION 'OAuth circuit admission evidence is immutable'; END IF;
+			RETURN NEW; END; $$`);
+		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f07_admission_immutable')}
+			BEFORE INSERT OR UPDATE OR DELETE ON ${admissions} FOR EACH ROW EXECUTE FUNCTION ${circuitGuard}()`);
 		const guard = escape.functionName('nrj8n_f07_oauth_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -58,6 +102,9 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 		const table = escape.tableName('nrj8n_f07_oauth_jobs');
 		const rows = await runQuery<Array<{ has_data: boolean }>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
 		if (!Object.is(rows[0]?.has_data, false)) throw new Error('OAuth rollback blocked: preserve refresh evidence.');
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_admissions')}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f07_admission_guard')}()`);
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_circuits')}`);
 		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_backoff')}`);
 		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_receipts')}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f07_oauth_receipt_immutable')}()`);

@@ -37,6 +37,8 @@ export interface ClientOAuth2Options {
 	clientSecret?: string;
 	clientCertificate?: ClientCertificate;
 	accessTokenUri: string;
+	/** Strict native broker mode: a successful response must include a real access token. */
+	requireAccessToken?: boolean;
 	authentication?: OAuth2AuthenticationMethod;
 	authorizationUri?: string;
 	redirectUri?: string;
@@ -178,7 +180,7 @@ export class ClientOAuth2 {
 
 		if (response.status >= 400) {
 			const body = this.parseResponseBody<OAuth2AccessTokenErrorResponse>(response);
-			const authErr = getAuthError(body);
+			const authErr = getAuthError(body,response.status);
 
 			if (authErr) throw authErr;
 			else throw new ResponseError(response.status, response.data);
@@ -188,7 +190,10 @@ export class ClientOAuth2 {
 			throw new ResponseError(response.status, response.data);
 		}
 
-		return this.parseResponseBody<ClientOAuth2TokenData>(response);
+		const tokenData=this.parseResponseBody<ClientOAuth2TokenData>(response);
+		if(this.options.requireAccessToken && (typeof tokenData?.access_token!=='string'||!tokenData.access_token.trim()))
+			throw new ResponseError(response.status,undefined,'EEMPTYTOKEN','OAuth token endpoint did not return an access token.');
+		return tokenData;
 	}
 
 	/**
