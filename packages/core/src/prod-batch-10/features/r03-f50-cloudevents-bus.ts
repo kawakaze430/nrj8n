@@ -43,7 +43,12 @@ const EventText = z
 	.string()
 	.min(1)
 	.max(256)
-	.refine((value) => Array.from(value).every((c) => { const code=c.charCodeAt(0); return code>=32&&code!==127; }));
+	.refine((value) =>
+		Array.from(value).every((c) => {
+			const code = c.charCodeAt(0);
+			return code >= 32 && code !== 127;
+		}),
+	);
 export const CreatePortfolioEventSchema = z
 	.object({
 		specversion: z.literal('1.0'),
