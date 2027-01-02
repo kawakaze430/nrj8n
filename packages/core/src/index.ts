@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -53,3 +54,19 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export * from './prod-batch-9/features/r03-f43-capability-credentials';
+export {
+	CAPABILITY_AUDIENCE,
+	MAX_CAPABILITY_TTL_SECONDS,
+	allowedCapabilityAction,
+	parseStepCapabilityToken,
+	type CapabilityClaims,
+	type CapabilityContext,
+} from './prod-batch-9/features/r03-f43-capability-token';
+
+export {
+	ConfiguredCapabilityAuthority,
+	CapabilityPrincipalSchema,
+	capabilityOperationId,
+} from './prod-batch-9/features/r03-f43-configured-authority';
