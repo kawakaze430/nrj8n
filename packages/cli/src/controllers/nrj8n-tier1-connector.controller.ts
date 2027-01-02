@@ -30,8 +30,8 @@ export class Nrj8nTier1ConnectorController{
 		const source=this.dataSource;
 		// Do not hold a pool connection while the native credential finder
 		// performs its own permission queries or the mutation starts.
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
-			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		const db=createNrj8nQueryExecutor({async query(sql, params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.databaseConfig.tablePrefix);
 		try{
 			const limit=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:2}).consume(projectId,'connector-certification:api');
