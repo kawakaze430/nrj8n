@@ -55,7 +55,7 @@ describe('F13 native signed ingress and durable native execution handoff',()=>{
 			expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-bridge-source-token');
 			if(typeof init?.body!=='string')throw Error('Missing request.');
 			const msg=JSON.parse(init.body) as {contract:string;schemaVersion:number;principal:{tenantId:string;actorId:string};
-				operationId:string;purpose:string;nonce:string;request:{workflowId:string;eventType:string;eventRef:string}};
+				operationId:string;purpose:string;nonce:string;request:{workflowId:string;eventType:string;eventRef:string;};};
 			expect(msg.contract).toBe('contracts.workflow.cloudevents.v1');expect(msg.principal).toEqual({tenantId:project.id,actorId:owner.id});
 			const ref=msg.request.eventRef;
 			const event={specversion:'1.0',id:ref,source:'/broker',type:rule.sourceEventType,

@@ -48,8 +48,8 @@ export class Nrj8nCloudEventsBridgeHost{
 	context(tenant:string,active:()=>boolean=()=>true,worker?:BridgePrincipal){
 		if(!this.ready)throw unavailable();
 		const source=this.source,raw=process.env.NRJ8N_F13_AUTHORITY,authority=this.authority();
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
-			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		const db=createNrj8nQueryExecutor({async query(sql, params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.databaseConfig.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.databaseConfig.tablePrefix,
@@ -100,8 +100,8 @@ export class Nrj8nCloudEventsBridgeHost{
 			return {tenantId:tenant,workflowId:request.workflowId,operationId:request.operationId,executionId:row.id};
 		};
 		const native:BridgeDispatchAuthority={
-			workerAllowed:(p,w)=>authorize(p,w,'worker'),
-			actorAllowed:(p,w)=>authorize(p,w,'ingress'),
+			workerAllowed:async(p,w)=>await authorize(p,w,'worker'),
+			actorAllowed:async(p,w)=>await authorize(p,w,'ingress'),
 			lookup,
 			submit:async(w,request)=>{
 				const actor={tenantId:tenant,actorId:request.actorId},target=authority.target(tenant,request.workflowId);
@@ -126,7 +126,7 @@ export class Nrj8nCloudEventsBridgeHost{
 				if(!['active','draining'].includes(rule.status)||rule.payload.targetWorkflowId!==request.workflowId||
 					rule.payload.sourceEventType!==request.event.type||!matchesBridgeFilter(request.event.data,rule.payload.filterExpression))throw denied();
 				try{
-					await this.executionService.runWorkflow(workflow,node,[[{json:{cloudEvent:request.event as unknown as IDataObject}}]],
+					await this.executionService.runWorkflow(workflow,node,[[{json:{cloudEvent:request.event as IDataObject}}]],
 						additionalData,'trigger',undefined,dedupKey(request));
 				}catch(error){if(!(error instanceof DuplicateExecutionError))throw error;}
 				const acknowledged=await lookup(w,request);
@@ -135,7 +135,7 @@ export class Nrj8nCloudEventsBridgeHost{
 			},
 		};
 		return {repo,ruleService,getRule,createRule,updateRule,ingest,authorize,
-			receipts:(ruleId:string,limit:number,offset:number)=>listBridgeDispatchReceipts(db,tenant,ruleId,limit,offset),
+			receipts:async(ruleId:string,limit:number,offset:number)=>await listBridgeDispatchReceipts(db,tenant,ruleId,limit,offset),
 			rate:new PostgresTenantRateLimiter(db,{capacity:60,refillPerSecond:2}),dispatch:async(p:BridgePrincipal)=>await dispatchBridgeEvent(db,coordinator,p,native)};
 	}
 	async dispatchConfigured(worker:BridgePrincipal,active:()=>boolean=()=>true):Promise<unknown[]>{
