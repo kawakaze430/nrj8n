@@ -42,8 +42,9 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 		)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f51_tenant_updated')}
 			ON ${table} (tenant_id, updated_at DESC)`);
+		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f51_verified_cursor')} ON ${table} (tenant_id,id) WHERE payload ? 'providerEvidence'`);
 
-		const receipt=escape.tableName('nrj8n_f51_provider_receipts');
+		const receipt = escape.tableName('nrj8n_f51_provider_receipts');
 		await runQuery(`CREATE TABLE ${receipt}(
 			tenant_id TEXT NOT NULL,handoff_id TEXT NOT NULL,operation_id CHAR(64) NOT NULL CHECK(operation_id~'^[a-f0-9]{64}$'),
 			receipt_json JSONB NOT NULL,signature CHAR(128) NOT NULL CHECK(signature~'^[a-f0-9]{128}$'),
@@ -51,9 +52,13 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 			FOREIGN KEY(tenant_id,handoff_id) REFERENCES ${table}(tenant_id,id),
 			CHECK ((receipt_json->>'tenantId'=tenant_id AND receipt_json->>'handoffId'=handoff_id AND receipt_json->>'operationId'=operation_id AND receipt_json->>'outcome' IN('resumed','cancelled') AND jsonb_typeof(receipt_json->'idleVmMinutesBurned')='number' AND (receipt_json->>'idleVmMinutesBurned')::numeric>=0) IS TRUE)
 		)`);
-		const receiptGuard=escape.functionName('nrj8n_f51_receipt_guard');
-		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $f51$ BEGIN RAISE EXCEPTION 'Provider handoff receipt immutable'; END; $f51$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f51_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
+		const receiptGuard = escape.functionName('nrj8n_f51_receipt_guard');
+		await runQuery(
+			`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $f51$ BEGIN RAISE EXCEPTION 'Provider handoff receipt immutable'; END; $f51$`,
+		);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f51_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`,
+		);
 		const guard = escape.functionName('nrj8n_f51_handoff_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -97,7 +102,7 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 
 	async down({ escape, runQuery }: MigrationContext) {
 		const table = escape.tableName('nrj8n_agent_checkpoint_handoffs_f51');
-		const receipt=escape.tableName('nrj8n_f51_provider_receipts');
+		const receipt = escape.tableName('nrj8n_f51_provider_receipts');
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${table}) OR EXISTS(SELECT 1 FROM ${receipt}) AS has_data`,
 		);
