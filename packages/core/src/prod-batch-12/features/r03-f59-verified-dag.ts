@@ -124,7 +124,11 @@ export function compileSafeExpression(b: InputBinding) {
 		expression: "={{ $('" + b.stepId + "').first().json[" + JSON.stringify(b.field) + '] }}',
 	};
 }
-function validateCandidate(candidate: CandidateDag, contracts: readonly OperationContract[], sample: FieldShape) {
+function validateCandidate(
+	candidate: CandidateDag,
+	contracts: readonly OperationContract[],
+	sample: FieldShape,
+) {
 	validateShape(sample);
 	if (
 		!object(candidate) ||
@@ -246,7 +250,12 @@ function orderGraph(graph: ReturnType<typeof buildNodes>) {
 	if (order.length !== nodes.size) throw Error('Candidate graph contains a cycle.');
 	return order;
 }
-function verifyBindings(graph: ReturnType<typeof buildNodes>, registry: Map<string, OperationContract>, order: string[], sample: FieldShape) {
+function verifyBindings(
+	graph: ReturnType<typeof buildNodes>,
+	registry: Map<string, OperationContract>,
+	order: string[],
+	sample: FieldShape,
+) {
 	const { nodes, parents } = graph;
 	const ancestors = new Map<string, Set<string>>();
 	for (const id of order) {
