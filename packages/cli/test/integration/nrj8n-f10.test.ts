@@ -208,12 +208,17 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 			'cancelled',
 		);
 		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
-		const revoked = await service.create(owner,'revoked-request',{...input,maxCostMicros:1000});
+		const revoked = await service.create(owner, 'revoked-request', {
+			...input,
+			maxCostMicros: 1000,
+		});
 		expect(revoked.result.status).toBe('queued');
-		expect(await state()).toEqual({spent:4000,reserved:6000});
+		expect(await state()).toEqual({ spent: 4000, reserved: 6000 });
 		creatorRevoked = true;
-		expect(await service.dispatch(worker,revoked.result.id)).toMatchObject({status:'blocked_dlp'});
-		expect(await state()).toEqual({spent:4000,reserved:5000});
+		expect(await service.dispatch(worker, revoked.result.id)).toMatchObject({
+			status: 'blocked_dlp',
+		});
+		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
 		expect(providerCalls).toBe(1);
 		creatorRevoked = false;
 		quoteCost = 5000;
