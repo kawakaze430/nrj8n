@@ -39,3 +39,7 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { PlatformAdapter, PlatformIntegrationService, PlatformIntegrationError, CreatePlatformBindingSchema, UpdatePlatformBindingSchema, PlatformInvocationSchema, type PlatformAuthority, type PlatformOperation, type PlatformBootstrapResult } from './prod-batch-8/features/r03-f40-platform-integration';
+export { ConfiguredPlatformAuthority } from './prod-batch-8/features/r03-f40-configured-authority';
+export { PlatformProtocolError, PLATFORM_PARTICIPANTS, PLATFORM_WORKFLOW_REPOS, platformDigest, validateIntegrationPipelineDag, validateP3Contract, verifyPlatformOidc, signPlatformAuthorization, verifyPlatformAuthorization, signPlatformReceipt, verifyPlatformReceipt, signPlatformDispatch, verifyPlatformDispatch, boundedPlatformProbe, type PlatformOidcClaims, type PlatformAuthorizationReceipt, type PlatformStage, type PlatformBindingReceipt, type PlatformDispatchReceipt, type PlatformPrincipal } from './prod-batch-8/features/r03-f40-platform-protocol';
