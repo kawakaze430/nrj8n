@@ -53,3 +53,22 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	EdgeCachingService,
+	EdgeCachingError,
+	CreateEdgeCachePolicySchema,
+	UpdateEdgeCachePolicySchema,
+	edgeRequestBinding,
+	type EdgeCacheAuthority,
+	type VerifiedEdgeRequest,
+} from './prod-batch-5/features/r03-f21-edge-caching';
+export {
+	EdgeCacheRuntime,
+	BoundedEdgeLru,
+	edgeDigest,
+	edgeP95,
+	computeLatencyReductionPercent,
+	formatEdgeSseFrame,
+	type EdgeRemoteCache,
+} from './prod-batch-5/features/r03-f21-edge-runtime';

@@ -1118,6 +1118,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/edge-cache',
+		name: 'Nrj8nNativeEdgeCache',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nEdgeCacheView.vue'),
+		meta: { middleware: ['authenticated'], title: 'NRJ8N native edge cache' },
+	},
+	{
 		path: '/prod-control-plane/batch-5',
 		name: 'ProdBatch5ControlPlane',
 		component: async () =>

@@ -34,7 +34,18 @@ jobs:
     name: Real PostgreSQL host API integration
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
+      NRJ8N_F21_REDIS_HOST: '127.0.0.1'
       TEST_IMAGE_POSTGRES: postgres:18.4-alpine
       NODE_OPTIONS: '--max-old-space-size=6144'
       CARGO_INCREMENTAL: '0'

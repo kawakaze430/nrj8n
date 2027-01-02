@@ -90,6 +90,12 @@ async function refreshHealth(): Promise<void> {
 }
 
 async function refreshRecords(): Promise<void> {
+	if (activeFeature.value === 'f21') {
+		records.value = [];
+		totalRecords.value = 0;
+		healthState.value = null;
+		return;
+	}
 	isLoading.value = true;
 	errorBanner.value = null;
 	try {
@@ -142,6 +148,7 @@ function parseConfigJson(raw: string): Record<string, unknown> {
 }
 
 async function handleCreate(): Promise<void> {
+	if (activeFeature.value === 'f21') return;
 	clearBanners();
 	const trimmedName = newName.value.trim();
 	if (trimmedName.length === 0) {
@@ -277,6 +284,13 @@ onMounted(async () => {
 				<span class="tab-label">{{ feature.label }}</span>
 			</button>
 		</nav>
+		<p v-if="activeFeature === 'f21'">
+			Use the
+			<RouterLink :to="{ name: 'Nrj8nNativeEdgeCache' }"
+				>native edge cache and live streaming</RouterLink
+			>
+			for actual authorized route policies and measured benchmarks.
+		</p>
 
 		<div
 			v-if="isLoading"
@@ -301,7 +315,12 @@ onMounted(async () => {
 			{{ statusBanner }}
 		</div>
 
-		<form class="create-form" data-test-id="create-record-form" @submit.prevent="handleCreate">
+		<form
+			v-if="activeFeature !== 'f21'"
+			class="create-form"
+			data-test-id="create-record-form"
+			@submit.prevent="handleCreate"
+		>
 			<h2>Create {{ currentFeatureDefinition.code }} Record</h2>
 			<div class="form-grid">
 				<label class="form-field">
@@ -367,7 +386,7 @@ onMounted(async () => {
 			<pre class="inspector-json">{{ JSON.stringify(selectedRecord.config, null, 2) }}</pre>
 		</div>
 
-		<div class="table-container">
+		<div v-if="activeFeature !== 'f21'" class="table-container">
 			<div class="table-meta">
 				<span>
 					Endpoint: <code>{{ currentFeatureDefinition.endpoint }}</code> (alias:
