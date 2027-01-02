@@ -29,9 +29,9 @@ export class Nrj8nGitOpsVersioningController{
 		try{authority=new ConfiguredF05NativeAuthority(process.env.NRJ8N_F05_AUTHORITY??'',name=>process.env[name],async(p,s,a,e)=>await this.actualAcl(p,s,a,e));}catch{throw new ServiceUnavailableError('Native GitOps revision authority is not configured.');}
 		const dataSource=this.dataSource;
 		// Read and release before starting the separate canonical transaction.
-		const db=createNrj8nQueryExecutor({async query(sql,params,useStructuredResult){
+		const db=createNrj8nQueryExecutor({async query(sql, params){
 			const runner=dataSource.createQueryRunner();
-			try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}
+			try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.databaseConfig.tablePrefix);
 		try{
 			res.setHeader('Cache-Control','no-store');
