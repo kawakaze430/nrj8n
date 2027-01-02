@@ -276,6 +276,15 @@ export class PostgresFeatureStateRepository<TPayload = Record<string, unknown>> 
 		return mapFeatureRow<TPayload>(result.rows[0]);
 	}
 
+	async deleteVersioned(tenantId: string, id: string, expectedVersion: number): Promise<boolean> {
+		const result = await this.db.query<{ id: string }>(
+			`DELETE FROM ${this.tableName}
+			 WHERE tenant_id = $1 AND id = $2 AND version = $3 RETURNING id`,
+			[tenantId, id, expectedVersion],
+		);
+		return result.rows.length === 1;
+	}
+
 	async deleteById(tenantId: string, id: string): Promise<boolean> {
 		const sql = `
 			DELETE FROM ${this.tableName}
