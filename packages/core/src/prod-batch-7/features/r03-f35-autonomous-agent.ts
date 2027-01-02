@@ -443,16 +443,16 @@ export class AutonomousAgentService {
 	}
 	private async dependencies(p: P, id: string, s: Step) {
 		const dependencies: Array<{ stepId: string; outputRef: string; outputDigest: string }> = [];
-			for (const dep of s.step_json.dependsOn) {
-				const row = await readStep(this.db, p, id, dep);
-				if (row.state !== 'completed' || !row.receipt_json)
-					throw fail('AGENT_DEPENDENCY_PENDING', 'Unfinished dependency.');
-				dependencies.push({
-					stepId: dep,
-					outputRef: row.receipt_json.outputRef,
-					outputDigest: row.receipt_json.outputDigest,
-				});
-			}
+		for (const dep of s.step_json.dependsOn) {
+			const row = await readStep(this.db, p, id, dep);
+			if (row.state !== 'completed' || !row.receipt_json)
+				throw fail('AGENT_DEPENDENCY_PENDING', 'Unfinished dependency.');
+			dependencies.push({
+				stepId: dep,
+				outputRef: row.receipt_json.outputRef,
+				outputDigest: row.receipt_json.outputDigest,
+			});
+		}
 		return dependencies;
 	}
 	async stepNext(p: P) {
