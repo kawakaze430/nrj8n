@@ -63,7 +63,8 @@ describe('F17 physical PostgreSQL partitions and verifiable backup replica', () 
 							d === 'dataset' &&
 							(p.actorId === 'owner' || (p.actorId === 'worker' && a === 'backup')),
 					),
-				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				authorizeWorker: async (p) =>
+					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
 				authorizeKey: async (p, d, k) =>
 					await Promise.resolve(
 						[tenantId, other.tenantId].includes(p.tenantId) && d === 'dataset' && k === 'key-v1',
