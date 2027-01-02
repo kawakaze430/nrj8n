@@ -139,16 +139,14 @@ export function makeSovereignFixture(tenantId: string, workspaceId: string) {
 		gitRevision: 'a'.repeat(40),
 		registry: 'registry.internal:5000',
 		images,
-		files: [...files.keys()]
-			.sort()
-			.map((path) => ({
-				path,
-				bytes: files.get(path)!.length,
-				sha256: sovereignByteDigest(files.get(path)!),
-			})),
+		files: [...files.keys()].sort().map((path) => ({
+			path,
+			bytes: files.get(path)!.length,
+			sha256: sovereignByteDigest(files.get(path)!),
+		})),
 	});
 	const reader: SovereignReader = {
-		list: () => Promise.resolve([...files.keys()]),
+		list: async () => await Promise.resolve([...files.keys()]),
 		async *open(path, signal) {
 			const data = files.get(path);
 			if (!data || signal?.aborted) throw Error('missing fixture file');

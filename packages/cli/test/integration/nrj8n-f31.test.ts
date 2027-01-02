@@ -66,8 +66,8 @@ describe('F31 real PostgreSQL signed offline package and GitOps evidence', () =>
 				invalidReceipt = false,
 				submits = 0;
 			const authority: SovereignBundleAuthority = {
-				authorize: (p, w, b, t, a) =>
-					Promise.resolve(
+				authorize: async (p, w, b, t, a) =>
+					await Promise.resolve(
 						p.tenantId === tenantId &&
 							w === 'workspace' &&
 							b === 'bundle' &&
@@ -75,15 +75,15 @@ describe('F31 real PostgreSQL signed offline package and GitOps evidence', () =>
 							(p.actorId === 'owner' ||
 								(p.actorId === 'worker' && (a === 'verify' || a === 'reconcile'))),
 					),
-				authorizeWorker: (p) => Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
-				readManifest: () =>
-					Promise.resolve({
+				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				readManifest: async () =>
+					await Promise.resolve({
 						manifest,
 						signature: forged ? '0'.repeat(128) : signature,
 						keyId: 'bundle-key',
 					}),
-				resolveTarget: (p, w, ref) =>
-					Promise.resolve<VerifiedSovereignTarget>({
+				resolveTarget: async (p, w, ref) =>
+					await Promise.resolve<VerifiedSovereignTarget>({
 						tenantId: p.tenantId,
 						workspaceId: w,
 						targetRef: ref,
@@ -93,8 +93,8 @@ describe('F31 real PostgreSQL signed offline package and GitOps evidence', () =>
 						scopeRevision: targetChanged ? 'revision-2' : 'revision-1',
 						localRegistryOnly: true,
 					}),
-				resolveSigner: (p, id, purpose) =>
-					Promise.resolve(
+				resolveSigner: async (p, id, purpose) =>
+					await Promise.resolve(
 						p.tenantId === tenantId
 							? purpose === 'bundle' && id === 'bundle-key'
 								? bundleKeys.publicKey
@@ -103,7 +103,7 @@ describe('F31 real PostgreSQL signed offline package and GitOps evidence', () =>
 									: null
 							: null,
 					),
-				reader: () => Promise.resolve(f.reader),
+				reader: async () => await Promise.resolve(f.reader),
 				observeCurrentRevision: async (p) =>
 					(
 						await db.query<{ revision: string | null }>(
