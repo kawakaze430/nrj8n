@@ -16,7 +16,7 @@ export function decodeImportPreview(raw:unknown,workspace:string):ImportPreviewD
 	return {schemaVersion:1,id:String(v.id),workspaceId:workspace,name:String(v.name),sourcePlatform:v.sourcePlatform as ImportPlatform,status:v.status as ImportPreviewDto['status'],version:Number(v.version),workflowId:v.workflowId===null?null:String(v.workflowId),previewDigest:String(v.previewDigest),preview:{nodes,edges,topologicalOrder:p.topologicalOrder as string[],unmappedCount:Number(p.unmappedCount)}};
 }
 export class NativeImporterClient{
-	constructor(private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private path(project:string,preview?:string){if(!safe(project)||preview!==undefined&&!id(preview))throw new Error('Invalid project or preview ID.');return '/api/v2/nrj8n/zero-friction-importer-interactive-templates/'+encodeURIComponent(project)+(preview?'/'+encodeURIComponent(preview):'');}
 	private async request(path:string,method:'GET'|'POST'|'PATCH',body:unknown,key:string|undefined,signal:AbortSignal){
 		const response=await this.transport(path,{method,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{accept:'application/json',...(method!=='GET'?{'content-type':'application/json'}:{}),...(key?{'idempotency-key':key}:{})},...(method==='GET'?{}:{body:JSON.stringify(body)}),signal});

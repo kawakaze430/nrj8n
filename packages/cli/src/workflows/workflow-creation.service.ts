@@ -205,7 +205,7 @@ export class WorkflowCreationService {
 			skipHistoryVersion?: boolean;
 			batchContext?: WorkflowCreateBatchContext;
 			/** A caller owning a real outer transaction registers the normal post-commit notifications. */
-			deferAfterCommit?: (callback: () => Promise<void>) => void;
+			deferAfterCommit?: (postCommitWork: () => Promise<void>) => void;
 		} = {},
 		ctx: OperationContext = {},
 	): Promise<WorkflowEntity> {

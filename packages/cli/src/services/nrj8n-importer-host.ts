@@ -29,7 +29,7 @@ export class Nrj8nImporterHost{
 	context(tenant:string){
 		if(!this.ready)throw unavailable();const raw=process.env.NRJ8N_F19_IMPORT_HMAC_KEY;
 		if(!raw||!/^[a-f0-9]{64}$/.test(raw))throw unavailable();
-		const source=this.source,db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.config.tablePrefix);
+		const source=this.source,db=createNrj8nQueryExecutor({async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}},this.config.tablePrefix);
 		let active:{manager:EntityManager;ctx:OperationContext;db:SqlQueryExecutor;afterCommit:Array<()=>Promise<void>>}|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,runInTransaction:async<T>(work:(db:SqlQueryExecutor)=>Promise<T>)=>{
 			const notifications:Array<()=>Promise<void>>=[];
@@ -63,7 +63,7 @@ export class Nrj8nImporterHost{
 			},
 			createDisabledDraft:async(transactionDb,p,w,draft,digest)=>{
 				const tx=active,user=await actor(p,w,true);if(!tx||!user||tx.db!==transactionDb||!tx.ctx.trx||!tx.manager.queryRunner?.isTransactionActive)throw denied();
-				if(hash(draft)!==digest||draft.active!==false||draft.nodes.length<1)throw mismatch();
+				if(hash(draft)!==digest||!Object.is(draft.active,false)||draft.nodes.length<1)throw mismatch();
 				const byName=new Map(draft.nodes.map(n=>[n.name,n]));
 				for(const [from,channels] of Object.entries(draft.connections)){
 					const sourceNode=byName.get(from);if(!sourceNode)throw mismatch();
