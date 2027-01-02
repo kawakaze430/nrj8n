@@ -102,9 +102,9 @@ describe('F07 native project vault endpoint', () => {
 		expect(rotated.body.data).toMatchObject({ version: 2, revision: 2, deduplicated: false });
 		expect((await agent.patch(url + '/' + id).set('Idempotency-Key', 'different').send(rotate)).status).toBe(409);
 		const db = createNrj8nQueryExecutor({
-			async query(sql, params, useStructuredResult) {
+			async query(sql, params) {
 				const runner = source.createQueryRunner();
-				try { return await runner.query(sql, params, useStructuredResult); } finally { await runner.release(); }
+				try { return await runner.query(sql, params, true); } finally { await runner.release(); }
 			},
 		}, Container.get(DatabaseConfig).tablePrefix);
 		const table = '"' + (Container.get(DatabaseConfig).tablePrefix + 'nrj8n_core_f07_state_f07').replace(/"/g, '""') + '"';

@@ -136,10 +136,10 @@ export class Nrj8nCredentialVaultController {
 			if (!keys.hasTenant(projectId)) throw new ServiceUnavailableError('Credential vault not configured for this project.');
 			const source = this.source;
 			const db = createNrj8nQueryExecutor({
-				async query(sql, params, useStructuredResult) {
+				async query(sql, params) {
 					const runner = source.createQueryRunner();
 					try {
-						return await runner.query(sql, params, useStructuredResult);
+						return await runner.query(sql, params, true);
 					} finally {
 						await runner.release();
 					}
