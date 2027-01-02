@@ -1,6 +1,6 @@
 import { DatabaseConfig } from '@n8n/config';
 import { DataSource, ProjectRepository, type AuthenticatedRequest } from '@n8n/db';
-import { Get, Param, Post, ProjectScope, RestController } from '@n8n/decorators';
+import { Get, Param, Post, ProjectScope, RestController, RootLevelController } from '@n8n/decorators';
 import {
 	BadRequestError,
 	ConflictError,
@@ -26,6 +26,7 @@ import {
 	type SqlQueryExecutor,
 } from 'n8n-core';
 import { createHmac } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 type Row = NonNullable<
 	Awaited<ReturnType<PostgresFeatureStateRepository<DurableDagPayload>['findById']>>
@@ -167,5 +168,71 @@ export class Nrj8nDurableDagController {
 			if (!row) throw new NotFoundError('Execution not found.');
 			return publicExecution(row);
 		});
+	}
+}
+
+/** Versioned native API delegates to the one transactional DAG registry.
+ * The existing REST path remains compatible; do not create parallel state. */
+@RootLevelController('/api/v2/nrj8n/durable-dag-workflow-runtime')
+export class Nrj8nDurableDagV2Controller {
+	constructor(private readonly legacy: Nrj8nDurableDagController) {}
+
+	@Post('/:projectId')
+	@ProjectScope('project:update')
+	async create(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
+		return await this.legacy.create(req, res, projectId);
+	}
+
+	@Get('/:projectId')
+	@ProjectScope('project:update')
+	async list(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
+		return await this.legacy.list(req, res, projectId);
+	}
+
+	@Get('/:projectId/:executionId')
+	@ProjectScope('project:update')
+	async read(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('executionId') executionId: string,
+	) {
+		return await this.legacy.read(req, res, projectId, executionId);
+	}
+
+	@Get('/:projectId/:executionId/events')
+	@ProjectScope('project:update')
+	async events(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('executionId') executionId: string,
+	): Promise<void> {
+		// Authorize and look up the exact record before starting the stream.
+		let snapshot = await this.legacy.read(req, res, projectId, executionId);
+		res.status(200);
+		res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+		res.setHeader('Cache-Control', 'no-store');
+		res.setHeader('X-Accel-Buffering', 'no');
+		res.flushHeaders();
+		// A finite stream releases connections promptly; clients reconnect and
+		// get the latest durable state, never an invented progress percentage.
+		let previous = '';
+		for (let attempt = 0; attempt < 5 && !res.destroyed; attempt++) {
+			const value = JSON.stringify(snapshot);
+			if (value !== previous) {
+				res.write('id: ' + snapshot.version + '\nevent: dag-progress\ndata: ' + value + '\n\n');
+				previous = value;
+			}
+			if (['completed', 'failed', 'cancelled'].includes(snapshot.status)) break;
+			await sleep(1000);
+			if (res.destroyed) break;
+			try {
+				snapshot = await this.legacy.read(req, res, projectId, executionId);
+			} catch {
+				break;
+			}
+		}
+		if (!res.destroyed) res.end();
 	}
 }

@@ -111,6 +111,18 @@ describe('NRJ8N F01 native durable DAG API', () => {
 		expect(read.body.data).not.toHaveProperty('encryptedDefinition');
 		expect(read.body.data).not.toHaveProperty('encryptedCheckpoint');
 		expect((await agent.get(`${route(other.id)}/${executionId}`)).status).toBe(404);
+		const v2 = '/api/v2/nrj8n/durable-dag-workflow-runtime/' + project.id;
+		const v2Agent = testServer.authAgentFor(owner, { noRest: true });
+		const v2Replay = await v2Agent.post(v2).set('Idempotency-Key', 'one').send(input);
+		expect(v2Replay.status).toBe(200);
+		expect(v2Replay.body.data.executionId).toBe(executionId);
+		expect((await v2Agent.get(v2 + '/' + executionId)).body.data).toEqual(read.body.data);
+		expect((await testServer.restlessAgent.get(v2 + '/' + executionId + '/events')).status).toBe(401);
+		const stream = await v2Agent.get(v2 + '/' + executionId + '/events').set('Accept', 'text/event-stream');
+		expect(stream.status).toBe(200);
+		expect(stream.text).toContain('event: dag-progress');
+		expect(stream.text).toContain('"completedNodes":[]');
+		expect(stream.text).not.toContain('not-in-response');
 		const list = await agent.get(route(project.id));
 		expect(list.body.data.entries).toHaveLength(1);
 
