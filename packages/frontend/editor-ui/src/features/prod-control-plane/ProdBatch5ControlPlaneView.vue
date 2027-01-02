@@ -235,6 +235,7 @@ onMounted(async () => {
 
 <template>
 	<section class="prod-batch5-control-plane" data-test-id="prod-batch5-control-plane">
+		<RouterLink to="/prod-control-plane/feature-flags">Native rollout dashboard</RouterLink>
 		<header class="control-plane-header">
 			<div>
 				<h1>Production Control Plane — Batch 5 (R03-F21..R03-F25)</h1>
