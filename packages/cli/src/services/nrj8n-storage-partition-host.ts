@@ -52,7 +52,7 @@ export class Nrj8nStoragePartitionHost {
 		if(!this.ready)throw unavailable();
 		const raw=process.env.NRJ8N_F17_STORAGE_AUTHORITY,source=this.source,binding=this.bindings().bindings.find(b=>b.tenantId===tenantId);
 		if(!binding)throw denied();
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.config.tablePrefix);
+		const db=createNrj8nQueryExecutor({async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}},this.config.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.config.tablePrefix,createRunner:()=>{tx=source.createQueryRunner();return tx;}});
 		const manager=()=>tx?.isTransactionActive?tx.manager:source.manager;

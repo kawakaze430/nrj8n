@@ -50,7 +50,7 @@ async function bounded(response:Response,max=limit):Promise<Buffer>{
 const Token=z.object({access_token:z.string().min(16).max(8192),token_type:z.string().refine(v=>v.toLowerCase()==='bearer'),expires_in:z.number().int().min(60).max(3600)});
 export class StorageObjectStore {
 	private readonly tokens=new Map<string,{value:string;expires:number}>();
-	constructor(private readonly env:(key:string)=>string|undefined=key=>process.env[key],private readonly transport:typeof fetch=(input,init)=>fetch(input,init),private readonly clock:()=>Date=()=>new Date()){}
+	constructor(private readonly env:(key:string)=>string|undefined=key=>process.env[key],private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init),private readonly clock:()=>Date=()=>new Date()){}
 	private value(key:string){const v=this.env(key);if(!v||v.length>32768||v.includes('\0'))throw unavailable();return v;}
 	private async googleToken(config:z.infer<typeof Gcs>){
 		const privateKey=this.value(config.privateKeyEnv),now=Math.floor(this.clock().getTime()/1000);
