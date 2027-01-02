@@ -69,7 +69,10 @@ describe('F33 real PostgreSQL immutable ICU locale revisions and fallback', () =
 					baseRevision: (changed ? 'b' : 'a').repeat(40),
 					messages: base,
 				};
-				return await Promise.resolve<NativeIcuCatalog>({ ...c, catalogDigest: i18nCatalogDigest(c) });
+				return await Promise.resolve<NativeIcuCatalog>({
+					...c,
+					catalogDigest: i18nCatalogDigest(c),
+				});
 			},
 		};
 		const svc = new I18nRtlService(db, coordinator, authority),
