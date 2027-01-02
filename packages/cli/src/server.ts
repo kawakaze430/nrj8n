@@ -181,7 +181,7 @@ export class Server extends AbstractServer {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
 			await import('@/controllers/nrj8n-hybrid-search.controller.js');
-			const {Nrj8nHybridSearchHost}=await import('@/services/nrj8n-hybrid-search-host.js');
+			const { Nrj8nHybridSearchHost } = await import('@/services/nrj8n-hybrid-search-host.js');
 			Container.get(Nrj8nHybridSearchHost).start();
 		}
 
