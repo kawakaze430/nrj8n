@@ -1,291 +1,45 @@
-import { z } from 'zod';
-import type {
-	FeatureStateRow,
-	PostgresUsageLedgerRepository,
-} from '../../prod-batch-1/db/postgres-repository';
-import {
-	buildCloudEventEnvelope,
-	type CloudEventEnvelope,
-	SlidingWindowCircuitBreaker,
-} from '../../prod-batch-1/shared/resilience-and-crypto';
-import type { PostgresBatch8FeatureRepository } from '../db/batch8-postgres-repository';
-
-export const STANDALONE_WEB_EVENT_TYPE = 'com.kestrel.r03.standalone_web_application.v1';
-
-const WEB_SHELL_CONTRACT = 'contracts.ui.webshell.npm.v1' as const;
-const DEGRADED_BANNER_MESSAGE =
-	'Sibling platform flags unavailable — running in standalone L1 mode';
-
-const WebRouteSchema = z.enum([
-	'/workflows',
-	'/executions',
-	'/credentials',
-	'/ai-agents',
-	'/admin/queues',
-]);
-
-const WebThemeSchema = z.enum(['light', 'dark', 'system']);
-
-export class StandaloneWebError extends Error {
-	constructor(
-		readonly statusCode: number,
-		readonly code: string,
-		message: string,
-	) {
-		super(message);
-		this.name = 'StandaloneWebError';
-	}
+import {z} from 'zod';
+import {Nrj8nMutationCoordinator,PostgresNrj8nOutbox,canonicalNrj8nJson,type MutationResult} from '../../prod-batch-1/db/nrj8n-mutation';
+import {qualifyNrj8nTable,PostgresUsageLedgerRepository,type SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
+import {buildCloudEventEnvelope} from '../../prod-batch-1/shared/resilience-and-crypto';
+export const STANDALONE_WEB_EVENT_TYPE='com.kestrel.r03.standalone_web_application.v1';
+export const WEB_ROUTES=['/workflows','/executions','/credentials','/ai-agents','/admin/queues'] as const;
+export const ONBOARDING_STEPS=['choose-workspace','open-workflows','open-credentials','open-executions'] as const;
+export type WebRoute=(typeof WEB_ROUTES)[number];
+export type OnboardingStep=(typeof ONBOARDING_STEPS)[number];
+const Preferences=z.object({activeRoute:z.enum(WEB_ROUTES),completedSteps:z.array(z.enum(ONBOARDING_STEPS)).max(4).refine(list=>new Set(list).size===list.length)}).strict();
+export const CreateWebSessionSchema=Preferences;
+export const UpdateWebSessionSchema=z.object({version:z.number().int().nonnegative(),preferences:Preferences}).strict();
+export type WebPreferences=z.infer<typeof Preferences>;
+type Principal={tenantId:string;actorId:string};
+type SessionRow={version:number;prefs_jsonb:WebPreferences;updated_at:Date|string};
+export type WebSessionSnapshot={projectId:string;version:number;preferences:WebPreferences;updatedAt:string|null;standaloneMode:true;features:{siblingFlags:'unconfigured';billing:'native-only';shell:'native-n8n'};allowedRoutes:WebRoute[];degradedBanner:string};
+export class StandaloneWebError extends Error{
+	constructor(readonly statusCode:number,readonly code:string,message:string){super(message);this.name='StandaloneWebError';}
 }
-
-export const CreateWebSessionSchema = z.object({
-	userId: z.string().min(2).max(128),
-	activeRoute: WebRouteSchema.default('/workflows'),
-	theme: WebThemeSchema.default('system'),
-	lcpMs: z.number().min(50).max(10000).default(780),
-	clsScore: z.number().min(0).max(1).default(0.02),
-	inpMs: z.number().min(1).max(2000).default(45),
-	wcagCriticalViolations: z.number().int().min(0).max(100).default(0),
-	commandPaletteEnabled: z.boolean().default(true),
-});
-
-export const UpdateWebSessionSchema = z.object({
-	version: z.number().int().min(1),
-	activeRoute: WebRouteSchema.optional(),
-	theme: WebThemeSchema.optional(),
-	commandPaletteEnabled: z.boolean().optional(),
-});
-
-export type CreateWebSessionInput = z.infer<typeof CreateWebSessionSchema>;
-export type UpdateWebSessionInput = z.infer<typeof UpdateWebSessionSchema>;
-
-export interface WebSessionPayload {
-	userId: string;
-	activeRoute: z.infer<typeof WebRouteSchema>;
-	theme: z.infer<typeof WebThemeSchema>;
-	lcpMs: number;
-	clsScore: number;
-	inpMs: number;
-	wcagCriticalViolations: number;
-	commandPaletteEnabled: boolean;
-	coreWebVitalsSlaMet: boolean;
-	standaloneMode: true;
-	webShellContract: typeof WEB_SHELL_CONTRACT;
-	flags: Record<string, boolean>;
-	degradedFallbackUsed: boolean;
-	degradedBanner: string | null;
-	cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
+function scope(p:Principal,routes:readonly WebRoute[]){
+	if(!p.tenantId||!p.actorId||p.tenantId.length>160||p.actorId.length>160||!routes.length||new Set(routes).size!==routes.length||routes.some(r=>!WEB_ROUTES.includes(r)))throw new StandaloneWebError(403,'WEB_SCOPE_DENIED','No authorized native workspace route.');
 }
-
-export type HydrateFlagsFn = (params: {
-	tenantId: string;
-	userId: string;
-}) => Promise<{ flags: Record<string, boolean> }>;
-
-export class StandaloneWebService {
-	private readonly circuitBreaker = new SlidingWindowCircuitBreaker({
-		failureThreshold: 5,
-		windowMs: 30_000,
-		halfOpenCooldownMs: 15_000,
-	});
-
-	constructor(
-		private readonly repo: PostgresBatch8FeatureRepository<WebSessionPayload>,
-		private readonly ledger: PostgresUsageLedgerRepository,
-		private readonly hydrateFlagsFn?: HydrateFlagsFn,
-	) {}
-
-	async create(
-		principal: { tenantId: string; actorId: string },
-		idempotencyKey: string,
-		rawInput: CreateWebSessionInput,
-	): Promise<{
-		record: FeatureStateRow<WebSessionPayload>;
-		deduplicated: boolean;
-		latencyMs: number;
-	}> {
-		const startedAt = Date.now();
-		const input = CreateWebSessionSchema.parse(rawInput);
-
-		if (input.wcagCriticalViolations > 0) {
-			throw new StandaloneWebError(
-				400,
-				'WCAG_AA_VIOLATION',
-				`Session rejected: ${input.wcagCriticalViolations} critical WCAG AA violation(s) detected.`,
-			);
-		}
-
-		const coreWebVitalsSlaMet = input.lcpMs < 1200 && input.clsScore < 0.05 && input.inpMs < 100;
-
-		const defaultFlags: Record<string, boolean> = {
-			commandPalette: input.commandPaletteEnabled,
-			standaloneL1Mode: true,
-			siblingFlagsHydrated: false,
-		};
-
-		const { result: hydrated, degradedFallbackUsed } = await this.circuitBreaker.execute<{
-			flags: Record<string, boolean>;
-		}>(
-			async () => {
-				if (this.hydrateFlagsFn) {
-					return await this.hydrateFlagsFn({
-						tenantId: principal.tenantId,
-						userId: input.userId,
-					});
-				}
-				return { flags: defaultFlags };
-			},
-			() => ({ flags: defaultFlags }),
-		);
-
-		const degradedBanner = degradedFallbackUsed ? DEGRADED_BANNER_MESSAGE : null;
-
-		const cloudEvent = buildCloudEventEnvelope({
-			type: STANDALONE_WEB_EVENT_TYPE,
-			source: '/nrj8n/ui/standalone-web',
-			subject: `${input.userId}:${input.activeRoute}`,
-			tenantId: principal.tenantId,
-			data: {
-				userId: input.userId,
-				activeRoute: input.activeRoute,
-				theme: input.theme,
-				coreWebVitalsSlaMet,
-				standaloneMode: true,
-				webShellContract: WEB_SHELL_CONTRACT,
-				degradedFallbackUsed,
-			},
-		});
-
-		const payload: WebSessionPayload = {
-			userId: input.userId,
-			activeRoute: input.activeRoute,
-			theme: input.theme,
-			lcpMs: input.lcpMs,
-			clsScore: input.clsScore,
-			inpMs: input.inpMs,
-			wcagCriticalViolations: input.wcagCriticalViolations,
-			commandPaletteEnabled: input.commandPaletteEnabled,
-			coreWebVitalsSlaMet,
-			standaloneMode: true,
-			webShellContract: WEB_SHELL_CONTRACT,
-			flags: hydrated.flags,
-			degradedFallbackUsed,
-			degradedBanner,
-			cloudEvent,
-		};
-
-		const { row, deduplicated } = await this.repo.createIdempotent({
-			tenantId: principal.tenantId,
-			idempotencyKey,
-			payload,
-			createdBy: principal.actorId,
-		});
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (!deduplicated) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F38',
-				entityId: row.id,
-				action: 'create',
-				latencyMs,
-			});
-		}
-
-		return { record: row, deduplicated, latencyMs };
+const defaults=(routes:readonly WebRoute[]):WebPreferences=>({activeRoute:routes[0],completedSteps:[]});
+export class StandaloneWebService{
+	constructor(private readonly db:SqlQueryExecutor,private readonly tx:Nrj8nMutationCoordinator){}
+	async bootstrap(p:Principal,routes:readonly WebRoute[]):Promise<WebSessionSnapshot>{
+		scope(p,routes);
+		const table=qualifyNrj8nTable(this.db,'nrj8n_web_workspace_sessions_f38'),row=(await this.db.query<SessionRow>(`SELECT version,prefs_jsonb,updated_at FROM ${table} WHERE tenant_id=$1 AND user_id=$2`,[p.tenantId,p.actorId])).rows[0];
+		const preferences=row?Preferences.parse(row.prefs_jsonb):defaults(routes);
+		return {projectId:p.tenantId,version:row?.version??0,preferences:{...preferences,activeRoute:routes.includes(preferences.activeRoute)?preferences.activeRoute:routes[0]},updatedAt:row?new Date(row.updated_at).toISOString():null,standaloneMode:true,features:{siblingFlags:'unconfigured',billing:'native-only',shell:'native-n8n'},allowedRoutes:[...routes],degradedBanner:'Sibling platform services are not configured. Native n8n workspace remains available.'};
 	}
-
-	async list(
-		tenantId: string,
-		limit = 50,
-		offset = 0,
-	): Promise<ReadonlyArray<FeatureStateRow<WebSessionPayload>>> {
-		return await this.repo.listByTenant(tenantId, limit, offset);
-	}
-
-	async getById(tenantId: string, id: string): Promise<FeatureStateRow<WebSessionPayload> | null> {
-		return await this.repo.findById(tenantId, id);
-	}
-
-	async update(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-		rawInput: UpdateWebSessionInput,
-	): Promise<{ record: FeatureStateRow<WebSessionPayload>; latencyMs: number } | null> {
-		const startedAt = Date.now();
-		const input = UpdateWebSessionSchema.parse(rawInput);
-		const existing = await this.repo.findById(principal.tenantId, id);
-		if (!existing) {
-			return null;
-		}
-
-		const activeRoute = input.activeRoute ?? existing.payload.activeRoute;
-		const theme = input.theme ?? existing.payload.theme;
-		const commandPaletteEnabled =
-			input.commandPaletteEnabled ?? existing.payload.commandPaletteEnabled;
-
-		const nextPayload: WebSessionPayload = {
-			...existing.payload,
-			activeRoute,
-			theme,
-			commandPaletteEnabled,
-			standaloneMode: true,
-			webShellContract: WEB_SHELL_CONTRACT,
-			cloudEvent: buildCloudEventEnvelope({
-				type: STANDALONE_WEB_EVENT_TYPE,
-				source: '/nrj8n/ui/standalone-web',
-				subject: id,
-				tenantId: principal.tenantId,
-				data: {
-					activeRoute,
-					theme,
-					commandPaletteEnabled,
-					standaloneMode: true,
-					webShellContract: WEB_SHELL_CONTRACT,
-				},
-			}),
-		};
-
-		const updated = await this.repo.updateWithOptimisticLock({
-			tenantId: principal.tenantId,
-			id,
-			expectedVersion: input.version,
-			payload: nextPayload,
+	async update(p:Principal,routes:readonly WebRoute[],idempotencyKey:string,raw:unknown):Promise<MutationResult<{version:number;preferences:WebPreferences}>>{
+		scope(p,routes);const i=UpdateWebSessionSchema.parse(raw);
+		if(!routes.includes(i.preferences.activeRoute))throw new StandaloneWebError(403,'WEB_ROUTE_DENIED','Route is not available for this workspace.');
+		return await this.tx.execute({tenantId:p.tenantId,actorId:p.actorId,operation:'f38.preferences',idempotencyKey,request:{version:i.version,preferences:i.preferences}},async db=>{
+			const started=Date.now(),table=qualifyNrj8nTable(db,'nrj8n_web_workspace_sessions_f38'),json=canonicalNrj8nJson(i.preferences);
+			const written=i.version===0?await db.query<{version:number}>(`INSERT INTO ${table}(tenant_id,user_id,version,prefs_jsonb) VALUES($1,$2,1,$3::jsonb) ON CONFLICT(tenant_id,user_id) DO NOTHING RETURNING version`,[p.tenantId,p.actorId,json]):await db.query<{version:number}>(`UPDATE ${table} SET version=version+1,prefs_jsonb=$4::jsonb,updated_at=clock_timestamp() WHERE tenant_id=$1 AND user_id=$2 AND version=$3 RETURNING version`,[p.tenantId,p.actorId,i.version,json]);
+			const version=written.rows[0]?.version;if(!version)throw new StandaloneWebError(409,'WEB_PREFERENCE_CONFLICT','Workspace preferences changed; reload before retrying.');
+			const event=buildCloudEventEnvelope({type:STANDALONE_WEB_EVENT_TYPE,source:'/nrj8n/ui/standalone-web',subject:p.actorId,tenantId:p.tenantId,data:{version,activeRoute:i.preferences.activeRoute,completedStepCount:i.preferences.completedSteps.length}});
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f38:'+event.id,topic:STANDALONE_WEB_EVENT_TYPE,payload:{...event,data:{version,activeRoute:i.preferences.activeRoute,completedStepCount:i.preferences.completedSteps.length}}});
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F38',entityId:p.actorId,action:'preferences_updated',latencyMs:Math.max(0,Date.now()-started)});
+			return {version,preferences:i.preferences};
 		});
-		if (!updated) {
-			return null;
-		}
-
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		await this.ledger.append({
-			tenantId: principal.tenantId,
-			actorId: principal.actorId,
-			featureId: 'R03-F38',
-			entityId: updated.id,
-			action: 'update',
-			latencyMs,
-		});
-
-		return { record: updated, latencyMs };
-	}
-
-	async delete(
-		principal: { tenantId: string; actorId: string },
-		id: string,
-	): Promise<{ deleted: boolean; latencyMs: number }> {
-		const startedAt = Date.now();
-		const deleted = await this.repo.deleteById(principal.tenantId, id);
-		const latencyMs = Math.max(0, Date.now() - startedAt);
-		if (deleted) {
-			await this.ledger.append({
-				tenantId: principal.tenantId,
-				actorId: principal.actorId,
-				featureId: 'R03-F38',
-				entityId: id,
-				action: 'delete',
-				latencyMs,
-			});
-		}
-		return { deleted, latencyMs };
 	}
 }

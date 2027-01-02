@@ -261,6 +261,7 @@ onMounted(async () => {
 				</button>
 			</div>
 		</header>
+		<RouterLink :to="{ name: 'Nrj8nWorkspaceHome' }">Open native workspace home</RouterLink>
 
 		<nav class="feature-tabs" role="tablist" aria-label="Batch 8 Control Plane Features">
 			<button
