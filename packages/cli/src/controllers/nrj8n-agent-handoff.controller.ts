@@ -438,7 +438,12 @@ export class Nrj8nVerifiedAgentHandoffController {
 		if (after !== undefined && !z.string().uuid().safeParse(after).success)
 			throw new BadRequestError('Invalid handoff cursor.');
 		const p = { tenantId: projectId, actorId: req.user.id };
-		return await this.service(req, res, p, async (s) => await s.list(p, typeof after === 'string' ? after : undefined));
+		return await this.service(
+			req,
+			res,
+			p,
+			async (s) => await s.list(p, typeof after === 'string' ? after : undefined),
+		);
 	}
 	@Get('/:projectId/handoffs/:id')
 	@ProjectScope('project:update')

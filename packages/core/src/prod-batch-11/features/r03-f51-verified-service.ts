@@ -186,7 +186,8 @@ export class VerifiedAgentHandoffService {
 				[p.tenantId, after ?? '', canonicalNrj8nJson(bindings)],
 			)
 		).rows;
-		const page = ids.slice(0, 50), entries = [];
+		const page = ids.slice(0, 50),
+			entries = [];
 		for (const { id } of page) {
 			const row = await repo(this.db).findById(p.tenantId, id);
 			if (!row) continue;

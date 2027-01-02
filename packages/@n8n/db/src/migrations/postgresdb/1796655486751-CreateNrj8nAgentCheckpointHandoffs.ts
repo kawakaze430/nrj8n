@@ -42,7 +42,9 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 		)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f51_tenant_updated')}
 			ON ${table} (tenant_id, updated_at DESC)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f51_verified_cursor')} ON ${table} (tenant_id,id) WHERE payload ? 'providerEvidence'`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f51_verified_cursor')} ON ${table} (tenant_id,id) WHERE payload ? 'providerEvidence'`,
+		);
 
 		const receipt = escape.tableName('nrj8n_f51_provider_receipts');
 		await runQuery(`CREATE TABLE ${receipt}(

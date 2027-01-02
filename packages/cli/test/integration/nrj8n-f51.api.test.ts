@@ -424,7 +424,10 @@ describe('F51 verified R38/R40 native stopped-checkpoint handoff and callback re
 				canCancel: true,
 				ownApproval: false,
 			});
-			expect((await ownerAgent.get(path + '/' + id)).body.data).toMatchObject({ canApprove: false, canCancel: false });
+			expect((await ownerAgent.get(path + '/' + id)).body.data).toMatchObject({
+				canApprove: false,
+				canCancel: false,
+			});
 			const vote = { version: 1, resumeAction: 'approve_and_resume' };
 			expect(
 				(
@@ -468,7 +471,11 @@ describe('F51 verified R38/R40 native stopped-checkpoint handoff and callback re
 						.send({ ...vote, version: 2 })
 				).status,
 			).toBe(409);
-			expect((await reviewerA.get(path + '/' + id)).body.data).toMatchObject({ canApprove: false, canCancel: true, ownApproval: true });
+			expect((await reviewerA.get(path + '/' + id)).body.data).toMatchObject({
+				canApprove: false,
+				canCancel: true,
+				ownApproval: true,
+			});
 			const final = await reviewerB
 				.post(path + '/' + id + '/decision')
 				.set('Idempotency-Key', 'vote-b')
@@ -479,7 +486,11 @@ describe('F51 verified R38/R40 native stopped-checkpoint handoff and callback re
 				version: 3,
 				approvals: 2,
 			});
-			expect((await reviewerA.get(path + '/' + id)).body.data).toMatchObject({ idleVmMinutesBurned: null, canApprove: false, canCancel: false });
+			expect((await reviewerA.get(path + '/' + id)).body.data).toMatchObject({
+				idleVmMinutesBurned: null,
+				canApprove: false,
+				canCancel: false,
+			});
 			const cancelled = await register(cancelProof);
 			expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 			const cancelId = cancelled.body.handoffId as string;

@@ -378,9 +378,18 @@ export class ConfiguredAgentHandoffRuntime {
 	async visibleBindings(p: HandoffPrincipal) {
 		if (!(await this.nativeAcl(p, 'read'))) return [];
 		return this.config.bindings
-			.filter((b) => b.principal.tenantId === p.tenantId &&
-				(b.principal.actorId === p.actorId || b.approverIds.includes(p.actorId) || b.workerActorIds.includes(p.actorId)))
-			.map((b) => ({ sourceSystem: b.sourceSystem, agentSessionId: b.agentSessionId, revision: b.revision }));
+			.filter(
+				(b) =>
+					b.principal.tenantId === p.tenantId &&
+					(b.principal.actorId === p.actorId ||
+						b.approverIds.includes(p.actorId) ||
+						b.workerActorIds.includes(p.actorId)),
+			)
+			.map((b) => ({
+				sourceSystem: b.sourceSystem,
+				agentSessionId: b.agentSessionId,
+				revision: b.revision,
+			}));
 	}
 	async authorizeWorker(p: HandoffPrincipal) {
 		return (
