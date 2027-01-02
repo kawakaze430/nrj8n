@@ -116,14 +116,29 @@ describe('F58 real Redis distributed runtime quota', () => {
 				wrongPepper.begin({ origin: shared.origin, authorization: 'Bearer ' + rawKey }),
 			).rejects.toThrow('epoch_mismatch');
 			const drifted = new RedisRuntimeQuotaGovernor(
-				JSON.stringify({ namespace, epoch, policies: [shared, priority, cooldown, {
-					...unknown, bindings: [{ credentialRef: 'a', groupId: 'wrong-account' }, { credentialRef: 'b', groupId: 'same-account' }],
-				}] }),
+				JSON.stringify({
+					namespace,
+					epoch,
+					policies: [
+						shared,
+						priority,
+						cooldown,
+						{
+							...unknown,
+							bindings: [
+								{ credentialRef: 'a', groupId: 'wrong-account' },
+								{ credentialRef: 'b', groupId: 'same-account' },
+							],
+						},
+					],
+				}),
 				pepper,
 				async (script, keys, argv) => await redis[0].eval(script, keys.length, ...keys, ...argv),
 			);
 			await expect(drifted.verifyEpoch()).rejects.toThrow('config_mismatch');
-			await expect(drifted.begin({ origin: shared.origin, authorization: 'Bearer ' + rawKey })).rejects.toThrow('config_mismatch');
+			await expect(
+				drifted.begin({ origin: shared.origin, authorization: 'Bearer ' + rawKey }),
+			).rejects.toThrow('config_mismatch');
 			const timestamps: number[] = [];
 			let nextWorker = 0;
 			const uninstallNative = installOutboundQuotaGovernor({
@@ -199,12 +214,14 @@ describe('F58 real Redis distributed runtime quota', () => {
 				await runner.commitTransaction();
 				const table =
 					'"' +
-					(Container.get(DatabaseConfig).tablePrefix + 'nrj8n_f58_runtime_receipts').replaceAll('"', '""') +
+					(Container.get(DatabaseConfig).tablePrefix + 'nrj8n_f58_runtime_receipts').replaceAll(
+						'"',
+						'""',
+					) +
 					'"';
-				const stored = await db.query(
-					`SELECT receipt_json FROM ${table} WHERE mode_marker=$1`,
-					[modeMarker],
-				);
+				const stored = await db.query(`SELECT receipt_json FROM ${table} WHERE mode_marker=$1`, [
+					modeMarker,
+				]);
 				expect(stored.rowCount).toBe(100);
 				expect(JSON.stringify(stored.rows)).not.toContain(rawKey);
 				await expect(
@@ -317,7 +334,9 @@ describe('F58 real Redis distributed runtime quota', () => {
 			).rejects.toThrow('audit_state_lost');
 			// A missing immutable mapping cannot silently reinitialize admission.
 			await redis[0].del(configKey);
-			await expect(governors[0].begin({origin:shared.origin,authorization:'Bearer '+rawKey})).rejects.toThrow('config_mismatch');
+			await expect(
+				governors[0].begin({ origin: shared.origin, authorization: 'Bearer ' + rawKey }),
+			).rejects.toThrow('config_mismatch');
 			// Loss of the deployment epoch is fail-closed, not a fresh bucket.
 			await redis[0].del(key);
 			await expect(

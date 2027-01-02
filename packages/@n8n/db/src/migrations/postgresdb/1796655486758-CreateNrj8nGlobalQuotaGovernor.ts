@@ -44,7 +44,7 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f58_inflight')} ON ${requests}(group_key) WHERE status='started'`,
 		);
-		const receipts=escape.tableName('nrj8n_f58_runtime_receipts');
+		const receipts = escape.tableName('nrj8n_f58_runtime_receipts');
 		await runQuery(`CREATE TABLE ${receipts}(
 			mode_marker CHAR(64) NOT NULL CHECK(mode_marker~'^[a-f0-9]{64}$'),
 			stream_id TEXT NOT NULL CHECK(stream_id~'^[0-9]{1,16}-[0-9]{1,16}$'),
@@ -56,13 +56,15 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 				AND receipt_json->>'streamId'=stream_id AND receipt_json->>'groupDigest'~'^[a-f0-9]{64}$'
 				AND receipt_json->>'kind' IN ('consumed','headers429','unknown','completed')) IS TRUE)
 		)`);
-		const receiptGuard=escape.functionName('nrj8n_f58_runtime_receipt_guard');
+		const receiptGuard = escape.functionName('nrj8n_f58_runtime_receipt_guard');
 		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Runtime quota receipts are immutable'; END IF;
 			IF NOT EXISTS(SELECT 1 FROM ${mode} WHERE singleton=1 AND mode='redis' AND redis_marker=NEW.mode_marker FOR SHARE)
 			THEN RAISE EXCEPTION 'Runtime quota receipt authority mismatch'; END IF;
 			RETURN NEW; END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_runtime_receipt_immutable')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipts} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_runtime_receipt_immutable')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipts} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`,
+		);
 
 		const guard = escape.functionName('nrj8n_f58_request_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$

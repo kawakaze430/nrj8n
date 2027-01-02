@@ -48,9 +48,12 @@ const Config = z
 type Policy = z.infer<typeof Policy>;
 export type RedisQuotaEval = (script: string, keys: string[], argv: string[]) => Promise<unknown>;
 export const redisQuotaEpochKey = (namespace: string) => 'nrj8n:f58:{' + namespace + '}:epoch';
-export const redisQuotaConfigKey = (namespace: string) => 'nrj8n:f58:{' + namespace + '}:identity-config';
-export const redisQuotaReceiptCountKey = (namespace: string) => 'nrj8n:f58:{' + namespace + '}:receipt-count';
-const redisQuotaReceiptStreamKey = (namespace: string) => 'nrj8n:f58:{' + namespace + '}:receipt-stream';
+export const redisQuotaConfigKey = (namespace: string) =>
+	'nrj8n:f58:{' + namespace + '}:identity-config';
+export const redisQuotaReceiptCountKey = (namespace: string) =>
+	'nrj8n:f58:{' + namespace + '}:receipt-count';
+const redisQuotaReceiptStreamKey = (namespace: string) =>
+	'nrj8n:f58:{' + namespace + '}:receipt-stream';
 export function redisQuotaEpochValue(epoch: string, pepper: Buffer) {
 	if (!/^[a-f0-9]{32}$/.test(epoch) || pepper.length !== 32) throw error('invalid epoch');
 	return (
@@ -98,13 +101,17 @@ function parse(raw: string) {
  * deployment epoch. Rate/concurrency revisions remain separately monotonic
  * per group. HMAC protects credential references and group names in Redis. */
 function configValue(c: ReturnType<typeof parse>, pepper: Buffer) {
-	const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-	const identities = [...c.policies].sort((a, b) => compare(a.origin, b.origin)).map((p) => [
-		p.origin, p.target, p.identityMode,
-		[...p.bindings].sort((a, b) => compare(a.credentialRef, b.credentialRef)).map((b) => [
-			b.credentialRef, b.groupId, b.priority,
-		]),
-	]);
+	const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+	const identities = [...c.policies]
+		.sort((a, b) => compare(a.origin, b.origin))
+		.map((p) => [
+			p.origin,
+			p.target,
+			p.identityMode,
+			[...p.bindings]
+				.sort((a, b) => compare(a.credentialRef, b.credentialRef))
+				.map((b) => [b.credentialRef, b.groupId, b.priority]),
+		]);
 	return createHmac('sha256', pepper)
 		.update(JSON.stringify(['nrj8n-f58-identity-v1', c.namespace, c.epoch, identities]))
 		.digest('hex');
@@ -189,40 +196,69 @@ export interface RedisQuotaRuntimeReceipt {
 	cooldownUntilMs: number;
 }
 const StreamId = z.string().regex(/^\d{1,16}-\d{1,16}$/);
-const Receipt = z.object({
-	streamId: StreamId,
-	groupDigest: z.string().regex(/^[a-f0-9]{64}$/),
-	permitId: z.string().uuid(),
-	kind: z.enum(['consumed','headers429','unknown','completed']),
-	revision: z.number().int().min(1).max(2147483646),
-	observedAtMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-	status: z.number().int().min(0).max(599),
-	cooldownUntilMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict().refine(r=>r.kind==='headers429'?r.status===429:r.kind==='completed'?r.status>=100:r.status===0);
-export function validateRedisQuotaRuntimeReceipt(raw:unknown):RedisQuotaRuntimeReceipt {
-	const parsed=Receipt.safeParse(raw);if(!parsed.success)throw error('audit receipt invalid');return parsed.data;
+const Receipt = z
+	.object({
+		streamId: StreamId,
+		groupDigest: z.string().regex(/^[a-f0-9]{64}$/),
+		permitId: z.string().uuid(),
+		kind: z.enum(['consumed', 'headers429', 'unknown', 'completed']),
+		revision: z.number().int().min(1).max(2147483646),
+		observedAtMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+		status: z.number().int().min(0).max(599),
+		cooldownUntilMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+	})
+	.strict()
+	.refine((r) =>
+		r.kind === 'headers429'
+			? r.status === 429
+			: r.kind === 'completed'
+				? r.status >= 100
+				: r.status === 0,
+	);
+export function validateRedisQuotaRuntimeReceipt(raw: unknown): RedisQuotaRuntimeReceipt {
+	const parsed = Receipt.safeParse(raw);
+	if (!parsed.success) throw error('audit receipt invalid');
+	return parsed.data;
 }
-function parseReceipt(raw:unknown):RedisQuotaRuntimeReceipt{
-	if(!Array.isArray(raw)||raw.length!==2||!Array.isArray(raw[1])||raw[1].length!==14)throw error('audit receipt invalid');
-	const fields=new Map<string,string>();
-	for(let i=0;i<raw[1].length;i+=2){
-		const key:unknown=raw[1][i],value:unknown=raw[1][i+1];
-		if(typeof key!=='string'||typeof value!=='string'||fields.has(key))throw error('audit receipt invalid');
-		fields.set(key,value);
+function parseReceipt(raw: unknown): RedisQuotaRuntimeReceipt {
+	if (!Array.isArray(raw) || raw.length !== 2 || !Array.isArray(raw[1]) || raw[1].length !== 14)
+		throw error('audit receipt invalid');
+	const fields = new Map<string, string>();
+	for (let i = 0; i < raw[1].length; i += 2) {
+		const key: unknown = raw[1][i],
+			value: unknown = raw[1][i + 1];
+		if (typeof key !== 'string' || typeof value !== 'string' || fields.has(key))
+			throw error('audit receipt invalid');
+		fields.set(key, value);
 	}
-	const number=(key:string)=>{const value=fields.get(key);if(!value||!/^\d+$/.test(value))throw error('audit receipt invalid');return Number(value);};
-	return validateRedisQuotaRuntimeReceipt({streamId:raw[0],groupDigest:fields.get('group'),permitId:fields.get('permit'),kind:fields.get('kind'),
-		revision:number('revision'),observedAtMs:number('observedAt'),status:number('status'),cooldownUntilMs:number('cooldownUntil')});
+	const readNumber = (key: string) => {
+		const value = fields.get(key);
+		if (!value || !/^\d+$/.test(value)) throw error('audit receipt invalid');
+		return Number(value);
+	};
+	return validateRedisQuotaRuntimeReceipt({
+		streamId: raw[0],
+		groupDigest: fields.get('group'),
+		permitId: fields.get('permit'),
+		kind: fields.get('kind'),
+		revision: readNumber('revision'),
+		observedAtMs: readNumber('observedAt'),
+		status: readNumber('status'),
+		cooldownUntilMs: readNumber('cooldownUntil'),
+	});
 }
-const receiptGuardLua=`
+const receiptGuardLua = `
 if redis.call('GET',KEYS[1])~=ARGV[1] then return {'epoch_mismatch'} end
 if redis.call('GET',KEYS[2])~=ARGV[2] then return {'config_mismatch'} end
 local n=tonumber(redis.call('GET',KEYS[4]) or '-1')
 local actual=redis.pcall('XLEN',KEYS[3])
 if not n or n<0 or n~=math.floor(n) or type(actual)~='number' or n~=actual then return {'audit_state_lost'} end
 `;
-const readReceiptsLua=receiptGuardLua+"return {'ok',redis.call('XRANGE',KEYS[3],'-','+','COUNT',tonumber(ARGV[3]))}";
-const ackReceiptsLua=receiptGuardLua+`
+const readReceiptsLua =
+	receiptGuardLua + "return {'ok',redis.call('XRANGE',KEYS[3],'-','+','COUNT',tonumber(ARGV[3]))}";
+const ackReceiptsLua =
+	receiptGuardLua +
+	`
 local deleted=redis.call('XDEL',KEYS[3],unpack(ARGV,3))
 if deleted>0 then redis.call('DECRBY',KEYS[4],deleted) end
 return {'ok',deleted}
@@ -254,29 +290,71 @@ export class RedisRuntimeQuotaGovernor implements OutboundQuotaGovernor {
 		this.byOrigin = new Map(this.config.policies.map((p) => [p.origin, p]));
 	}
 	async verifyEpoch() {
-		const value = await this.evalRedis(receiptGuardLua+"return {'ok',n}",this.receiptKeys(),this.receiptArgs());
-		if(!Array.isArray(value)||value[0]!=='ok')throw error(Array.isArray(value)&&typeof value[0]==='string'?value[0]:'epoch_mismatch');
+		const value = await this.evalRedis(
+			receiptGuardLua + "return {'ok',n}",
+			this.receiptKeys(),
+			this.receiptArgs(),
+		);
+		if (!Array.isArray(value) || value[0] !== 'ok')
+			throw error(
+				Array.isArray(value) && typeof value[0] === 'string' ? value[0] : 'epoch_mismatch',
+			);
 	}
-	private receiptKeys(){
-		return [redisQuotaEpochKey(this.config.namespace),redisQuotaConfigKey(this.config.namespace),
-			redisQuotaReceiptStreamKey(this.config.namespace),redisQuotaReceiptCountKey(this.config.namespace)];
+	private receiptKeys() {
+		return [
+			redisQuotaEpochKey(this.config.namespace),
+			redisQuotaConfigKey(this.config.namespace),
+			redisQuotaReceiptStreamKey(this.config.namespace),
+			redisQuotaReceiptCountKey(this.config.namespace),
+		];
 	}
-	private receiptArgs(){return [this.epochValue,this.configValue];}
-	async readReceipts(limit=100):Promise<RedisQuotaRuntimeReceipt[]>{
-		if(!Number.isInteger(limit)||limit<1||limit>100)throw error('receipt page invalid');
-		const value=await this.evalRedis(readReceiptsLua,this.receiptKeys(),[...this.receiptArgs(),String(limit)]);
-		if(!Array.isArray(value)||value[0]!=='ok'||!Array.isArray(value[1])||value[1].length>limit)
-			throw error(Array.isArray(value)&&typeof value[0]==='string'?value[0]:'audit read invalid');
+	private receiptArgs() {
+		return [this.epochValue, this.configValue];
+	}
+	async readReceipts(limit = 100): Promise<RedisQuotaRuntimeReceipt[]> {
+		if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw error('receipt page invalid');
+		const value = await this.evalRedis(readReceiptsLua, this.receiptKeys(), [
+			...this.receiptArgs(),
+			String(limit),
+		]);
+		if (
+			!Array.isArray(value) ||
+			value[0] !== 'ok' ||
+			!Array.isArray(value[1]) ||
+			value[1].length > limit
+		)
+			throw error(
+				Array.isArray(value) && typeof value[0] === 'string' ? value[0] : 'audit read invalid',
+			);
 		return value[1].map(parseReceipt);
 	}
 	/** Only call after every exact receipt in the batch committed to PostgreSQL.
 	 * XDEL and the pending count are one Redis transaction, safe on retries. */
-	async acknowledgeReceipts(ids:readonly string[]){
-		if(!ids.length)return 0;
-		if(ids.length>100||new Set(ids).size!==ids.length||ids.some(id=>!StreamId.safeParse(id).success))throw error('receipt acknowledgement invalid');
-		const value=await this.evalRedis(ackReceiptsLua,this.receiptKeys(),[...this.receiptArgs(),...ids]);
-		if(!Array.isArray(value)||value[0]!=='ok'||typeof value[1]!=='number'||!Number.isSafeInteger(value[1])||value[1]<0||value[1]>ids.length)
-			throw error(Array.isArray(value)&&typeof value[0]==='string'?value[0]:'audit acknowledgement invalid');
+	async acknowledgeReceipts(ids: readonly string[]) {
+		if (!ids.length) return 0;
+		if (
+			ids.length > 100 ||
+			new Set(ids).size !== ids.length ||
+			ids.some((id) => !StreamId.safeParse(id).success)
+		)
+			throw error('receipt acknowledgement invalid');
+		const value = await this.evalRedis(ackReceiptsLua, this.receiptKeys(), [
+			...this.receiptArgs(),
+			...ids,
+		]);
+		if (
+			!Array.isArray(value) ||
+			value[0] !== 'ok' ||
+			typeof value[1] !== 'number' ||
+			!Number.isSafeInteger(value[1]) ||
+			value[1] < 0 ||
+			value[1] > ids.length
+		)
+			throw error(
+				Array.isArray(value) && typeof value[0] === 'string'
+					? value[0]
+					: 'audit acknowledgement invalid',
+			);
 		return value[1];
 	}
 	matches(origin: string) {

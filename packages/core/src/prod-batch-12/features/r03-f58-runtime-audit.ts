@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 
 import { canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
-import { qualifyNrj8nTable, type SqlQueryExecutor } from '../../prod-batch-1/db/postgres-repository';
+import {
+	qualifyNrj8nTable,
+	type SqlQueryExecutor,
+} from '../../prod-batch-1/db/postgres-repository';
 import {
 	validateRedisQuotaRuntimeReceipt,
 	type RedisQuotaRuntimeReceipt,

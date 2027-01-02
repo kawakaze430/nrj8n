@@ -100,7 +100,11 @@ export class Nrj8nRedisGovernorBootstrap {
 				await runner.release();
 			}
 			this.active = true;
-			this.timer = setInterval(() => void this.flushReceipts(), 1000);
+			this.timer = setInterval(() => {
+				this.flushReceipts().catch(() => {
+					this.logger.warn('F58 quota receipt projection unavailable; evidence retained in Redis');
+				});
+			}, 1000);
 			this.timer.unref();
 			await this.flushReceipts();
 		} catch (error) {

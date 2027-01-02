@@ -182,10 +182,10 @@ export const getRequestHelperFunctions = (
 			itemIndex,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any> {
-			// oxlint-disable-next-line typescript/no-deprecated
 			return await withOutboundQuotaCredential(
 				quotaRef(credentialsType, additionalCredentialOptions?.credentialsDecrypted),
 				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
 					await requestWithAuthentication.call(
 						this,
 						credentialsType,
@@ -217,10 +217,11 @@ export const getRequestHelperFunctions = (
 				);
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
-			// oxlint-disable-next-line typescript/no-deprecated
 			return await withOutboundQuotaCredential(
 				quotaRef(credentialsType),
-				async () => await requestOAuth1.call(this, credentialsType, requestOptions),
+				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
+					await requestOAuth1.call(this, credentialsType, requestOptions),
 			);
 		},
 
@@ -243,10 +244,10 @@ export const getRequestHelperFunctions = (
 				);
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
-			// oxlint-disable-next-line typescript/no-deprecated
 			return await withOutboundQuotaCredential(
 				quotaRef(credentialsType),
 				async () =>
+					// oxlint-disable-next-line typescript/no-deprecated
 					await requestOAuth2.call(
 						this,
 						credentialsType,

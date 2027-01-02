@@ -44,7 +44,10 @@ export function installOutboundQuotaGovernor(governor: OutboundQuotaGovernor) {
 	processState.installed = governor;
 	registry[outboundQuotaDispatchBridgeKey] = bridge;
 	return () => {
-		if (processState.installed === governor && registry[outboundQuotaDispatchBridgeKey] === bridge) {
+		if (
+			processState.installed === governor &&
+			registry[outboundQuotaDispatchBridgeKey] === bridge
+		) {
 			delete registry[outboundQuotaDispatchBridgeKey];
 			processState.installed = undefined;
 		}
@@ -267,4 +270,3 @@ function createGovernedQuotaInterceptor(): Dispatcher.DispatcherComposeIntercept
 		return true;
 	};
 }
-
