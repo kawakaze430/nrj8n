@@ -168,7 +168,7 @@ export function toolReceiptSigningBytes(r: Omit<ToolReceipt, 'signatureHex'>) {
 		'utf8',
 	);
 }
-export function verifyToolReceipt(
+export function verifyStoredToolReceipt(
 	r: ToolReceipt,
 	expected: Pick<
 		ToolReceipt,
@@ -180,8 +180,6 @@ export function verifyToolReceipt(
 		| 'operationId'
 		| 'inputDigest'
 	>,
-	schema: unknown,
-	output: unknown,
 	key: KeyObject,
 ) {
 	if (
@@ -204,16 +202,28 @@ export function verifyToolReceipt(
 				.sort()
 				.join(',') ||
 		Object.entries(expected).some(([k, v]) => r[k as keyof typeof expected] !== v) ||
-		![r.outputRef, r.receiptId, r.keyId].every((x) => /^[A-Za-z0-9_.:/-]{1,160}$/.test(x)) ||
+		![r.outputRef, r.receiptId, r.keyId].every((x) => typeof x === 'string' && /^[A-Za-z0-9_.:/-]{1,160}$/.test(x)) ||
+		![r.contractDigest,r.invocationId,r.operationId,r.inputDigest,r.outputDigest].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)) ||
 		!/^([a-f0-9]{128})$/.test(r.signatureHex) ||
 		key.asymmetricKeyType !== 'ed25519'
 	)
 		throw new TypeError('Invalid tool receipt scope.');
 	if (
-		r.outputDigest !== validateMcpPayload(schema, output) ||
 		!verify(null, toolReceiptSigningBytes(r), key, Buffer.from(r.signatureHex, 'hex'))
 	)
-		throw new TypeError('Tool output or receipt signature invalid.');
+		throw new TypeError('Tool receipt signature invalid.');
 	return r;
+}
+export function verifyToolReceipt(
+	r:ToolReceipt,
+	expected:Parameters<typeof verifyStoredToolReceipt>[1],
+	schema:unknown,
+	output:unknown,
+	key:KeyObject,
+) {
+	const receipt=verifyStoredToolReceipt(r,expected,key);
+	if(receipt.outputDigest!==validateMcpPayload(schema,output))
+		throw new TypeError('Tool output or receipt signature invalid.');
+	return receipt;
 }
 export type StrictMcpSchema = Nrj8nJson;

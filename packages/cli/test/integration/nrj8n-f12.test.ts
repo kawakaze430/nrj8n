@@ -190,7 +190,10 @@ describe('F12 strict MCP gateway contract and invocation', () => {
 		});
 		expect(calls).toBe(1);
 		expect(await service.getById({ ...owner, tenantId: randomUUID() }, contract.id)).toBeNull();
+		const queuedBeforeRevoke=await service.invoke(owner,'before-revoke',invoke);
 		await service.update(owner, contract.id, 'revoke', { version: 2, status: 'revoked' });
+		await expect(service.execute(worker,queuedBeforeRevoke.result.id)).rejects.toMatchObject({code:'MCP_NOT_ACTIVE'});
+		expect(calls).toBe(1);
 		await expect(service.invoke(owner, 'after-revoke', invoke)).rejects.toMatchObject({
 			code: 'MCP_NOT_ACTIVE',
 		});
