@@ -1121,7 +1121,7 @@ export const routes: RouteRecordRaw[] = [
 		path: '/prod-control-plane/r37-analytics',
 		name: 'Nrj8nR37Analytics',
 		component: async () => await import('@/features/prod-control-plane/Nrj8nR37View.vue'),
-		meta: {middleware:['authenticated'],title:'NRJ8N embedded analytics'},
+		meta: { middleware: ['authenticated'], title: 'NRJ8N embedded analytics' },
 	},
 	{
 		path: '/prod-control-plane/batch-5',

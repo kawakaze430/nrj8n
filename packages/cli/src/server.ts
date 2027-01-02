@@ -181,7 +181,7 @@ export class Server extends AbstractServer {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
 			await import('@/controllers/nrj8n-analytics-grant.controller.js');
-			const {Nrj8nR37RefreshWorker}=await import('@/services/nrj8n-r37-refresh-worker.js');
+			const { Nrj8nR37RefreshWorker } = await import('@/services/nrj8n-r37-refresh-worker.js');
 			Container.get(Nrj8nR37RefreshWorker).start();
 		}
 

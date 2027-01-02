@@ -35,7 +35,7 @@ export class CreateNrj8nAnalyticsGrants1796655486723 implements ReversibleMigrat
 			ON ${table} (tenant_id, created_at DESC)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f23_tenant_status')}
 			ON ${table} (tenant_id, status)`);
-		const schedule=escape.tableName('nrj8n_f23_refresh_jobs');
+		const schedule = escape.tableName('nrj8n_f23_refresh_jobs');
 		await runQuery(`CREATE TABLE ${schedule}(
 			tenant_id VARCHAR(128) NOT NULL,grant_id UUID NOT NULL,actor_id TEXT NOT NULL,grant_version INTEGER NOT NULL CHECK(grant_version>0),
 			next_due TIMESTAMPTZ,available_at TIMESTAMPTZ,lease_id UUID,lease_until TIMESTAMPTZ,attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
@@ -44,7 +44,9 @@ export class CreateNrj8nAnalyticsGrants1796655486723 implements ReversibleMigrat
 			CHECK((lease_id IS NULL)=(lease_until IS NULL)),CHECK((next_due IS NULL)=(available_at IS NULL)),
 			CHECK(last_receipt IS NULL OR last_receipt~'^[a-f0-9]{64}$')
 		)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f23_refresh_due')} ON ${schedule}(available_at) WHERE next_due IS NOT NULL`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f23_refresh_due')} ON ${schedule}(available_at) WHERE next_due IS NOT NULL`,
+		);
 		const guard = escape.functionName('nrj8n_f23_grant_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
