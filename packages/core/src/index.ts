@@ -53,3 +53,8 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export * from './prod-batch-16/features/r03-f78-topology-evidence';
+export * from './prod-batch-16/features/r03-f78-measured-metrics';
+export * from './prod-batch-16/features/r03-f78-configured-authority';
+export * from './prod-batch-16/features/r03-f78-topology-advisor';

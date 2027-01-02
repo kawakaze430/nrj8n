@@ -1228,6 +1228,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/topology-advisor',
+		name: 'Nrj8nTopologyAdvisor',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nTopologyAdvisor.vue'),
+		meta: { middleware: ['authenticated'], title: 'Workflow topology advisor' },
+	},
+	{
 		path: '/prod-batch-16',
 		alias: '/prod-control-plane/batch-16',
 		name: 'ProdBatch16ControlPlane',
