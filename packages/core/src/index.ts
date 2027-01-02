@@ -42,6 +42,8 @@ export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
 	ShadowEvalService,
+	CreateShadowEvalSchema,
+	UpdateShadowEvalSchema,
 	ShadowEvalError,
 	type ShadowEvalAuthority,
 	type ShadowSnapshot,
@@ -54,3 +56,5 @@ export {
 	type ShadowReceipt,
 	type ShadowContext,
 } from './prod-batch-10/features/r03-f46-shadow-evidence';
+
+export { ConfiguredShadowEvalAuthority } from './prod-batch-10/features/r03-f46-configured-authority';

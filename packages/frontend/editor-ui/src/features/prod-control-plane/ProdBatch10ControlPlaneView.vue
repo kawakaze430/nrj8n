@@ -278,6 +278,8 @@ onMounted(async () => {
 			</button>
 		</nav>
 
+		<RouterLink v-if="activeFeature === 'f46'" :to="{ name: 'Nrj8nShadowReplay' }">Open native measured shadow replay</RouterLink>
+
 		<div
 			v-if="isLoading"
 			class="banner banner-loading"

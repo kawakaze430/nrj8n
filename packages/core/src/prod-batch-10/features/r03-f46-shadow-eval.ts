@@ -101,6 +101,7 @@ export interface ShadowEvalAuthority {
 		p: Principal,
 		workflowId: string,
 		candidateRevision: string,
+		idempotencyKey?: string,
 	): Promise<ShadowSnapshot | null>;
 	/** Runtime must guarantee stable operation-key idempotency. Unknown state
 	 * cannot be blindly retried. Never supply production credentials/network
@@ -182,9 +183,10 @@ export class ShadowEvalService {
 	}
 	async create(p: Principal, key: string, raw: unknown) {
 		const input = CreateShadowEvalSchema.parse(raw);
+		if (!key.trim() || Buffer.byteLength(key,'utf8') > 255 || key.includes('\0')) throw fail('SHADOW_KEY_INVALID','Invalid idempotency key.',400);
 		await this.authorize(p, input.workflowId, 'create');
 		const snapshot = Snapshot.parse(
-			await this.authority.readSnapshot(p, input.workflowId, input.candidateRevision),
+			await this.authority.readSnapshot(p, input.workflowId, input.candidateRevision, key),
 		);
 		if (
 			snapshot.tenantId !== p.tenantId ||
