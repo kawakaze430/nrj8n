@@ -219,7 +219,10 @@ export class ConfiguredHitlRuntimeAuthority {
 			metadata: { [HITL_RUNTIME_METADATA]: { body, signature } },
 		};
 	}
-	private inspectDecisions(row: ApprovalRow, policy: ReturnType<ConfiguredHitlRuntimeAuthority['policy']>) {
+	private inspectDecisions(
+		row: ApprovalRow,
+		policy: ReturnType<ConfiguredHitlRuntimeAuthority['policy']>,
+	) {
 		const p = row.payload;
 		const created = Date.parse(p.cloudEvent.time),
 			expiry = Date.parse(p.expiresAt);
