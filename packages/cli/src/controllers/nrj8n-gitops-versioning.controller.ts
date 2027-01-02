@@ -1,5 +1,5 @@
 import {DatabaseConfig} from '@n8n/config';
-import {DataSource,Person,SharedWorkflow,SharedWorkflowRepository,UserRepository,type AuthenticatedRequest,type EntityManager} from '@n8n/db';
+import {DataSource,Person,SharedWorkflow,SharedWorkflowRepository,type AuthenticatedRequest,type EntityManager} from '@n8n/db';
 import {Get,Post,Param,ProjectScope,RootLevelController} from '@n8n/decorators';
 import {BadRequestError,ConflictError,ForbiddenError,NotFoundError,ServiceUnavailableError,TooManyRequestsError} from '@n8n/errors';
 import type {Request,Response} from 'express';
@@ -14,13 +14,13 @@ function requestKey(req:Request){const parsed=Key.safeParse(req.get('Idempotency
 function bridgeToken(req:Request){const m=req.get('Authorization')?.match(/^Bearer ([!-~]{32,8192})$/);if(!m)throw new ForbiddenError('Scoped native GitOps bridge credential required.');return m[1];}
 @RootLevelController('/api/v2/nrj8n/gitops-workflow-versioning')
 export class Nrj8nGitOpsVersioningController{
-	constructor(private readonly dataSource:DataSource,private readonly databaseConfig:DatabaseConfig,private readonly sharedWorkflowRepository:SharedWorkflowRepository,private readonly userRepository:UserRepository){}
+	constructor(private readonly dataSource:DataSource,private readonly databaseConfig:DatabaseConfig,private readonly sharedWorkflowRepository:SharedWorkflowRepository){}
 	private async actualAcl(p:GitOpsPrincipal,s:F05BridgeScope,action:F05NativeAction,environment?:GitOpsEnvironment,manager?:EntityManager){
 		if(p.tenantId!==s.workspaceId)return false;
 		const relationship={projectId:s.workspaceId,workflowId:s.workflowId};
 		const exists=manager?await manager.existsBy(SharedWorkflow,relationship):await this.sharedWorkflowRepository.existsBy(relationship);
 		if(!exists)return false;
-		const user=manager?await manager.findOne(Person,{where:{id:p.actorId,disabled:false},relations:{role:true,authIdentities:true}}):await this.userRepository.findByIdWithRole(p.actorId);if(!user||user.isPending)return false;
+		const user=await (manager??this.dataSource.manager).findOne(Person,{where:{id:p.actorId,disabled:false},relations:{role:true,authIdentities:true}});if(!user||user.isPending)return false;
 		try{
 			const scope=action==='read'||action==='export'?'workflow:read':(action==='review'||action==='deploy'&&environment==='production'||action==='promote'&&environment==='production'||action==='rollback'&&environment==='production')?'workflow:publish':'workflow:update';
 			return await userHasScopes(user,[scope],false,{workflowId:s.workflowId},manager);
