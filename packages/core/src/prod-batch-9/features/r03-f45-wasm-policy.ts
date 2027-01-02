@@ -30,33 +30,34 @@ class Reader{
 /** Restrict to an import-free, start-free core module with an i32 -> i32
  * scalar function. Reject WASI, host imports, shared memory and tables before
  * Wasmtime receives untrusted bytes. The engine still performs full validation. */
+type WasmSignature={params:number[];results:number[]};
+function vector(r:Reader,max:number){const count=r.u32();if(count>max)throw new IsolationPolicyError('Wasm vector exceeds policy.');return count;}
+function val(r:Reader){const b=r.byte();if(![0x7f,0x7e,0x7d,0x7c].includes(b))throw new IsolationPolicyError('Only numeric Wasm value types supported.');return b;}
+function readTypes(r:Reader,signatures:WasmSignature[]){for(let i=0,n=vector(r,1024);i<n;i++){if(r.byte()!==0x60)throw new IsolationPolicyError('Only core function types supported.');const params=Array.from({length:vector(r,32)},()=>val(r)),results=Array.from({length:vector(r,1)},()=>val(r));signatures.push({params,results});}r.finish();}
+function readMemory(r:Reader,limits:WasmLimits){let memoryPages=0;const count=vector(r,1);if(count===1){if(r.u32()!==1)throw new IsolationPolicyError('Wasm memory needs an explicit non-shared 32-bit maximum.');const initial=r.u32(),max=r.u32();if(initial>max||max>limits.memoryLimitMb*1024*1024/PAGE)throw new IsolationPolicyError('Wasm memory exceeds tenant cap.');memoryPages=max;}r.finish();return memoryPages;}
+function readExports(r:Reader){let runIndex:number|undefined;for(let i=0,n=vector(r,2);i<n;i++){const name=r.name(),kind=r.byte(),index=r.u32();if(name==='run'&&kind===0&&runIndex===undefined)runIndex=index;else if(name!=='memory'||kind!==2||index!==0)throw new IsolationPolicyError('Unexpected Wasm export.');}r.finish();return runIndex;}
+function readSections(root:Reader,limits:WasmLimits){const seen=new Set<number>(),signatures:WasmSignature[]=[],functions:number[]=[];let runIndex:number|undefined,memoryPages=0,codes:number|undefined,lastRank=0;
+while(root.remaining){const id=root.byte(),r=root.section(root.u32());if(id===0)continue;const rank=id===12?9.5:id;if(id>12||seen.has(id)||rank<=lastRank)throw new IsolationPolicyError('Unexpected, duplicate or out-of-order core Wasm section.');seen.add(id);lastRank=rank;
+switch(id){
+case 1:readTypes(r,signatures);break;
+case 2:if(vector(r,0)!==0)throw new IsolationPolicyError('Host imports forbidden.');r.finish();break;
+case 3:for(let i=0,n=vector(r,1024);i<n;i++)functions.push(r.u32());r.finish();break;
+case 4:if(vector(r,0)!==0)throw new IsolationPolicyError('Wasm tables forbidden.');r.finish();break;
+case 5:memoryPages=readMemory(r,limits);break;
+case 7:runIndex=readExports(r);break;
+case 8:throw new IsolationPolicyError('Wasm start function forbidden.');
+case 9:if(vector(r,0)!==0)throw new IsolationPolicyError('Wasm element tables forbidden.');r.finish();break;
+case 10:codes=vector(r,1024);for(let i=0;i<codes;i++)r.section(r.u32());r.finish();break;
+default:break;
+}}
+return {runIndex,memoryPages,codes,signatures,functions};}
 export function validatePureWasm(bytes:Uint8Array,limits:WasmLimits){
-	validateWasmLimits(limits);
-	if(!(bytes instanceof Uint8Array)||bytes.length<8||bytes.length>MAX_MODULE_BYTES||!Buffer.from(bytes.subarray(0,8)).equals(Buffer.from([0,97,115,109,1,0,0,0])))throw new IsolationPolicyError('Expected bounded binary core Wasm module.');
-	const root=new Reader(bytes.subarray(8)),seen=new Set<number>(),signatures:Array<{params:number[];results:number[]}>=[],functions:number[]=[];let runIndex:number|undefined,memoryPages=0,codes:number|undefined,lastRank=0;
-	const vector=(r:Reader,max:number)=>{const count=r.u32();if(count>max)throw new IsolationPolicyError('Wasm vector exceeds policy.');return count;};
-	const val=(r:Reader)=>{const b=r.byte();if(![0x7f,0x7e,0x7d,0x7c].includes(b))throw new IsolationPolicyError('Only numeric Wasm value types supported.');return b;};
-	while(root.remaining){
-		const id=root.byte(),r=root.section(root.u32());
-		if(id===0)continue;
-		const rank=id===12?9.5:id;
-		if(id>12||seen.has(id)||rank<=lastRank)throw new IsolationPolicyError('Unexpected, duplicate or out-of-order core Wasm section.');seen.add(id);lastRank=rank;
-		switch(id){
-			case 1:for(let i=0,n=vector(r,1024);i<n;i++){if(r.byte()!==0x60)throw new IsolationPolicyError('Only core function types supported.');const params=Array.from({length:vector(r,32)},()=>val(r)),results=Array.from({length:vector(r,1)},()=>val(r));signatures.push({params,results});}r.finish();break;
-			case 2:if(vector(r,0)!==0)throw new IsolationPolicyError('Host imports forbidden.');r.finish();break;
-			case 3:for(let i=0,n=vector(r,1024);i<n;i++)functions.push(r.u32());r.finish();break;
-			case 4:if(vector(r,0)!==0)throw new IsolationPolicyError('Wasm tables forbidden.');r.finish();break;
-			case 5:{const count=vector(r,1);if(count===1){if(r.u32()!==1)throw new IsolationPolicyError('Wasm memory needs an explicit non-shared 32-bit maximum.');const initial=r.u32(),max=r.u32();if(initial>max||max>limits.memoryLimitMb*1024*1024/PAGE)throw new IsolationPolicyError('Wasm memory exceeds tenant cap.');memoryPages=max;}r.finish();break;}
-			case 7:for(let i=0,n=vector(r,2);i<n;i++){const name=r.name(),kind=r.byte(),index=r.u32();if(name==='run'&&kind===0&&runIndex===undefined)runIndex=index;else if(name!=='memory'||kind!==2||index!==0)throw new IsolationPolicyError('Unexpected Wasm export.');}r.finish();break;
-			case 8:throw new IsolationPolicyError('Wasm start function forbidden.');
-			case 9:if(vector(r,0)!==0)throw new IsolationPolicyError('Wasm element tables forbidden.');r.finish();break;
-			case 10:codes=vector(r,1024);for(let i=0;i<codes;i++)r.section(r.u32());r.finish();break;
-			default:break; // Globals/data are still validated by Wasmtime.
-		}
-	}
-	if(runIndex===undefined||codes!==functions.length||functions.some(index=>index>=signatures.length))throw new IsolationPolicyError('Missing or malformed Wasm run export.');
-	const sig=signatures[functions[runIndex]];if(!sig||sig.params.length!==1||sig.params[0]!==0x7f||sig.results.length!==1||sig.results[0]!==0x7f)throw new IsolationPolicyError('Wasm run ABI must be (i32) -> i32.');
-	return {moduleDigest:createHash('sha256').update(bytes).digest('hex'),memoryPages};
+validateWasmLimits(limits);
+if(!(bytes instanceof Uint8Array)||bytes.length<8||bytes.length>MAX_MODULE_BYTES||!Buffer.from(bytes.subarray(0,8)).equals(Buffer.from([0,97,115,109,1,0,0,0])))throw new IsolationPolicyError('Expected bounded binary core Wasm module.');
+const {runIndex,memoryPages,codes,signatures,functions}=readSections(new Reader(bytes.subarray(8)),limits);
+if(runIndex===undefined||codes!==functions.length||functions.some(index=>index>=signatures.length))throw new IsolationPolicyError('Missing or malformed Wasm run export.');
+const sig=signatures[functions[runIndex]];if(!sig||sig.params.length!==1||sig.params[0]!==0x7f||sig.results.length!==1||sig.results[0]!==0x7f)throw new IsolationPolicyError('Wasm run ABI must be (i32) -> i32.');
+return {moduleDigest:createHash('sha256').update(bytes).digest('hex'),memoryPages};
 }
 export type PureWasmResult={value:number;elapsedMs:number;moduleDigest:string;runtimeVersion:string};
 export interface WasmtimeBinary{path:string;sha256:string}
