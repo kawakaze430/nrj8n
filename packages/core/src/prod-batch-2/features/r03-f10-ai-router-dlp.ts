@@ -593,29 +593,33 @@ export class AiRouterDlpService {
 							.result;
 					return { id, status: 'awaiting_provider_receipt' };
 				}
-				const controller = new AbortController();
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				try {
-					if (!(await requesterAllowed()) || !(await this.authorize(p,workflowId,'dispatch')))
-						return {id,status:'awaiting_provider_receipt'};
-					const timeout = new Promise<never>((_resolve, reject) => {
-						timer = setTimeout(() => {
-							controller.abort();
-							reject(new Error('Gateway deadline exceeded'));
-						}, limits.maxLatencyMs);
-					});
-					receipt = await Promise.race([
-						this.gateway.apply(p, request, sanitized, controller.signal),
-						timeout,
-					]);
-				} finally {
-					if (timer !== undefined) clearTimeout(timer);
-				}
+				if (!(await requesterAllowed()) || !(await this.authorize(p,workflowId,'dispatch')))
+					return {id,status:'awaiting_provider_receipt'};
+				receipt = await this.applyWithDeadline(p,request,sanitized,limits.maxLatencyMs);
 			} finally {
 				sanitized?.fill(0);
 			}
 		}
 		if (!receipt) throw new Error('AI gateway receipt unavailable.');
+		return await this.settleReceipt({p,id,leaseId,scope,quote,limits,budgetDay,requestedBy,requesterAllowed,receipt});
+	}
+	private async applyWithDeadline(p:AiRouterDlpPrincipal,request:AiGatewayRequest,sanitized:Buffer,maxLatencyMs:number) {
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const timeout = new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => {
+					controller.abort();
+					reject(new Error('Gateway deadline exceeded'));
+				}, maxLatencyMs);
+			});
+			return await Promise.race([this.gateway.apply(p,request,sanitized,controller.signal),timeout]);
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
+	private async settleReceipt(input:{p:AiRouterDlpPrincipal;id:string;leaseId:string;scope:AiRouteScope;quote:AiRouteQuote;limits:AiRouteLimits;budgetDay:string;requestedBy:string;requesterAllowed:()=>Promise<boolean>;receipt:ModelExecutionReceipt}) {
+		const {p,id,leaseId,scope,quote,limits,budgetDay,requestedBy,requesterAllowed,receipt}=input;
 		const metrics = classifyAiReceipt(scope, id, quote, limits, receipt);
 		const outputDigest = scopedAiDigest(
 			this.requestKey,

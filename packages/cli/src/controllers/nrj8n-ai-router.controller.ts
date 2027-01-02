@@ -110,14 +110,15 @@ export class Nrj8nAiRouterController {
 	async progress(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string,@Param('id') id:string):Promise<unknown>{
 		try{
 			const {p,service}=await this.access(req,res,projectId);await this.own(service,p,id);
-			const release=reserve(projectId,p.actorId),abort=new AbortController(),self=this;
+			const release=reserve(projectId,p.actorId),abort=new AbortController();
+			const readCurrent=async()=>await this.own(service,p,id);
 			const close=()=>{abort.abort();release();};
 			res.setHeader('Content-Type','text/event-stream; charset=utf-8');res.setHeader('X-Accel-Buffering','no');res.once('close',close);
 			async function* frames(){
 				const deadline=Date.now()+15000;let version=0;
 				try{
 					while(!abort.signal.aborted&&Date.now()<deadline){
-						const row=await self.own(service,p,id);
+						const row=await readCurrent();
 						if(row.version!==version){version=row.version;yield 'id: '+version+'\nevent: progress\ndata: '+JSON.stringify({schemaVersion:1,...row})+'\n\n';}
 						else yield ': heartbeat\n\n';
 						if(row.status!=='queued')return;

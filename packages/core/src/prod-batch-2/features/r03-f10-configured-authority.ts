@@ -99,6 +99,10 @@ export class ConfiguredF10Authority {
 		if(dispatch)return p.actorId===b.workerActorId;
 		return b.grants.some(g=>g.actorId===p.actorId&&g.workflowIds.includes(workflowId));
 	}
+	private matchesReply(r:z.infer<typeof Wire>['body'],expected:Pick<z.infer<typeof Wire>['body'],'contract'|'tenantId'|'actorId'|'operationId'|'purpose'|'nonce'|'requestDigest'>){
+		return r.contract===expected.contract&&r.tenantId===expected.tenantId&&r.actorId===expected.actorId&&
+			r.operationId===expected.operationId&&r.purpose===expected.purpose&&r.nonce===expected.nonce&&r.requestDigest===expected.requestDigest;
+	}
 	private async send(endpoint:Endpoint,p:AiRouterDlpPrincipal,operationId:string,purpose:Purpose,request:unknown,
 		outer?:AbortSignal,deadline=5000){
 		const token=this.secret(endpoint.tokenEnv),key=this.keys.get(endpoint);
@@ -116,8 +120,7 @@ export class ConfiguredF10Authority {
 			if(purpose==='apply'||purpose==='guard')headers['Idempotency-Key']=operationId+':'+purpose;
 			const response=await this.transport(endpoint.url,{method:'POST',redirect:'error',signal:controller.signal,headers,body});
 			const wire=await boundedJson(response),r=wire.body,now=Date.now();
-			if(controller.signal.aborted||r.contract!==contract||r.tenantId!==p.tenantId||r.actorId!==p.actorId||
-				r.operationId!==operationId||r.purpose!==purpose||r.nonce!==nonce||r.requestDigest!==requestDigest||
+			if(controller.signal.aborted||!this.matchesReply(r,{contract,tenantId:p.tenantId,actorId:p.actorId,operationId,purpose,nonce,requestDigest})||
 				r.expiresAtMs<=now||r.expiresAtMs>now+300000||!verify(null,Buffer.from(canonicalNrj8nJson(['nrj8n-f10-wire-v1',r])),key,Buffer.from(wire.signatureHex,'hex')))
 				throw unavailable();
 			return r.result;
