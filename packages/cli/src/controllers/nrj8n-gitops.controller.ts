@@ -92,9 +92,9 @@ export class Nrj8nGitOpsController {
 		const source = this.dataSource;
 		// Never reserve a read connection while the coordinator opens its own transaction.
 		const db = createNrj8nQueryExecutor({
-			async query(sql,params,structured){
+			async query(sql, params){
 				const runner=source.createQueryRunner();
-				try{return await runner.query(sql,params,structured);}
+				try{return await runner.query(sql, params, true);}
 				finally{await runner.release();}
 			},
 		}, this.databaseConfig.tablePrefix);
