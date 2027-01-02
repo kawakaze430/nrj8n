@@ -107,7 +107,7 @@ export interface StoragePartitionAuthority {
 	): Promise<boolean>;
 	authorizeWorker(p: P): Promise<boolean>;
 	authorizeKey(p: P, datasetRef: string, keyRef: string): Promise<boolean>;
-	resolveTarget(p: P, workspaceId: string, profileRef: string): Promise<StorageBackupTarget | null>;
+	resolveTarget(p: P, workspaceId: string, profileRef: string, datasetRef?: string): Promise<StorageBackupTarget | null>;
 	readObject(
 		p: P,
 		target: StorageBackupTarget,
@@ -194,8 +194,10 @@ export class StoragePartitionService {
 		if (!Object.is(await this.authority.authorize(p, w, r, a), true))
 			throw fail('STORAGE_ACCESS_DENIED', 'Dataset permission denied.', 403);
 	}
-	private async target(p: P, w: string, ref: string) {
-		const result = Target.parse(await this.authority.resolveTarget(p, w, ref));
+	private async target(p: P, w: string, ref: string, datasetRef: string) {
+		const raw = await this.authority.resolveTarget(p, w, ref, datasetRef);
+		if (!raw) throw fail('STORAGE_TARGET_DENIED', 'Backup target unavailable.', 403);
+		const result = Target.parse(raw);
 		if (result.tenantId !== p.tenantId || result.workspaceId !== w || result.profileRef !== ref)
 			throw fail('STORAGE_TARGET_SCOPE', 'Backup target scope mismatch.', 403);
 		return result;
@@ -208,6 +210,7 @@ export class StoragePartitionService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f17.provisionMonth', idempotencyKey: m.start, request: m.start },
 			async (db) => {
+				if (!await this.authority.authorizeWorker(p)) throw fail('STORAGE_WORKER_DENIED','Partition provisioning denied.',403);
 				await db.query('SELECT pg_advisory_xact_lock(171717,101)');
 				const existing = await db.query(`SELECT month FROM ${months(db)} WHERE month=$1::date`, [
 					m.start,
@@ -228,13 +231,16 @@ export class StoragePartitionService {
 		);
 	}
 	async create(p: P, key: string, raw: unknown) {
+		const started=Date.now();
 		const i = CreateStoragePartitionSchema.parse(raw);
 		await this.allow(p, i.workspaceId, i.datasetRef, 'create');
-		const target = await this.target(p, i.workspaceId, i.backupProfileRef),
+		const target = await this.target(p, i.workspaceId, i.backupProfileRef, i.datasetRef),
 			targetDigest = digestJson(target);
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f17.create', idempotencyKey: key, request: { ...i, targetDigest } },
 			async (db) => {
+				await this.allow(p, i.workspaceId, i.datasetRef, 'create');
+				if (digestJson(await this.target(p,i.workspaceId,i.backupProfileRef,i.datasetRef)) !== targetDigest) throw fail('STORAGE_TARGET_CHANGED','Backup profile changed.');
 				const id = randomUUID();
 				await db.query(
 					`INSERT INTO ${catalogs(db)}(tenant_id,id,workspace_id,dataset_ref,backup_profile_ref,target_digest,retention_days,version) VALUES($1,$2,$3,$4,$5,$6,$7,1)`,
@@ -254,8 +260,9 @@ export class StoragePartitionService {
 					featureId: 'R03-F17',
 					entityId: id,
 					action: 'create',
-					latencyMs: 0,
+					latencyMs:Math.max(0,Date.now()-started),
 				});
+				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f17-created:'+id,topic:STORAGE_PARTITION_EVENT_TYPE,payload:{action:'create',datasetId:id,version:1}});
 				return {
 					id,
 					version: 1,
@@ -266,6 +273,7 @@ export class StoragePartitionService {
 		);
 	}
 	async update(p: P, id: string, key: string, raw: unknown) {
+		const started=Date.now();
 		Id.parse(id);
 		const i = UpdateStoragePartitionSchema.parse(raw),
 			r = await catalog(this.db, p, id);
@@ -273,17 +281,21 @@ export class StoragePartitionService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f17.policy', idempotencyKey: key, request: { id, ...i } },
 			async (db) => {
+				await this.allow(p,r.workspace_id,r.dataset_ref,'policy');
 				const result = await db.query(
 					`UPDATE ${catalogs(db)} SET retention_days=$3,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$4 RETURNING version`,
 					[p.tenantId, id, i.retentionDays, i.version],
 				);
 				if (result.rowCount !== 1)
 					throw fail('STORAGE_VERSION_CONFLICT', 'Dataset policy changed.');
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F17',entityId:id,action:'policy',latencyMs:Math.max(0,Date.now()-started)});
+				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f17-policy:'+id+':'+(i.version+1),topic:STORAGE_PARTITION_EVENT_TYPE,payload:{action:'policy',datasetId:id,version:i.version+1,retentionDays:i.retentionDays}});
 				return { id, version: i.version + 1, retentionDays: i.retentionDays };
 			},
 		);
 	}
 	async append(p: P, datasetId: string, key: string, raw: unknown) {
+		const started=Date.now();
 		Id.parse(datasetId);
 		const i = AppendStorageRecordSchema.parse(raw),
 			r = await catalog(this.db, p, datasetId);
@@ -302,6 +314,8 @@ export class StoragePartitionService {
 				request: { datasetId, id: i.id, occurredAt: i.occurredAt, keyRef: i.keyRef, digest },
 			},
 			async (db) => {
+				await this.allow(p,r.workspace_id,r.dataset_ref,'write');
+				if (!await this.authority.authorizeKey(p,r.dataset_ref,i.keyRef)) throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
 				if (
 					!(await db.query(`SELECT month FROM ${months(db)} WHERE month=$1::date`, [month])).rows
 						.length
@@ -335,6 +349,7 @@ export class StoragePartitionService {
 					`INSERT INTO ${items(db)}(tenant_id,dataset_id,id,shard,month,occurred_at,key_ref,content_digest,ciphertext) VALUES($1,$2,$3,$4,$5::date,$6::timestamptz,$7,$8,$9)`,
 					[p.tenantId, datasetId, i.id, shard, month, i.occurredAt, i.keyRef, digest, bytes],
 				);
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F17',entityId:i.id,action:'append',latencyMs:Math.max(0,Date.now()-started)});
 				return { id: i.id, month, shard, digest, duplicate: false };
 			},
 		);
@@ -354,6 +369,8 @@ export class StoragePartitionService {
 		if (!item) throw fail('STORAGE_NOT_FOUND', 'Record unavailable.', 404);
 		if (!Buffer.isBuffer(item.ciphertext) || storageDigest(item.ciphertext) !== item.content_digest)
 			throw fail('STORAGE_CORRUPT', 'Record integrity mismatch.', 503);
+		await this.allow(p,r.workspace_id,r.dataset_ref,'read');
+		if (!await this.authority.authorizeKey(p,r.dataset_ref,item.key_ref)) throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
 		return {
 			id: item.id,
 			occurredAt: iso(item.occurred_at),
@@ -363,6 +380,7 @@ export class StoragePartitionService {
 		};
 	}
 	async createBackup(p: P, datasetId: string, key: string, raw: unknown) {
+		const started=Date.now();
 		Id.parse(datasetId);
 		const i = StartStorageBackupSchema.parse(raw),
 			r = await catalog(this.db, p, datasetId);
@@ -377,6 +395,7 @@ export class StoragePartitionService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f17.backup', idempotencyKey: key, request: { datasetId, ...i } },
 			async (db) => {
+				await this.allow(p,r.workspace_id,r.dataset_ref,'backup');
 				if (
 					!(await db.query(`SELECT month FROM ${months(db)} WHERE month=$1::date`, [i.month])).rows
 						.length
@@ -405,6 +424,7 @@ export class StoragePartitionService {
 					ciphertext: x.ciphertext.toString('base64url'),
 					digest: x.content_digest,
 				}));
+				for (const keyRef of new Set(records.map(x=>x.keyRef))) if (!await this.authority.authorizeKey(p,r.dataset_ref,keyRef)) throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
 				const rawManifest = encodeStorageManifest({
 						version: 1,
 						tenantId: p.tenantId,
@@ -436,6 +456,7 @@ export class StoragePartitionService {
 					topic,
 					payload: { id },
 				});
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F17',entityId:id,action:'backup',latencyMs:Math.max(0,Date.now()-started)});
 				return { id, digest, rowCount: records.length, state: 'local_verified' };
 			},
 		);
@@ -456,12 +477,11 @@ export class StoragePartitionService {
 				await box.complete(p.tenantId, claim.id, claim.leaseId);
 				return { id, state: r.state };
 			}
-			if (
-				verifyStorageManifest(r.manifest, r.manifest_digest, scope(p, r)).records.length !==
-				r.row_count
-			)
+			const verifiedManifest=verifyStorageManifest(r.manifest,r.manifest_digest,scope(p,r));
+			if (verifiedManifest.records.length !== r.row_count)
 				throw fail('STORAGE_BACKUP_CORRUPT', 'Stored backup count mismatch.', 503);
-			const target = await this.target(p, c.workspace_id, c.backup_profile_ref);
+			for(const ref of new Set(verifiedManifest.records.map(row=>row.keyRef)))if(!await this.authority.authorizeKey(p,c.dataset_ref,ref))throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
+			const target = await this.target(p, c.workspace_id, c.backup_profile_ref, c.dataset_ref);
 			if (digestJson(target) !== c.target_digest)
 				throw fail('STORAGE_TARGET_CHANGED', 'Backup profile changed; local copy retained.');
 			let remote = await this.authority.readObject(p, target, r.object_key);
@@ -492,6 +512,10 @@ export class StoragePartitionService {
 					request: { id, digest: r.manifest_digest },
 				},
 				async (db) => {
+					if (!await this.authority.authorizeWorker(p)) throw fail('STORAGE_WORKER_DENIED','Backup worker access denied.',403);
+					await this.allow(p,c.workspace_id,c.dataset_ref,'backup');
+					for(const ref of new Set(verifiedManifest.records.map(row=>row.keyRef)))if(!await this.authority.authorizeKey(p,c.dataset_ref,ref))throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
+					if (digestJson(await this.target(p,c.workspace_id,c.backup_profile_ref,c.dataset_ref)) !== c.target_digest) throw fail('STORAGE_TARGET_CHANGED','Backup profile changed.');
 					if (!(await new PostgresNrj8nOutbox(db).complete(p.tenantId, claim.id, claim.leaseId)))
 						throw fail('STORAGE_LEASE_LOST', 'Backup lease lost.');
 					await db.query(
@@ -525,6 +549,76 @@ export class StoragePartitionService {
 		const manifest = verifyStorageManifest(r.manifest, r.manifest_digest, scope(p, r));
 		if (manifest.records.length !== r.row_count)
 			throw fail('STORAGE_BACKUP_CORRUPT', 'Stored backup count mismatch.', 503);
+		for (const ref of new Set(manifest.records.map(x=>x.keyRef))) if (!await this.authority.authorizeKey(p,c.dataset_ref,ref)) throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
+		await this.allow(p,c.workspace_id,c.dataset_ref,'restore');
 		return { id, state: r.state, digest: r.manifest_digest, rowCount: r.row_count, manifest };
 	}
+	async getCatalog(p:P,id:string){
+		Id.parse(id);const r=await catalog(this.db,p,id);await this.allow(p,r.workspace_id,r.dataset_ref,'read');
+		return {id:r.id,workspaceId:r.workspace_id,datasetRef:r.dataset_ref,backupProfileRef:r.backup_profile_ref,retentionDays:r.retention_days,version:r.version,shard:computeTenantShard(p.tenantId)};
+	}
+	async listCatalogs(p:P,workspaceId:string,limit=50,offset=0){
+		validatePrincipal(p);Ref.parse(workspaceId);
+		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail('STORAGE_PAGE_INVALID','Invalid catalog page.',400);
+		const rows=(await this.db.query<Catalog>(`SELECT * FROM ${catalogs(this.db)} WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY id LIMIT $3 OFFSET $4`,[p.tenantId,workspaceId,limit,offset])).rows;
+		const result=[];
+		for(const r of rows)if(await this.authority.authorize(p,r.workspace_id,r.dataset_ref,'read'))result.push({id:r.id,workspaceId:r.workspace_id,datasetRef:r.dataset_ref,backupProfileRef:r.backup_profile_ref,retentionDays:r.retention_days,version:r.version,shard:computeTenantShard(p.tenantId)});
+		return result;
+	}
+	async backupStatus(p:P,id:string){
+		Id.parse(id);const r=await backup(this.db,p,id),c=await catalog(this.db,p,r.dataset_id);
+		await this.allow(p,c.workspace_id,c.dataset_ref,'read');
+		return {id,datasetId:r.dataset_id,state:r.state,digest:r.manifest_digest,rowCount:r.row_count,month:r.month,since:iso(r.since_at),before:iso(r.before_at)};
+	}
+	async listBackups(p:P,datasetId:string,limit=50,offset=0){
+		Id.parse(datasetId);const c=await catalog(this.db,p,datasetId);await this.allow(p,c.workspace_id,c.dataset_ref,'read');
+		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail('STORAGE_PAGE_INVALID','Invalid backup page.',400);
+		const rows=(await this.db.query<Backup>(`SELECT id,dataset_id,month::text AS month,since_at,before_at,manifest_digest,row_count,state FROM ${backups(this.db)} WHERE tenant_id=$1 AND dataset_id=$2 ORDER BY before_at DESC,id LIMIT $3 OFFSET $4`,[p.tenantId,datasetId,limit,offset])).rows;
+		await this.allow(p,c.workspace_id,c.dataset_ref,'read');
+		return rows.map(r=>({id:r.id,datasetId:r.dataset_id,state:r.state,digest:r.manifest_digest,rowCount:r.row_count,month:r.month,since:iso(r.since_at),before:iso(r.before_at)}));
+	}
+	/** Restore exact verified ciphertext only to its original tenant/dataset. Existing
+	 * matching rows are preserved; conflicting immutable identities abort the whole transaction. */
+	async restoreBackup(p:P,id:string,key:string,raw:unknown){
+		const started=Date.now();
+		Id.parse(id);const input=z.object({schemaVersion:z.literal(1),source:z.enum(['local','remote']),expectedDigest:z.string().regex(/^[a-f0-9]{64}$/)}).strict().parse(raw);
+		const r=await backup(this.db,p,id),c=await catalog(this.db,p,r.dataset_id);
+		await this.allow(p,c.workspace_id,c.dataset_ref,'restore');
+		if(r.manifest_digest!==input.expectedDigest)throw fail('STORAGE_BACKUP_CONFLICT','Backup digest changed.');
+		let bytes=r.manifest;
+		if(input.source==='remote'){
+			if(r.state!=='remote_verified')throw fail('STORAGE_REMOTE_UNVERIFIED','Remote backup not verified.');
+			const target=await this.target(p,c.workspace_id,c.backup_profile_ref,c.dataset_ref);
+			if(digestJson(target)!==c.target_digest)throw fail('STORAGE_TARGET_CHANGED','Backup profile changed.');
+			const remote=await this.authority.readObject(p,target,r.object_key);
+			if(remote.state!=='found'||!remote.bytes.equals(r.manifest))throw fail('STORAGE_REMOTE_INTEGRITY','Exact remote backup unavailable.',503);
+			bytes=remote.bytes;
+		}
+		const manifest=verifyStorageManifest(bytes,r.manifest_digest,scope(p,r));
+		if(manifest.records.length!==r.row_count)throw fail('STORAGE_BACKUP_CORRUPT','Stored backup count mismatch.',503);
+		return await this.coordinator.execute({...p,operation:'f17.restore',idempotencyKey:key,request:{id,...input}},async db=>{
+			await this.allow(p,c.workspace_id,c.dataset_ref,'restore');
+			for(const ref of new Set(manifest.records.map(row=>row.keyRef)))if(!await this.authority.authorizeKey(p,c.dataset_ref,ref))throw fail('STORAGE_KEY_DENIED','Encryption key reference unavailable.',403);
+			const shard=computeTenantShard(p.tenantId);let inserted=0;
+			for(const item of manifest.records){
+				const args=[p.tenantId,r.dataset_id,item.id,shard,r.month,item.occurredAt,item.keyRef,item.digest];
+				await db.query(`INSERT INTO ${identities(db)}(tenant_id,dataset_id,id,shard,month,occurred_at,key_ref,content_digest) VALUES($1,$2,$3,$4,$5::date,$6::timestamptz,$7,$8) ON CONFLICT DO NOTHING`,args);
+				const row=(await db.query<Item>(`SELECT id,occurred_at,key_ref,content_digest,ciphertext FROM ${items(db)} WHERE shard=$1 AND month=$2::date AND tenant_id=$3 AND dataset_id=$4 AND id=$5`,[shard,r.month,p.tenantId,r.dataset_id,item.id])).rows[0];
+				const ciphertext=decodeStorageCiphertext(item.ciphertext);
+				if(row){
+					if(iso(row.occurred_at)!==item.occurredAt||row.key_ref!==item.keyRef||row.content_digest!==item.digest||!row.ciphertext.equals(ciphertext))throw fail('STORAGE_RECORD_CONFLICT','Immutable restore record conflict.');
+					continue;
+				}
+				// Composite FK rejects an existing identity with different metadata.
+				const written=await db.query(`INSERT INTO ${items(db)}(tenant_id,dataset_id,id,shard,month,occurred_at,key_ref,content_digest,ciphertext) VALUES($1,$2,$3,$4,$5::date,$6::timestamptz,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id`,[...args,ciphertext]);
+				if(written.rowCount!==1)throw fail('STORAGE_RESTORE_RACE','Concurrent restore; retry using same key.');
+				inserted++;
+			}
+			await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F17',entityId:id,action:'restore',latencyMs:Math.max(0,Date.now()-started)});
+			const receipt={id,datasetId:r.dataset_id,digest:r.manifest_digest,source:input.source,restored:inserted,existing:manifest.records.length-inserted};
+			await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f17-restored:'+digestJson([p.actorId,key]),topic:STORAGE_PARTITION_EVENT_TYPE,payload:{action:'restore',...receipt}});
+			return receipt;
+		});
+	}
+
 }
