@@ -41,7 +41,10 @@ export interface CiGatePolicy {
 const hex = (s: unknown, n = 64) =>
 	typeof s === 'string' && s.length === n && /^[a-f0-9]+$/.test(s);
 const ref = (s: unknown) =>
-	typeof s === 'string' && s.length > 0 && s.length <= 256 && !/[\u0000-\u001f]/.test(s);
+	typeof s === 'string' &&
+	s.length > 0 &&
+	s.length <= 256 &&
+	!Array.from(s).some((ch) => ch.charCodeAt(0) < 32);
 const int = (n: unknown, max = 10000000) =>
 	typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
 export const ciDigest = (v: unknown) =>
@@ -78,9 +81,13 @@ function validated(r: CiRunEvidence) {
 		r.reports.length > 100
 	)
 		throw Error('Invalid CI evidence scope.');
+	validateJobs(r.jobs);
+	validateReports(r.reports);
+}
+function validateJobs(jobs: CiJobEvidence[]) {
 	const ids = new Set<string>(),
 		names = new Set<string>();
-	for (const j of r.jobs) {
+	for (const j of jobs) {
 		if (
 			Object.keys(j).sort().join(',') !== 'conclusion,jobId,name,status' ||
 			!ref(j.name) ||
@@ -98,8 +105,10 @@ function validated(r: CiRunEvidence) {
 		ids.add(j.jobId);
 		names.add(j.name);
 	}
+}
+function validateReports(items: CiTestEvidence[]) {
 	const reports = new Set<string>();
-	for (const t of r.reports) {
+	for (const t of items) {
 		if (
 			Object.keys(t).sort().join(',') !==
 				[
@@ -153,8 +162,7 @@ export function verifyCiEvidence(
 	)
 		throw Error('CI evidence signature or exact head mismatch.');
 }
-export function evaluateCiGate(policy: CiGatePolicy, r: CiRunEvidence) {
-	validated(r);
+function validatePolicy(policy: CiGatePolicy, r: CiRunEvidence) {
 	if (
 		![policy.policyId, policy.revision, policy.workflowRef].every(ref) ||
 		policy.workflowRef !== r.workflowRef ||
@@ -174,6 +182,10 @@ export function evaluateCiGate(policy: CiGatePolicy, r: CiRunEvidence) {
 		policy.maxLoadP95Ms <= 0
 	)
 		throw Error('CI gate policy invalid.');
+}
+export function evaluateCiGate(policy: CiGatePolicy, r: CiRunEvidence) {
+	validated(r);
+	validatePolicy(policy, r);
 	const failures: string[] = [],
 		waiting: string[] = [],
 		jobs = new Map(r.jobs.map((j) => [j.name, j])),
