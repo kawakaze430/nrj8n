@@ -321,34 +321,32 @@ export class ConfiguredBrowserActuationAuthority implements BrowserActuationAuth
 			.strict()
 			.safeParse(raw).success;
 	}
-	resolveProfile(scope: BrowserScope, ref: string) {
+	async resolveProfile(scope: BrowserScope, ref: string) {
 		const b = this.binding(scope, ref);
-		return Promise.resolve(b && b.creatorActorIds.includes(scope.actorId) ? b.profile : null);
+		return b && b.creatorActorIds.includes(scope.actorId) ? b.profile : null;
 	}
-	provider(scope: BrowserScope, profile: BrowserProfile) {
+	async provider(scope: BrowserScope, profile: BrowserProfile) {
 		const b = this.exact(scope, profile);
-		return Promise.resolve(
-			b
-				? new R15HttpProvider(b.r15Base, () => this.readSecret(b.r15TokenEnv), this.transport)
-				: null,
-		);
+		return b
+			? new R15HttpProvider(b.r15Base, () => this.readSecret(b.r15TokenEnv), this.transport)
+			: null;
 	}
-	eventKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
-		return Promise.resolve(
+	async eventKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
+		return (
 			this.exact(scope, profile) &&
 				profile.signingKeyId === keyId &&
 				this.config.eventKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
 				? (this.eventMap.get(keyId) ?? null)
-				: null,
+				: null
 		);
 	}
-	approvalKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
-		return Promise.resolve(
+	async approvalKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
+		return (
 			this.exact(scope, profile) &&
 				profile.approvalKeyId === keyId &&
 				this.config.approvalKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
 				? (this.approvals.get(keyId) ?? null)
-				: null,
+				: null
 		);
 	}
 	authenticateNode(tenantId: string, workflowId: string, nodeId: string, token: string) {

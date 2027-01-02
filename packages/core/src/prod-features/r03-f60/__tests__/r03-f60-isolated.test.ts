@@ -149,12 +149,13 @@ describe('F60 exact R15 signature, ordered checkpoint and bounded browser artifa
 			};
 		const calls: string[] = [];
 		const request: typeof fetch = async (input, init) => {
-			const u = new URL(String(input));
+			const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
 			expect(u.origin).toBe('https://r15.example.test');
 			expect(init?.redirect).toBe('error');
 			calls.push(init?.method + ' ' + u.pathname);
 			if (u.pathname === '/r15/v1/actuate') {
-				expect(JSON.parse(String(init?.body))).toMatchObject({
+				if(typeof init?.body!=='string')throw Error('Expected JSON request body.');
+				expect(JSON.parse(init.body)).toMatchObject({
 					operationId,
 					scope,
 					mode: 'read-only',
