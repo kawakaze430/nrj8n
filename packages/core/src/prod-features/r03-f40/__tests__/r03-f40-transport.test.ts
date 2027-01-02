@@ -87,7 +87,8 @@ describe('F40 configured transport boundary', () => {
 			expect(init?.redirect).toBe('error');
 			expect(init?.signal).toBeDefined();
 			if (typeof init?.body !== 'string') throw Error('Expected native JSON body.');
-			const path = new URL(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url).pathname,
+			const path = new URL(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url)
+					.pathname,
 				input = JSON.parse(init.body) as {
 					tenantId: string;
 					workspaceId: string;

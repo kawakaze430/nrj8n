@@ -208,10 +208,14 @@ export class ConfiguredPlatformAuthority implements PlatformAuthority {
 		return k && k.expiresAtMs > Date.now() ? (this.keys.get(scope + ':' + id) ?? null) : null;
 	}
 	async resolveOidcKey(id: string, signal: AbortSignal): Promise<KeyObject | null> {
-		return await Promise.resolve(signal.aborted ? null : this.key('oidc', this.config.oidcKeys, id));
+		return await Promise.resolve(
+			signal.aborted ? null : this.key('oidc', this.config.oidcKeys, id),
+		);
 	}
 	async resolveRebacSigner(id: string, signal: AbortSignal): Promise<KeyObject | null> {
-		return await Promise.resolve(signal.aborted ? null : this.key('rebac', this.config.rebacKeys, id));
+		return await Promise.resolve(
+			signal.aborted ? null : this.key('rebac', this.config.rebacKeys, id),
+		);
 	}
 	async resolveRepoSigner(
 		repo: PipelineRepo,

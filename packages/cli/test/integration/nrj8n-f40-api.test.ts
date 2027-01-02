@@ -32,31 +32,27 @@ describe('F40 native project-scoped host boundary', () => {
 		expect((await agent.get(base + '/' + binding).set('x-actor-id', 'attacker')).status).toBe(403);
 		expect(
 			(
-				await agent
-					.post(base)
-					.send({
-						action: 'bootstrap',
-						idempotencyKey: 'fake',
-						input: {
-							profileRef: 'profile',
-							traceparent: '00-' + '1'.repeat(32) + '-' + '2'.repeat(16) + '-01',
-							simulatedHopOverheadMs: 0,
-						},
-					})
+				await agent.post(base).send({
+					action: 'bootstrap',
+					idempotencyKey: 'fake',
+					input: {
+						profileRef: 'profile',
+						traceparent: '00-' + '1'.repeat(32) + '-' + '2'.repeat(16) + '-01',
+						simulatedHopOverheadMs: 0,
+					},
+				})
 			).status,
 		).toBe(400);
 		expect(
 			(
-				await agent
-					.post(base)
-					.send({
-						action: 'bootstrap',
-						idempotencyKey: 'no-token',
-						input: {
-							profileRef: 'profile',
-							traceparent: '00-' + '1'.repeat(32) + '-' + '2'.repeat(16) + '-01',
-						},
-					})
+				await agent.post(base).send({
+					action: 'bootstrap',
+					idempotencyKey: 'no-token',
+					input: {
+						profileRef: 'profile',
+						traceparent: '00-' + '1'.repeat(32) + '-' + '2'.repeat(16) + '-01',
+					},
+				})
 			).status,
 		).toBe(403);
 		expect((await agent.get(base + '/' + binding)).status).toBe(503);
