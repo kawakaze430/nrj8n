@@ -53,3 +53,25 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	BrandedEmailService,
+	BrandedEmailError,
+	CreateBrandedEmailSchema,
+	UpdateBrandedEmailSchema,
+	type BrandedEmailAuthority,
+	type VerifiedMailProfile,
+	type CreateBrandedEmailInput,
+	type UpdateBrandedEmailInput,
+} from './prod-batch-6/features/r03-f26-branded-email';
+export {
+	emailDigest,
+	replyAlias,
+	verifyReplyAlias,
+	signInboundMail,
+	verifyInboundMail,
+	signRelayReceipt,
+	verifyRelayReceipt,
+	type RelayBinding,
+	type RelayReceipt,
+} from './prod-batch-6/features/r03-f26-mail-protocol';
