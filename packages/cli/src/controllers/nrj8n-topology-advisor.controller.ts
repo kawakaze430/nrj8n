@@ -87,10 +87,18 @@ export class Nrj8nTopologyAdvisorController {
 		} catch {
 			throw new ServiceUnavailableError('Native topology authority is not configured.');
 		}
-		const runner = this.dataSource.createQueryRunner();
+		const source = this.dataSource;
+		const db = createNrj8nQueryExecutor({
+			async query(sql, params) {
+				const runner = source.createQueryRunner();
+				try {
+					return await runner.query(sql, params, true);
+				} finally {
+					await runner.release();
+				}
+			},
+		}, this.databaseConfig.tablePrefix);
 		try {
-			await runner.connect();
-			const db = createNrj8nQueryExecutor(runner, this.databaseConfig.tablePrefix);
 			res.setHeader('Cache-Control', 'no-store');
 			return await work(
 				new TopologyAdvisorService(
@@ -115,12 +123,10 @@ export class Nrj8nTopologyAdvisorController {
 			if (error instanceof z.ZodError)
 				throw new BadRequestError('Invalid topology evidence or request.');
 			throw error;
-		} finally {
-			await runner.release();
 		}
 	}
 	@Get('/:projectId/:workflowId')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async list(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -137,7 +143,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Post('/:projectId/:workflowId')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async create(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -165,7 +171,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Get('/:projectId/:workflowId/schedules')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async listSchedules(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -186,7 +192,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Post('/:projectId/:workflowId/schedules')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async createSchedule(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -214,7 +220,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Post('/:projectId/:workflowId/schedules/:id')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async updateSchedule(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -239,7 +245,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Get('/:projectId/:workflowId/:id')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async get(
 		req: AuthenticatedRequest,
 		res: Response,
@@ -256,7 +262,7 @@ export class Nrj8nTopologyAdvisorController {
 		);
 	}
 	@Post('/:projectId/:workflowId/:id')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async reject(
 		req: AuthenticatedRequest,
 		res: Response,

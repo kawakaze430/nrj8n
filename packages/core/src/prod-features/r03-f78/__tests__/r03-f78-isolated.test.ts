@@ -397,7 +397,9 @@ describe('F78 exact native evidence and safe transformation policy', () => {
 			calls = 0;
 		const transport: typeof fetch = async (input, init) => {
 			calls++;
-			const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url),
+			const url = new URL(
+					typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+				),
 				service = url.hostname.split('.')[0] as (typeof names)[number],
 				purpose = url.pathname.slice(1);
 			expect(init?.redirect).toBe('error');

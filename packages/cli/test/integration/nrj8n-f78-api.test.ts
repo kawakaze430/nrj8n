@@ -65,12 +65,10 @@ describe('F78 native authenticated topology endpoints', () => {
 		).toBe(403);
 		expect(
 			(
-				await agent
-					.post(path)
-					.send({
-						...body,
-						input: { ...input, shadowReplayVerified: true, baselineMonthlyCostCents: 1000000 },
-					})
+				await agent.post(path).send({
+					...body,
+					input: { ...input, shadowReplayVerified: true, baselineMonthlyCostCents: 1000000 },
+				})
 			).status,
 		).toBe(400);
 		expect((await agent.post(path).send(body)).status).toBe(503);
