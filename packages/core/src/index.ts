@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	CiRegressionService,
+	CiRegressionError,
+	CreateCiSuiteRunSchema,
+	UpdateCiSuiteRunSchema,
+	type CiRegressionAuthority,
+} from './prod-batch-3/features/r03-f15-ci-regression';
+export {
+	evaluateCiGate,
+	signCiEvidence,
+	verifyCiEvidence,
+	ciDigest,
+	type CiTestEvidence,
+	type CiJobEvidence,
+	type CiRunEvidence,
+	type CiGatePolicy,
+} from './prod-batch-3/features/r03-f15-ci-evidence';
