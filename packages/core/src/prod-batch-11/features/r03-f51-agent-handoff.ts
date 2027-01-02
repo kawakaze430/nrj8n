@@ -23,6 +23,7 @@ import {
 	sha256Canonical,
 } from '../../prod-batch-1/shared/resilience-and-crypto';
 import { PostgresBatch11FeatureRepository } from '../db/batch11-postgres-repository';
+import type {HandoffSuspendEvidence,HandoffRuntimeReceipt} from './r03-f51-runtime-protocol';
 
 export const AGENT_HANDOFF_EVENT_TYPE = 'com.kestrel.r03.long_running_agent_checkpoint_handoff.v1';
 
@@ -66,6 +67,9 @@ export interface EncryptedCheckpointBlob {
 }
 
 export interface AgentHandoffPayload {
+	/** Present only on independently signed R38/R40 provider registrations. */
+	providerEvidence?:HandoffSuspendEvidence;
+	providerDecisionActorId?:string;
 	agentSessionId: string;
 	microVmId: string;
 	sourceSystem: 'r38_open_jarvis' | 'r40_plane_agent';
@@ -256,7 +260,7 @@ export class AgentHandoffService {
 				'Only the authorized creator may issue a token.',
 			);
 		}
-		if (row.payload.status !== 'suspended' || this.clock() >= row.payload.callbackExpiresAtMs) {
+		if (row.payload.providerEvidence || row.payload.status !== 'suspended' || this.clock() >= row.payload.callbackExpiresAtMs) {
 			return null;
 		}
 		return callbackSignature(this.signingSecret, row);
@@ -324,7 +328,7 @@ export class AgentHandoffService {
 		};
 	}
 
-	async create(principal: Principal, idempotencyKey: string, rawInput: CreateAgentHandoffInput) {
+	async create(principal: Principal, idempotencyKey: string, rawInput: CreateAgentHandoffInput, providerEvidence?:HandoffSuspendEvidence) {
 		const startedAt = this.clock();
 		validateScope(principal, idempotencyKey);
 		const input = CreateAgentHandoffSchema.parse(rawInput);
@@ -353,7 +357,13 @@ export class AgentHandoffService {
 			checkpointStateJson: checkpoint,
 			callbackUrl,
 			requiredApprovals,
+			...(providerEvidence?{providerEvidence:{proof:providerEvidence.proof,policy:providerEvidence.policy}}:{}),
 		});
+		if(providerEvidence){
+			const b=providerEvidence.proof.body,policy=providerEvidence.policy;
+			if(b.principal.tenantId!==principal.tenantId||b.principal.actorId!==principal.actorId||b.agentSessionId!==input.agentSessionId||b.microVmId!==input.microVmId||b.sourceSystem!==input.sourceSystem||policy.callbackUrl!==callbackUrl||policy.expectedWaitMinutes!==input.expectedWaitMinutes||policy.multiStageApproval!==input.multiStageApproval||policy.requiredApprovals!==requiredApprovals||policy.approvalChannel!==input.approvalChannel||new Set(policy.approverIds).size!==policy.approverIds.length||policy.approverIds.length<requiredApprovals)
+				throw new AgentHandoffError(403,'HANDOFF_PROVIDER_SCOPE_DENIED','Provider checkpoint policy mismatch.');
+		}
 		const previous = await this.repo.findByIdempotencyKey(principal.tenantId, idempotencyKey);
 		if (previous) return this.replay(principal, previous, requestDigestSha256, startedAt);
 
@@ -390,6 +400,7 @@ export class AgentHandoffService {
 			},
 		});
 		const payload: AgentHandoffPayload = {
+			...(providerEvidence?{providerEvidence}:{}),
 			agentSessionId: input.agentSessionId,
 			microVmId: input.microVmId,
 			sourceSystem: input.sourceSystem,
@@ -450,13 +461,14 @@ export class AgentHandoffService {
 		return { record, latencyMs: Math.max(1, this.clock() - startedAt) };
 	}
 
-	async update(principal: Principal, id: string, rawInput: UpdateAgentHandoffInput) {
+	async update(principal: Principal, id: string, rawInput: UpdateAgentHandoffInput, verifiedProviderDecision=false) {
 		const startedAt = this.clock();
 		validateScope(principal);
 		const input = UpdateAgentHandoffSchema.parse(rawInput);
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return { record: null, latencyMs: Math.max(1, this.clock() - startedAt) };
 		const payload = existing.payload;
+		if(payload.providerEvidence&&(!verifiedProviderDecision||!payload.providerEvidence.policy.approverIds.includes(principal.actorId)))throw new AgentHandoffError(403,'HANDOFF_PROVIDER_APPROVER_DENIED','Verified provider handoff requires an assigned canonical native decision.');
 		if (payload.status !== 'suspended') {
 			throw new AgentHandoffError(
 				409,
@@ -492,6 +504,7 @@ export class AgentHandoffService {
 		const decisionAt = new Date(this.clock()).toISOString();
 		const nextPayload: AgentHandoffPayload = {
 			...payload,
+			...(verifiedProviderDecision?{providerDecisionActorId:principal.actorId}:{}),
 			status,
 			approvalActorIds: approvals,
 			reviewerNote: input.reviewerNote ?? null,
@@ -533,6 +546,18 @@ export class AgentHandoffService {
 		return { record: updated, latencyMs };
 	}
 
+	async decideVerified(principal:Principal,row:HandoffRow,input:Omit<UpdateAgentHandoffInput,'callbackTokenSignature'>){
+		if(!row.payload.providerEvidence||row.tenantId!==principal.tenantId||!row.payload.providerEvidence.policy.approverIds.includes(principal.actorId))throw new AgentHandoffError(403,'HANDOFF_PROVIDER_APPROVER_DENIED','Verified provider approver required.');
+		return await this.update(principal,row.id,{...input,callbackTokenSignature:callbackSignature(this.signingSecret,row)},true);
+	}
+	async settleResume(principal:Principal,row:HandoffRow,receipt:HandoffRuntimeReceipt){
+		if(!row.payload.providerEvidence||row.tenantId!==principal.tenantId||row.payload.status!=='resume_requested'||receipt.outcome!=='resumed'||receipt.checkpointDigestSha256!==row.payload.checkpointDigestSha256)throw new AgentHandoffError(409,'HANDOFF_RECEIPT_CONFLICT','Verified resume intent changed.');
+		const resumedAt=new Date(receipt.completedAtMs).toISOString(),payload:AgentHandoffPayload={...row.payload,status:'resumed',resumedAt,idleVmMinutesBurned:receipt.idleVmMinutesBurned,degradedFallbackUsed:false,cloudEvent:buildCloudEventEnvelope({type:AGENT_HANDOFF_EVENT_TYPE,source:'/nrj8n/agent-handoff',subject:row.payload.microVmId,tenantId:principal.tenantId,data:{agentSessionId:row.payload.agentSessionId,status:'resumed',resumedAt,idleVmMinutesBurned:receipt.idleVmMinutesBurned}})};
+		const updated=await this.repo.updateWithOptimisticLock({tenantId:principal.tenantId,id:row.id,expectedVersion:row.version,payload});
+		if(!updated)throw new AgentHandoffError(409,'HANDOFF_RECEIPT_CONFLICT','Verified resume row absent.');
+		await this.ledger.append({tenantId:principal.tenantId,actorId:principal.actorId,featureId:'R03-F51',entityId:row.id,action:'provider_resumed',latencyMs:0});
+		return updated;
+	}
 	async remove(principal: Principal, id: string) {
 		const startedAt = this.clock();
 		const existing = await this.repo.findById(principal.tenantId, id);
@@ -556,9 +581,9 @@ export class AgentHandoffService {
 	}
 }
 
-type HandoffKeys = { signingSecret: string; encryptionKey: Buffer; clock?: () => number };
+export type HandoffKeys = { signingSecret: string; encryptionKey: Buffer; clock?: () => number };
 
-function handoffService(db: SqlQueryExecutor, keys: HandoffKeys) {
+export function handoffService(db: SqlQueryExecutor, keys: HandoffKeys) {
 	return new AgentHandoffService(
 		new PostgresBatch11FeatureRepository<AgentHandoffPayload>(
 			db,
@@ -578,6 +603,7 @@ export async function createAgentHandoffTransaction(
 	idempotencyKey: string,
 	rawInput: CreateAgentHandoffInput,
 	keys: HandoffKeys,
+	providerEvidence?:HandoffSuspendEvidence,
 ) {
 	validateScope(principal, idempotencyKey);
 	const input = CreateAgentHandoffSchema.parse(rawInput);
@@ -585,6 +611,7 @@ export async function createAgentHandoffTransaction(
 		...input,
 		checkpointStateJson: canonicalCheckpoint(input.checkpointStateJson),
 		callbackUrl: normalizeCallbackUrl(input.callbackUrl),
+		...(providerEvidence?{providerEvidence:{proof:providerEvidence.proof,policy:providerEvidence.policy}}:{}),
 	});
 	return await coordinator.execute(
 		{
@@ -595,7 +622,7 @@ export async function createAgentHandoffTransaction(
 			request: { requestDigest },
 		},
 		async (db) => {
-			const created = await handoffService(db, keys).create(principal, idempotencyKey, input);
+			const created = await handoffService(db, keys).create(principal, idempotencyKey, input,providerEvidence);
 			const row = created.record;
 			if (row.payload.status === 'suspended') {
 				await new PostgresNrj8nOutbox(db).enqueue({

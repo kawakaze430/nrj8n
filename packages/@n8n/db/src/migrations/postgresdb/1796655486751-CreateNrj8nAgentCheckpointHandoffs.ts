@@ -13,7 +13,7 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 			created_by TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			UNIQUE (tenant_id, idempotency_key),
+			UNIQUE (tenant_id, idempotency_key), UNIQUE (tenant_id,id),
 			CHECK (jsonb_typeof(payload) = 'object' AND
 				payload ?& ARRAY['status','agentSessionId','microVmId','createdBy',
 					'checkpointDigestSha256','requestDigestSha256','encryptedCheckpoint',
@@ -43,6 +43,17 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f51_tenant_updated')}
 			ON ${table} (tenant_id, updated_at DESC)`);
 
+		const receipt=escape.tableName('nrj8n_f51_provider_receipts');
+		await runQuery(`CREATE TABLE ${receipt}(
+			tenant_id TEXT NOT NULL,handoff_id TEXT NOT NULL,operation_id CHAR(64) NOT NULL CHECK(operation_id~'^[a-f0-9]{64}$'),
+			receipt_json JSONB NOT NULL,signature CHAR(128) NOT NULL CHECK(signature~'^[a-f0-9]{128}$'),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(tenant_id,handoff_id),UNIQUE(tenant_id,operation_id),
+			FOREIGN KEY(tenant_id,handoff_id) REFERENCES ${table}(tenant_id,id),
+			CHECK ((receipt_json->>'tenantId'=tenant_id AND receipt_json->>'handoffId'=handoff_id AND receipt_json->>'operationId'=operation_id AND receipt_json->>'outcome' IN('resumed','cancelled') AND jsonb_typeof(receipt_json->'idleVmMinutesBurned')='number' AND (receipt_json->>'idleVmMinutesBurned')::numeric>=0) IS TRUE)
+		)`);
+		const receiptGuard=escape.functionName('nrj8n_f51_receipt_guard');
+		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $f51$ BEGIN RAISE EXCEPTION 'Provider handoff receipt immutable'; END; $f51$`);
+		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f51_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
 		const guard = escape.functionName('nrj8n_f51_handoff_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -55,6 +66,7 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 				IF OLD.payload->>'status' IN ('resumed','cancelled') THEN
 					RAISE EXCEPTION 'Terminal agent handoff is immutable';
 				END IF;
+				IF NEW.payload->>'status'='resumed' AND (OLD.payload->>'status'<>'resume_requested' OR NOT (OLD.payload ? 'providerEvidence') OR NOT EXISTS(SELECT 1 FROM ${receipt} r WHERE r.tenant_id=OLD.tenant_id AND r.handoff_id=OLD.id AND r.receipt_json->>'outcome'='resumed' AND r.receipt_json->>'checkpointDigestSha256'=OLD.payload->>'checkpointDigestSha256' AND (r.receipt_json->>'idleVmMinutesBurned')::numeric=(NEW.payload->>'idleVmMinutesBurned')::numeric AND to_timestamp((r.receipt_json->>'completedAtMs')::double precision/1000)=(NEW.payload->>'resumedAt')::timestamptz)) THEN RAISE EXCEPTION 'Verified provider resume receipt required'; END IF;
 				IF OLD.payload->>'status' = 'resume_requested' AND NEW.payload->>'status' <> 'resumed' THEN
 					RAISE EXCEPTION 'Resume intent cannot move backwards';
 				END IF;
@@ -64,10 +76,10 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 					NEW.created_by IS DISTINCT FROM OLD.created_by OR
 					NEW.version <> OLD.version + 1 OR
 					(NEW.payload - ARRAY['status','approvalActorIds','reviewerNote','decisionAt',
-						'resumedAt','idleVmMinutesBurned','cloudEvent','degradedFallbackUsed'])
+						'resumedAt','idleVmMinutesBurned','cloudEvent','degradedFallbackUsed','providerDecisionActorId'])
 					IS DISTINCT FROM
 					(OLD.payload - ARRAY['status','approvalActorIds','reviewerNote','decisionAt',
-						'resumedAt','idleVmMinutesBurned','cloudEvent','degradedFallbackUsed']) THEN
+						'resumedAt','idleVmMinutesBurned','cloudEvent','degradedFallbackUsed','providerDecisionActorId']) THEN
 					RAISE EXCEPTION 'Agent checkpoint identity is immutable';
 				END IF;
 				IF NOT ((NEW.payload->'approvalActorIds') @> (OLD.payload->'approvalActorIds')) OR
@@ -85,13 +97,16 @@ export class CreateNrj8nAgentCheckpointHandoffs1796655486751 implements Reversib
 
 	async down({ escape, runQuery }: MigrationContext) {
 		const table = escape.tableName('nrj8n_agent_checkpoint_handoffs_f51');
+		const receipt=escape.tableName('nrj8n_f51_provider_receipts');
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
-			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+			`SELECT EXISTS(SELECT 1 FROM ${table}) OR EXISTS(SELECT 1 FROM ${receipt}) AS has_data`,
 		);
 		const hasData: unknown = rows[0]?.has_data;
 		if (typeof hasData !== 'boolean' || hasData) {
 			throw new Error('Agent handoff rollback blocked: preserve encrypted checkpoints first.');
 		}
+		await runQuery(`DROP TABLE ${receipt}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f51_receipt_guard')}()`);
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f51_handoff_guard')}()`);
 	}

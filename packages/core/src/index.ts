@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -50,3 +51,7 @@ export {
 	type AgentHandoffPayload,
 } from './prod-batch-11/features/r03-f51-agent-handoff';
 export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';
+
+export {ConfiguredAgentHandoffRuntime,ProviderSuspendSchema,VerifiedHandoffDecisionSchema,HANDOFF_PROVIDER_KEY_PREFIX,type HandoffRuntimeAccess} from './prod-batch-11/features/r03-f51-configured-runtime';
+export {VerifiedAgentHandoffService} from './prod-batch-11/features/r03-f51-verified-service';
+export {handoffRuntimeDigest,handoffRuntimeKeyId,handoffRuntimeOperationId,signHandoffRuntimeProof,verifyHandoffRuntimeProof,validateSuspendProof,validateHandoffRuntimeReceipt,type HandoffPrincipal,type HandoffRuntimeScope,type HandoffRuntimeReceipt,type HandoffSuspendProof} from './prod-batch-11/features/r03-f51-runtime-protocol';
