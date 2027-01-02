@@ -60,4 +60,9 @@ export {
 	type CardAction,
 } from './prod-batch-11/features/r03-f54-card-protocol';
 
-export {ConfiguredHitlCardAuthority,HitlCardCallbackSchema,type CanonicalCardPort,type CardAccess} from './prod-batch-11/features/r03-f54-configured-authority';
+export {
+	ConfiguredHitlCardAuthority,
+	HitlCardCallbackSchema,
+	type CanonicalCardPort,
+	type CardAccess,
+} from './prod-batch-11/features/r03-f54-configured-authority';

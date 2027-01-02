@@ -1180,8 +1180,7 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/interactive-approval-cards',
 		name: 'Nrj8nInteractiveCards',
-		component: async () =>
-			await import('@/features/prod-control-plane/Nrj8nInteractiveCards.vue'),
+		component: async () => await import('@/features/prod-control-plane/Nrj8nInteractiveCards.vue'),
 		meta: { middleware: ['authenticated'], title: 'Interactive approval cards' },
 	},
 	{

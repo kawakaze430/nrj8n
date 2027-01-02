@@ -24,16 +24,22 @@ export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigrati
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f54_due')} ON ${t}(tenant_id,not_before_ms) WHERE status='scheduled'`,
 		);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f54_web_inbox')} ON ${t}(tenant_id,(binding_json->>'recipientActorId'),id) WHERE status='queued' AND binding_json->>'channel'='web'`);
-		const evidence=escape.tableName('nrj8n_f54_delivery_evidence');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f54_web_inbox')} ON ${t}(tenant_id,(binding_json->>'recipientActorId'),id) WHERE status='queued' AND binding_json->>'channel'='web'`,
+		);
+		const evidence = escape.tableName('nrj8n_f54_delivery_evidence');
 		await runQuery(`CREATE TABLE ${evidence}(
 			tenant_id TEXT NOT NULL,card_id UUID NOT NULL,receipt JSONB NOT NULL,proof JSONB NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(tenant_id,card_id),FOREIGN KEY(tenant_id,card_id) REFERENCES ${t}(tenant_id,id),
 			CHECK ((receipt->>'cardId'=card_id::text AND receipt->>'deliveryKey'=('f54-delivery:'||card_id::text) AND proof->'body'->'principal'->>'tenantId'=tenant_id AND proof->'receipt'=receipt AND proof->>'signature'~'^[a-f0-9]{128}$') IS TRUE)
 		)`);
-		const deliveryGuard=escape.functionName('nrj8n_f54_delivery_guard');
-		await runQuery(`CREATE FUNCTION ${deliveryGuard}() RETURNS trigger LANGUAGE plpgsql AS $f54$ BEGIN RAISE EXCEPTION 'Approval delivery evidence immutable'; END; $f54$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f54_delivery_immutable')} BEFORE UPDATE OR DELETE ON ${evidence} FOR EACH ROW EXECUTE FUNCTION ${deliveryGuard}()`);
+		const deliveryGuard = escape.functionName('nrj8n_f54_delivery_guard');
+		await runQuery(
+			`CREATE FUNCTION ${deliveryGuard}() RETURNS trigger LANGUAGE plpgsql AS $f54$ BEGIN RAISE EXCEPTION 'Approval delivery evidence immutable'; END; $f54$`,
+		);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f54_delivery_immutable')} BEFORE UPDATE OR DELETE ON ${evidence} FOR EACH ROW EXECUTE FUNCTION ${deliveryGuard}()`,
+		);
 		const guard = escape.functionName('nrj8n_f54_card_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='consumed' THEN RAISE EXCEPTION 'Approval card evidence is immutable'; END IF;
@@ -49,7 +55,7 @@ export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigrati
 	}
 	async down({ escape, runQuery }: MigrationContext) {
 		const t = escape.tableName('nrj8n_hitl_card_grants_f54'),
-			evidence=escape.tableName('nrj8n_f54_delivery_evidence'),
+			evidence = escape.tableName('nrj8n_f54_delivery_evidence'),
 			rows = await runQuery<Array<{ has_data: boolean }>>(
 				`SELECT EXISTS(SELECT 1 FROM ${t}) OR EXISTS(SELECT 1 FROM ${evidence}) AS has_data`,
 			);
