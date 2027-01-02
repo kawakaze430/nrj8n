@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
 import {
-	McpContractError,type McpAuthority,type McpToolContractPayload,type InvocationRequest,type RegistryReceipt,
+	McpContractError,type McpAuthority,type McpToolContractPayload,type RegistryReceipt,
 } from './r03-f12-mcp-tool-contract';
 
 const Id=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/);
@@ -100,7 +100,7 @@ export class ConfiguredF12Authority implements McpAuthority {
 		if(action==='dispatch'||action==='sync')return false;
 		return b.grants.some(g=>g.actorId===p.actorId&&g.tools.includes(tool)&&g.actions.includes(action));
 	}
-	authorize:McpAuthority['authorize']=(p,tool,action)=>Promise.resolve(this.allowed(p,tool,action));
+	authorize:McpAuthority['authorize']=async(p,tool,action)=>this.allowed(p,tool,action);
 	private async send(endpoint:Transport,p:Principal,operationId:string,purpose:Op,request:unknown){
 		const publicKey=this.keys.get(endpoint),token=this.secret(endpoint.tokenEnv);
 		if(!publicKey||!token||!/^[!-~]{16,8192}$/.test(token))throw unavailable();
@@ -181,9 +181,9 @@ export class ConfiguredF12Authority implements McpAuthority {
 		if(!Object.hasOwn(result,'output'))throw unavailable();
 		return {receipt:result.receipt,output:result.output};
 	};
-	resolveSigner:McpAuthority['resolveSigner']=(p,request,keyId)=>{
+	resolveSigner:McpAuthority['resolveSigner']=async(p,request,keyId)=>{
 		const result=this.receiptKeys.get(JSON.stringify([p.tenantId,keyId]));
-		return Promise.resolve(p.tenantId===request.tenantId&&result?.tools.includes(request.toolName)?result.key:null);
+		return p.tenantId===request.tenantId&&result?.tools.includes(request.toolName)?result.key:null;
 	};
 	readOutput:NonNullable<McpAuthority['readOutput']>=async(p,request,receipt)=>{
 		if(p.tenantId!==request.tenantId||p.actorId!==request.actorId||!this.allowed(p,request.toolName,'read'))throw unavailable();

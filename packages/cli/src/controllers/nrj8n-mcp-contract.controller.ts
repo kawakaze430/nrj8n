@@ -118,14 +118,15 @@ export class Nrj8nMcpContractController{
 	async progress(req:AuthenticatedRequest,res:Response,@Param('projectId') projectId:string,@Param('id') id:string):Promise<unknown>{
 		try{
 			const {p,service}=await this.access(req,res,projectId);await this.invocation(service,p,id);
-			const release=reserve(projectId,p.actorId),abort=new AbortController(),self=this;
+			const release=reserve(projectId,p.actorId),abort=new AbortController();
+			const readCurrent=async()=>await this.invocation(service,p,id);
 			const close=()=>{abort.abort();release();};res.setHeader('Content-Type','text/event-stream; charset=utf-8');
 			res.setHeader('X-Accel-Buffering','no');res.once('close',close);
 			async function* frames(){
 				const deadline=Date.now()+15000;let last='';
 				try{
 					while(!abort.signal.aborted&&Date.now()<deadline){
-						const row=await self.invocation(service,p,id),key=row.status+':'+row.contractStatus;
+						const row=await readCurrent(),key=row.status+':'+row.contractStatus;
 						if(last!==key){last=key;yield 'event: progress\ndata: '+JSON.stringify({schemaVersion:1,...row})+'\n\n';}
 						else yield ': heartbeat\n\n';
 						if(row.status==='completed'||row.contractStatus==='revoked')return;
