@@ -69,18 +69,18 @@ describe('F36 migrated PostgreSQL regional directory and signed metadata', () =>
 		};
 		const initial = geoDigest(topology);
 		const authority: RegionalAuthority = {
-			authorize: (principal, scope, action, target) =>
-				Promise.resolve(
+			authorize: async (principal, scope, action, target) =>
+				await Promise.resolve(
 					principal.tenantId === tenantId &&
 						principal.actorId === 'owner' &&
 						scope.workspaceId === s.workspaceId &&
 						scope.directoryId === s.directoryId &&
 						(target === undefined || target === 'edge-1' || target === 'item'),
 				),
-			resolveTopology: (principal, scope, ref, epoch) =>
-				Promise.resolve(ref === 'profile' ? { ...topology, epoch } : null),
-			resolveSigner: (principal, scope, region, keyId, purpose, edgeRef) =>
-				Promise.resolve(
+			resolveTopology: async (principal, scope, ref, epoch) =>
+				await Promise.resolve(ref === 'profile' ? { ...topology, epoch } : null),
+			resolveSigner: async (principal, scope, region, keyId, purpose, edgeRef) =>
+				await Promise.resolve(
 					purpose === 'fence' && region === 'us-east-1' && keyId === 'fence'
 						? f.publicKey
 						: purpose !== 'fence' &&

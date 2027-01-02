@@ -99,7 +99,15 @@ describe('F36 authenticated public-path regional control surface', () => {
 		const created = await agent
 			.post(path)
 			.send({ action: 'create', idempotencyKey: 'real', profileRef: 'profile' });
-		expect(created.status, JSON.stringify({body:created.body,errors:reported.mock.calls.map(([error])=>error instanceof Error?error.stack:String(error))})).toBe(200);
+		expect(
+			created.status,
+			JSON.stringify({
+				body: created.body,
+				errors: reported.mock.calls.map(([error]) =>
+					error instanceof Error ? error.stack : String(error),
+				),
+			}),
+		).toBe(200);
 		expect(created.body.data.result.topologyDigest).toBe(geoDigest(topology));
 		expect((await agent.get(path)).body.data.topology.tenantId).toBe(tenantId);
 		expect(

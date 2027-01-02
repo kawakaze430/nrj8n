@@ -128,7 +128,12 @@ export class ConfiguredRegionalAuthority implements RegionalAuthority {
 				d.directoryId === s.directoryId,
 		);
 	}
-	async authorize(p: Principal, s: Scope, action: RegionalAction, target?: string): Promise<boolean> {
+	async authorize(
+		p: Principal,
+		s: Scope,
+		action: RegionalAction,
+		target?: string,
+	): Promise<boolean> {
 		const allowed =
 			this.directory(p, s)?.grants.some(
 				(g) =>
