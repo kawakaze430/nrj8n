@@ -9,7 +9,7 @@ type WasmNamespace = {
 	};
 	Instance: new (
 		module: unknown,
-		imports: Record<string, Record<string, (...args: number[]) => number | void>>,
+		imports: Record<string, Record<string, (...args: number[]) => number | undefined>>,
 	) => { exports: Record<string, unknown> };
 };
 // The only executable plugin material is native WebAssembly. No WASI, JS eval,
@@ -41,7 +41,7 @@ try {
 	)
 		throw Error('Invalid hook export.');
 	{
-		const host: Record<string, (...a: number[]) => number | void> = {};
+		const host: Record<string, (...a: number[]) => number | undefined> = {};
 		if (data.readAllowed) {
 			host.input_len = () => data.input.length;
 			host.input_byte = (i: number) => {
@@ -55,6 +55,7 @@ try {
 				if (!Number.isInteger(n) || n < 0 || n > 255 || output.length >= 65536)
 					throw Error('Output byte budget exceeded.');
 				output.push(n);
+				return undefined;
 			};
 		const instance = new wasm.Instance(mod, { nrj8n: host }),
 			hook = instance.exports.hook;
