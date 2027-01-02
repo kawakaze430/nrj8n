@@ -134,20 +134,43 @@ export class TelemetryMeteringService {
 		action: Action,
 		evidence?: UsageEvidence,
 	) {
-		if (!p.tenantId || !p.actorId || !(await this.authorize(p, source, eventId, action,evidence)))
+		if (!p.tenantId || !p.actorId || !(await this.authorize(p, source, eventId, action, evidence)))
 			throw new UsageMeteringError(403, 'USAGE_ACCESS_DENIED', 'Usage event access denied.');
 	}
-	private async verifyStored(p: Principal,row: UsageRow) {
-		const signer = await this.evidenceProvider.resolveSigner(p,row.payload_json.source,row.signer_key_id);
-		if(!signer) throw new UsageMeteringError(403,'USAGE_SIGNER_DENIED','Historical runtime usage signer untrusted.');
-		const evidence=verifyStoredUsageEvidence({
-			evidence:row.payload_json,keyId:row.signer_key_id,signatureHex:row.signature_hex,
-		},signer,{tenantId:p.tenantId,source:row.payload_json.source,eventId:row.payload_json.eventId},Date.now());
-		const day=row.usage_day instanceof Date?row.usage_day.toISOString().slice(0,10):String(row.usage_day).slice(0,10);
-		if(row.tenant_id!==p.tenantId||row.audit_checksum!==evidence.eventDigest||
-			row.event_digest!==evidence.eventDigest||day!==evidence.usageDay||
-			Number(row.duration_ms)!==evidence.durationMs)
-			throw new UsageMeteringError(409,'USAGE_INTEGRITY_FAILED','Usage evidence inconsistent.');
+	private async verifyStored(p: Principal, row: UsageRow) {
+		const signer = await this.evidenceProvider.resolveSigner(
+			p,
+			row.payload_json.source,
+			row.signer_key_id,
+		);
+		if (!signer)
+			throw new UsageMeteringError(
+				403,
+				'USAGE_SIGNER_DENIED',
+				'Historical runtime usage signer untrusted.',
+			);
+		const evidence = verifyStoredUsageEvidence(
+			{
+				evidence: row.payload_json,
+				keyId: row.signer_key_id,
+				signatureHex: row.signature_hex,
+			},
+			signer,
+			{ tenantId: p.tenantId, source: row.payload_json.source, eventId: row.payload_json.eventId },
+			Date.now(),
+		);
+		const day =
+			row.usage_day instanceof Date
+				? row.usage_day.toISOString().slice(0, 10)
+				: String(row.usage_day).slice(0, 10);
+		if (
+			row.tenant_id !== p.tenantId ||
+			row.audit_checksum !== evidence.eventDigest ||
+			row.event_digest !== evidence.eventDigest ||
+			day !== evidence.usageDay ||
+			Number(row.duration_ms) !== evidence.durationMs
+		)
+			throw new UsageMeteringError(409, 'USAGE_INTEGRITY_FAILED', 'Usage evidence inconsistent.');
 		return evidence.event;
 	}
 
@@ -170,8 +193,8 @@ export class TelemetryMeteringService {
 			{ tenantId: p.tenantId, ...input },
 			Date.now(),
 		);
-		await this.access(p,input.source,input.eventId,'ingest',evidence.event);
-		const outcome=await this.coordinator.execute(
+		await this.access(p, input.source, input.eventId, 'ingest', evidence.event);
+		const outcome = await this.coordinator.execute(
 			{
 				...p,
 				operation: 'f11.ingest',
@@ -179,7 +202,7 @@ export class TelemetryMeteringService {
 				request: { ...input, eventDigest: evidence.eventDigest },
 			},
 			async (db) => {
-				await this.access(p,input.source,input.eventId,'ingest',evidence.event);
+				await this.access(p, input.source, input.eventId, 'ingest', evidence.event);
 				const id = randomUUID(),
 					event = evidence.event;
 				const result = await db.query<UsageRow>(
@@ -208,7 +231,7 @@ export class TelemetryMeteringService {
 							'USAGE_EVENT_CONFLICT',
 							'Canonical usage identity contains different signed facts.',
 						);
-					await this.verifyStored(p,prior.rows[0]);
+					await this.verifyStored(p, prior.rows[0]);
 					return { ...dto(prior.rows[0]), eventDeduplicated: true };
 				}
 				await db.query(
@@ -227,30 +250,60 @@ export class TelemetryMeteringService {
 				return { ...dto(result.rows[0]), eventDeduplicated: false };
 			},
 		);
-		const current=await find(this.db,p,outcome.result.id);
-		if(!current)throw new UsageMeteringError(409,'USAGE_INTEGRITY_FAILED','Usage evidence missing.');
-		await this.access(p,current.payload_json.source,current.payload_json.eventId,'ingest',current.payload_json);
-		await this.verifyStored(p,current);
+		const current = await find(this.db, p, outcome.result.id);
+		if (!current)
+			throw new UsageMeteringError(409, 'USAGE_INTEGRITY_FAILED', 'Usage evidence missing.');
+		await this.access(
+			p,
+			current.payload_json.source,
+			current.payload_json.eventId,
+			'ingest',
+			current.payload_json,
+		);
+		await this.verifyStored(p, current);
 		return outcome;
 	}
 	async getById(p: Principal, id: string) {
 		const row = await find(this.db, p, id);
 		if (!row) return null;
-		await this.access(p,row.payload_json.source,row.payload_json.eventId,'read',row.payload_json);
-		await this.verifyStored(p,row);
+		await this.access(
+			p,
+			row.payload_json.source,
+			row.payload_json.eventId,
+			'read',
+			row.payload_json,
+		);
+		await this.verifyStored(p, row);
 		return dto(row);
 	}
-	async list(p: Principal,limit=25,offset=0){
-		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)
-			throw new UsageMeteringError(400,'INVALID_PAGE','Invalid usage page.');
-		await this.access(p,null,null,'read');
-		const found=await this.db.query<UsageRow>(
+	async list(p: Principal, limit = 25, offset = 0) {
+		if (
+			!Number.isSafeInteger(limit) ||
+			limit < 1 ||
+			limit > 100 ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			offset > 1000000
+		)
+			throw new UsageMeteringError(400, 'INVALID_PAGE', 'Invalid usage page.');
+		await this.access(p, null, null, 'read');
+		const found = await this.db.query<UsageRow>(
 			`SELECT * FROM ${events(this.db)} WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`,
-			[p.tenantId,limit,offset]);
-		const result:Array<ReturnType<typeof dto>>=[];
-		for(const row of found.rows){
-			if(await this.authorize(p,row.payload_json.source,row.payload_json.eventId,'read',row.payload_json)){
-				await this.verifyStored(p,row);result.push(dto(row));
+			[p.tenantId, limit, offset],
+		);
+		const result: Array<ReturnType<typeof dto>> = [];
+		for (const row of found.rows) {
+			if (
+				await this.authorize(
+					p,
+					row.payload_json.source,
+					row.payload_json.eventId,
+					'read',
+					row.payload_json,
+				)
+			) {
+				await this.verifyStored(p, row);
+				result.push(dto(row));
 			}
 		}
 		return result;
@@ -287,8 +340,14 @@ export class TelemetryMeteringService {
 		const input = UpdateTelemetryEventSchema.parse(raw),
 			visible = await find(this.db, p, id);
 		if (!visible) return null;
-		await this.access(p,visible.payload_json.source,visible.payload_json.eventId,'acknowledge',visible.payload_json);
-		await this.verifyStored(p,visible);
+		await this.access(
+			p,
+			visible.payload_json.source,
+			visible.payload_json.eventId,
+			'acknowledge',
+			visible.payload_json,
+		);
+		await this.verifyStored(p, visible);
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f11.acknowledge', idempotencyKey, request: { id, ...input } },
 			async (db) => {
@@ -299,8 +358,14 @@ export class TelemetryMeteringService {
 						'USAGE_VERSION_CONFLICT',
 						'Usage acknowledgement changed.',
 					);
-				await this.access(p,row.payload_json.source,row.payload_json.eventId,'acknowledge',row.payload_json);
-				await this.verifyStored(p,row);
+				await this.access(
+					p,
+					row.payload_json.source,
+					row.payload_json.eventId,
+					'acknowledge',
+					row.payload_json,
+				);
+				await this.verifyStored(p, row);
 				const updated = await db.query<UsageRow>(
 					`UPDATE ${events(db)} SET acknowledged_at=clock_timestamp(),acknowledged_by=$3,version=version+1,updated_at=clock_timestamp()
 			 WHERE tenant_id=$1 AND id=$2 AND version=$4 RETURNING *`,
@@ -320,8 +385,14 @@ export class TelemetryMeteringService {
 	async remove(p: Principal, id: string) {
 		const row = await find(this.db, p, id);
 		if (!row) return false;
-		await this.access(p,row.payload_json.source,row.payload_json.eventId,'acknowledge',row.payload_json);
-		await this.verifyStored(p,row);
+		await this.access(
+			p,
+			row.payload_json.source,
+			row.payload_json.eventId,
+			'acknowledge',
+			row.payload_json,
+		);
+		await this.verifyStored(p, row);
 		throw new UsageMeteringError(
 			409,
 			'USAGE_HISTORY_IMMUTABLE',
@@ -354,8 +425,14 @@ export class TelemetryMeteringService {
 				claimed.eventKey !== 'f11-export:' + row.id
 			)
 				throw new Error('Usage export identity mismatch.');
-			await this.access(p,row.payload_json.source,row.payload_json.eventId,'export',row.payload_json);
-			const verified = await this.verifyStored(p,row);
+			await this.access(
+				p,
+				row.payload_json.source,
+				row.payload_json.eventId,
+				'export',
+				row.payload_json,
+			);
+			const verified = await this.verifyStored(p, row);
 			const request = {
 				tenantId: p.tenantId,
 				eventId: row.payload_json.eventId,
@@ -363,8 +440,7 @@ export class TelemetryMeteringService {
 				eventKey: claimed.eventKey,
 			};
 			const prior = await this.exporter.lookup(p, request);
-			const receipt =
-				prior ?? (await this.exporter.send(p,request,verified));
+			const receipt = prior ?? (await this.exporter.send(p, request, verified));
 			const observed = verifyUsageExport(request, receipt, Date.now());
 			return (
 				await this.coordinator.execute(
@@ -382,8 +458,14 @@ export class TelemetryMeteringService {
 								'USAGE_EXPORT_CHANGED',
 								'Usage export state changed.',
 							);
-						await this.access(p,locked.payload_json.source,locked.payload_json.eventId,'export',locked.payload_json);
-						await this.verifyStored(p,locked);
+						await this.access(
+							p,
+							locked.payload_json.source,
+							locked.payload_json.eventId,
+							'export',
+							locked.payload_json,
+						);
+						await this.verifyStored(p, locked);
 						if (
 							!(await new PostgresNrj8nOutbox(db).complete(p.tenantId, claimed.id, claimed.leaseId))
 						)
@@ -414,6 +496,13 @@ export class TelemetryMeteringService {
 		}
 	}
 }
-export { usageSigningBytes, verifyUsageEvidence,verifyStoredUsageEvidence, normalizeUsage, verifyUsageExport,usageSamplingDirective };
-export type {UsageSamplingPolicy};
+export {
+	usageSigningBytes,
+	verifyUsageEvidence,
+	verifyStoredUsageEvidence,
+	normalizeUsage,
+	verifyUsageExport,
+	usageSamplingDirective,
+};
+export type { UsageSamplingPolicy };
 export type { UsageEvidence, SignedUsageEvidence, UsageSource, UsageExportReceipt };

@@ -73,4 +73,4 @@ export {
 	type UsageExportReceipt,
 } from './prod-batch-3/features/r03-f11-telemetry-metering';
 
-export {ConfiguredF11Authority} from './prod-batch-3/features/r03-f11-configured-authority';
+export { ConfiguredF11Authority } from './prod-batch-3/features/r03-f11-configured-authority';
