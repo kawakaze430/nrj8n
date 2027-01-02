@@ -122,12 +122,14 @@ export class GithubCiEvidenceAuthority implements CiRegressionAuthority{
 	}
 	private tenant(id:string):TenantBinding{const t=this.config.bindings.find(x=>x.tenantId===id);if(!t)throw unavailable();return t;}
 	private repository(p:{tenantId:string},repo:string):RepoBinding{const r=this.tenant(p.tenantId).repositories.find(x=>x.repositoryRef===repo);if(!r)throw unavailable();return r;}
-	authorize:CiRegressionAuthority['authorize']=(p,repo,action)=>Promise.resolve(this.tenant(p.tenantId).grants.some(g=>
-		g.actorId===p.actorId&&g.repositories.includes(repo)&&g.actions.includes(action)));
+	authorize: CiRegressionAuthority['authorize'] = async (p, repo, action) =>
+		await Promise.resolve(this.tenant(p.tenantId).grants.some(g =>
+			g.actorId === p.actorId && g.repositories.includes(repo) && g.actions.includes(action)));
 	readPolicy:CiRegressionAuthority['readPolicy']=async(p,repo,id)=>{
 		const r=this.repository(p,repo);return await Promise.resolve(id===r.policyId?policy(r):null);
 	};
-	resolveSigner:CiRegressionAuthority['resolveSigner']=(p,id)=>Promise.resolve(this.publicKeys.get(JSON.stringify([p.tenantId,id]))??null);
+	resolveSigner: CiRegressionAuthority['resolveSigner'] = async (p, id) =>
+		await Promise.resolve(this.publicKeys.get(JSON.stringify([p.tenantId, id])) ?? null);
 	private async request<T>(repo:RepoBinding,path:string,schema:z.ZodType<T>):Promise<T>{
 		const token=this.secret(repo.tokenEnv);
 		if(!token||!/^[!-~]{16,8192}$/.test(token)||!path.startsWith(repoPath(repo)+'/'))throw unavailable();

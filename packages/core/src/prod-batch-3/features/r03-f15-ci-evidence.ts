@@ -55,7 +55,7 @@ const int = (n: unknown, max = 10000000) =>
 export const ciDigest = (v: unknown) =>
 	createHash('sha256').update(canonicalNrj8nJson(v), 'utf8').digest('hex');
 const conclusions:CiConclusion[]=['success','failure','skipped','cancelled','timed_out','neutral','action_required','startup_failure','stale','runner_failure'];
-function validated(r: CiRunEvidence) {
+function validateEvidenceKeys(r: CiRunEvidence) {
 	if (
 		Object.keys(r).sort().join(',') !==
 			[
@@ -76,7 +76,13 @@ function validated(r: CiRunEvidence) {
 				...(Object.hasOwn(r,'artifactBundleDigest')?['artifactBundleDigest']:[]),
 			]
 				.sort()
-				.join(',') ||
+				.join(',') 
+	)
+		throw Error('Invalid CI evidence scope.');
+}
+
+function validateEvidenceScope(r: CiRunEvidence) {
+	if (
 		![r.tenantId, r.repositoryRef, r.runId, r.workflowRef, r.keyId].every(ref) ||
 		!hex(r.headSha, 40) ||
 		!int(r.attempt, 1000) ||
@@ -96,6 +102,11 @@ function validated(r: CiRunEvidence) {
 		r.reports.length > 100
 	)
 		throw Error('Invalid CI evidence scope.');
+}
+
+function validated(r: CiRunEvidence) {
+	validateEvidenceKeys(r);
+	validateEvidenceScope(r);
 	validateJobs(r.jobs);
 	validateReports(r.reports);
 }
