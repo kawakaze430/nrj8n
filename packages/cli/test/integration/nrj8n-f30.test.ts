@@ -69,7 +69,8 @@ describe('F30 actual Tesseract and PostgreSQL attachment/page evidence', () => {
 							['source', 'bad', 'wrong-raster'].includes(ref) &&
 							(a === 'process' ? p.actorId === 'worker' : p.actorId === 'owner'),
 					),
-				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				authorizeWorker: async (p) =>
+					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
 				prepare: async (p, i) =>
 					await Promise.resolve<VerifiedOcrAttachment>({
 						tenantId: foreign ? other.tenantId : p.tenantId,
