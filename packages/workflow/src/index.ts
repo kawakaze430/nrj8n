@@ -155,4 +155,14 @@ declare module 'http' {
 	}
 }
 
-export { canonicalOfflineJson, canonicalOfflineMutation, validateOfflineMutation, validateOfflineReceipt, validateOfflineScope, type OfflineDraftMutation, type OfflineMutationReceipt, type OfflineDeviceScope, type OfflineJson } from './nrj8n-offline';
+export {
+	canonicalOfflineJson,
+	canonicalOfflineMutation,
+	validateOfflineMutation,
+	validateOfflineReceipt,
+	validateOfflineScope,
+	type OfflineDraftMutation,
+	type OfflineMutationReceipt,
+	type OfflineDeviceScope,
+	type OfflineJson,
+} from './nrj8n-offline';

@@ -1,4 +1,8 @@
-import { validateOfflineMutation,canonicalOfflineMutation,validateOfflineReceipt } from 'n8n-workflow';
+import {
+	validateOfflineMutation,
+	canonicalOfflineMutation,
+	validateOfflineReceipt,
+} from 'n8n-workflow';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -39,13 +43,43 @@ describe('R03-F34 (offline-pwa) isolated branch verification', () => {
 	});
 });
 
-describe('F34 actual draft mutation protocol',()=>{
-	it('requires exact sequence, revision, scoped draft payload and canonical digest',()=>{
-		const mutation={sequence:1,mutationId:randomUUID(),kind:'workflow-draft',resourceRef:'draft',expectedRevision:0,payload:{b:2,a:1}};
+describe('F34 actual draft mutation protocol', () => {
+	it('requires exact sequence, revision, scoped draft payload and canonical digest', () => {
+		const mutation = {
+			sequence: 1,
+			mutationId: randomUUID(),
+			kind: 'workflow-draft',
+			resourceRef: 'draft',
+			expectedRevision: 0,
+			payload: { b: 2, a: 1 },
+		};
 		expect(canonicalOfflineMutation(mutation)).toContain('"payload":{"a":1,"b":2}');
-		expect(FeatureModule.offlineMutationDigest(mutation)).toBe(FeatureModule.offlineMutationDigest({...mutation,payload:{a:1,b:2}}));
-		for(const invalid of [{...mutation,sequence:0},{...mutation,kind:'execute-workflow'},{...mutation,expectedRevision:-1},{...mutation,unexpected:true},{...mutation,payload:JSON.parse('{"__proto__":{"bad":1}}')}])expect(()=>validateOfflineMutation(invalid)).toThrow();
-		expect(()=>validateOfflineReceipt({sequence:1,mutationId:mutation.mutationId,digest:'a'.repeat(64),newRevision:1})).not.toThrow();
-		expect(()=>validateOfflineReceipt({sequence:1,mutationId:mutation.mutationId,digest:'fake',newRevision:1})).toThrow();
+		expect(FeatureModule.offlineMutationDigest(mutation)).toBe(
+			FeatureModule.offlineMutationDigest({ ...mutation, payload: { a: 1, b: 2 } }),
+		);
+		for (const invalid of [
+			{ ...mutation, sequence: 0 },
+			{ ...mutation, kind: 'execute-workflow' },
+			{ ...mutation, expectedRevision: -1 },
+			{ ...mutation, unexpected: true },
+			{ ...mutation, payload: JSON.parse('{"__proto__":{"bad":1}}') },
+		])
+			expect(() => validateOfflineMutation(invalid)).toThrow();
+		expect(() =>
+			validateOfflineReceipt({
+				sequence: 1,
+				mutationId: mutation.mutationId,
+				digest: 'a'.repeat(64),
+				newRevision: 1,
+			}),
+		).not.toThrow();
+		expect(() =>
+			validateOfflineReceipt({
+				sequence: 1,
+				mutationId: mutation.mutationId,
+				digest: 'fake',
+				newRevision: 1,
+			}),
+		).toThrow();
 	});
 });

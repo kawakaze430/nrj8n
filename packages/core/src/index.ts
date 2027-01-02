@@ -40,4 +40,13 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { OfflinePwaService, OfflinePwaError, CreateOfflinePwaSyncSchema, UpdateOfflinePwaSyncSchema, offlineMutationDigest, type OfflinePwaAuthority, type VerifiedOfflineDevice, type VerifiedPushConsent } from './prod-batch-7/features/r03-f34-offline-pwa';
+export {
+	OfflinePwaService,
+	OfflinePwaError,
+	CreateOfflinePwaSyncSchema,
+	UpdateOfflinePwaSyncSchema,
+	offlineMutationDigest,
+	type OfflinePwaAuthority,
+	type VerifiedOfflineDevice,
+	type VerifiedPushConsent,
+} from './prod-batch-7/features/r03-f34-offline-pwa';
