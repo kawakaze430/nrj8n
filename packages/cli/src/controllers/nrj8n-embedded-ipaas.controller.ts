@@ -33,8 +33,8 @@ export class Nrj8nEmbeddedIpaasController{
 		});}catch{throw new ServiceUnavailableError('Native embedded authority is not configured.');}
 		const source=this.dataSource;
 		// Release read connections before transactional embedded mutations.
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
-			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		const db=createNrj8nQueryExecutor({async query(sql, params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.databaseConfig.tablePrefix);
 		try{
 			if(adminReq&&projectId){const limit=await new PostgresTenantRateLimiter(db,{capacity:60,refillPerSecond:1}).consume(projectId,'f55:admin');if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('Embedded administration rate exceeded.');}}
