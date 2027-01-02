@@ -332,22 +332,18 @@ export class ConfiguredBrowserActuationAuthority implements BrowserActuationAuth
 			: null;
 	}
 	async eventKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
-		return (
-			this.exact(scope, profile) &&
-				profile.signingKeyId === keyId &&
-				this.config.eventKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
-				? (this.eventMap.get(keyId) ?? null)
-				: null
-		);
+		return this.exact(scope, profile) &&
+			profile.signingKeyId === keyId &&
+			this.config.eventKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
+			? (this.eventMap.get(keyId) ?? null)
+			: null;
 	}
 	async approvalKey(scope: BrowserScope, profile: BrowserProfile, keyId: string) {
-		return (
-			this.exact(scope, profile) &&
-				profile.approvalKeyId === keyId &&
-				this.config.approvalKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
-				? (this.approvals.get(keyId) ?? null)
-				: null
-		);
+		return this.exact(scope, profile) &&
+			profile.approvalKeyId === keyId &&
+			this.config.approvalKeys.some((k) => k.keyId === keyId && k.expiresAtMs > Date.now())
+			? (this.approvals.get(keyId) ?? null)
+			: null;
 	}
 	authenticateNode(tenantId: string, workflowId: string, nodeId: string, token: string) {
 		const matches = this.config.bindings.filter(
