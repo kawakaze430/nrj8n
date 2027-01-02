@@ -24,10 +24,16 @@ export class Nrj8nTier1ConnectorController{
 		let authority:ConfiguredConnectorAuthority;
 		try{authority=new ConfiguredConnectorAuthority(process.env.NRJ8N_CONNECTOR_AUTHORITY??'',async(person,contract)=>{
 			if(person.actorId!==req.user.id||person.tenantId!==projectId||contract.workspaceId!==projectId)return false;
-			try{if(!await this.sharedCredentialsRepository.existsBy({projectId,credentialsId:contract.credentialRef}))return false;const allowed=await this.credentialsFinder.findCredentialIdsWithScopeForUser([contract.credentialRef],req.user,['credential:read'],{ignoreGlobalOverride:true,excludeSeeOnlyRoles:true});return allowed.has(contract.credentialRef);}catch{return false;}
+			if(!await this.sharedCredentialsRepository.existsBy({projectId,credentialsId:contract.credentialRef}))return false;
+			const allowed=await this.credentialsFinder.findCredentialIdsWithScopeForUser([contract.credentialRef],req.user,['credential:read'],{ignoreGlobalOverride:true,excludeSeeOnlyRoles:true});return allowed.has(contract.credentialRef);
 		});}catch{throw new ServiceUnavailableError('Native connector certifier is not configured.');}
-		const runner=this.dataSource.createQueryRunner();try{
-			await runner.connect();const db=createNrj8nQueryExecutor(runner,this.databaseConfig.tablePrefix);
+		const source=this.dataSource;
+		// Do not hold a pool connection while the native credential finder
+		// performs its own permission queries or the mutation starts.
+		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
+			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		}},this.databaseConfig.tablePrefix);
+		try{
 			const limit=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:2}).consume(projectId,'connector-certification:api');
 			if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('Connector evidence API rate exceeded.');}
 			res.setHeader('Cache-Control','no-store');
@@ -36,7 +42,7 @@ export class Nrj8nTier1ConnectorController{
 			if(error instanceof Tier1ConnectorError){if(error.statusCode===404)throw new NotFoundError('Connector connection unavailable.');if(error.statusCode===503)throw new ServiceUnavailableError(error.message);if(error.statusCode===429)throw new TooManyRequestsError(error.message);throw new ConflictError(error.message);}
 			if(error instanceof ConnectorProtocolError||error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);
 			if(error instanceof z.ZodError)throw new BadRequestError('Invalid connector evidence schema.');throw error;
-		}finally{await runner.release();}
+		}
 	}
 	@Get('/:projectId/:connectionRef')
 	@ProjectScope('project:read')
@@ -51,7 +57,7 @@ export class Nrj8nTier1ConnectorController{
 	@Post('/:projectId/:connectionRef')
 	@ProjectScope('project:update')
 	async post(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('connectionRef')connectionRef:string):Promise<unknown>{
-		const parsed=Body.safeParse(req.body as unknown);if(!parsed.success)throw new BadRequestError('Invalid connector evidence schema.');
+		const parsed=Body.safeParse(req.body);if(!parsed.success)throw new BadRequestError('Invalid connector evidence schema.');
 		const i=parsed.data,p={tenantId:projectId,actorId:req.user.id},s={workspaceId:projectId,connectionRef:normalizedConnectionRef(connectionRef)};
 		return await this.service(req,res,projectId,async svc=>{
 			switch(i.action){
