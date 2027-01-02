@@ -51,7 +51,7 @@ export async function voiceWait<T>(work:Promise<T>,signal:AbortSignal){
 	let cancel:()=>void=()=>{};const aborted=new Promise<never>((_,reject)=>{cancel=()=>reject(Error('Voice processing cancelled.'));signal.addEventListener('abort',cancel,{once:true});});
 	try{return await Promise.race([work,aborted]);}finally{signal.removeEventListener('abort',cancel);}
 }
-export function voiceDeadline(signal?:AbortSignal){
+export function voiceDeadline(signal?:AbortSignal):{signal:AbortSignal;close:()=>void}{
 	const controller=new AbortController(),cancel=()=>controller.abort();
 	if(signal?.aborted)controller.abort();else signal?.addEventListener('abort',cancel,{once:true});
 	const timer=setTimeout(cancel,45000);
