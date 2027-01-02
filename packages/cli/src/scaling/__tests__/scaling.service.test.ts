@@ -897,6 +897,51 @@ describe('ScalingService', () => {
 	});
 
 	describe('addJob', () => {
+		it('denies direct cross-project enqueue into an operator-reserved autoscaling queue', async () => {
+			const previous = process.env.NRJ8N_F06_KUBERNETES;
+			process.env.NRJ8N_F06_KUBERNETES = JSON.stringify({
+				apiBase: 'https://kubernetes.example.test',
+				tokenEnv: 'F06_TOKEN',
+				bindings: [
+					{
+						tenantId: 'project-owner',
+						poolName: 'protected',
+						namespace: 'test',
+						deployment: 'worker',
+						deploymentUid: 'uid',
+						maxWorkers: 10,
+						configureActors: ['owner'],
+						workerActors: ['worker'],
+					},
+				],
+			});
+			try {
+				await scalingService.setupQueue();
+				queue.add.mockResolvedValue(mock<Job>({ id: '456' }));
+				const before = queue.add.mock.calls.length;
+				await expect(
+					scalingService.addJob(mock<JobData>({ executionId: '123', projectId: 'other-project' }), {
+						priority: 100,
+						queueName: 'jobs-protected',
+					}),
+				).rejects.toThrow('Dedicated worker queue');
+				await expect(
+					scalingService.addJob(mock<JobData>({ executionId: '123', projectId: undefined }), {
+						priority: 100,
+						queueName: 'jobs-protected',
+					}),
+				).rejects.toThrow('Dedicated worker queue');
+				expect(queue.add.mock.calls).toHaveLength(before);
+				await scalingService.addJob(
+					mock<JobData>({ executionId: '456', projectId: 'project-owner' }),
+					{ priority: 100, queueName: 'jobs-protected' },
+				);
+				expect(queue.add.mock.calls).toHaveLength(before + 1);
+			} finally {
+				if (previous === undefined) delete process.env.NRJ8N_F06_KUBERNETES;
+				else process.env.NRJ8N_F06_KUBERNETES = previous;
+			}
+		});
 		it('should add a job with default retention (remove immediately)', async () => {
 			await scalingService.setupQueue();
 			queue.add.mockResolvedValue(mock<Job>({ id: '456' }));

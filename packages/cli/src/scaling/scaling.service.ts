@@ -10,7 +10,7 @@ import {
 	OnShutdown,
 } from '@n8n/decorators';
 import { Container, Service } from '@n8n/di';
-import { decodeBufferBody, ErrorReporter, InstanceSettings } from 'n8n-core';
+import { decodeBufferBody, ErrorReporter, InstanceSettings, reservedQueueOwner } from 'n8n-core';
 import { ensureError } from '@n8n/utils/errors/ensure-error';
 import { sleep } from '@n8n/utils/sleep';
 import { jsonStringify } from 'n8n-workflow';
@@ -447,6 +447,22 @@ export class ScalingService {
 			removeOnFail: keepLastFailed,
 		};
 
+		const targetName = queueName ?? this.initialQueueName;
+		if (targetName.startsWith(DEFAULT_QUEUE_NAME + '-') && process.env.NRJ8N_F06_KUBERNETES) {
+			let owner: string | undefined;
+			try {
+				owner = reservedQueueOwner(
+					process.env.NRJ8N_F06_KUBERNETES,
+					targetName.slice(DEFAULT_QUEUE_NAME.length + 1),
+				);
+			} catch {
+				throw new OperationalError('Invalid dedicated queue configuration.');
+			}
+			if (owner !== undefined && owner !== jobData.projectId)
+				throw new OperationalError(
+					'Dedicated worker queue does not belong to this execution project.',
+				);
+		}
 		const targetQueue = queueName ? await this.getOrCreateQueue(queueName) : this.defaultQueue;
 
 		const job = await targetQueue.add(JOB_TYPE_NAME, jobData, jobOptions);

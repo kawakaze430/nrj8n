@@ -3,6 +3,8 @@ import { LicenseState } from '@n8n/backend-common';
 import { GlobalConfig } from '@n8n/config';
 import { ProjectPoolSettingsRepository } from '@n8n/db';
 import { Service } from '@n8n/di';
+import { ForbiddenError, ServiceUnavailableError } from '@n8n/errors';
+import { reservedQueueOwner } from 'n8n-core';
 import type { IWorkflowExecutionDataProcess } from 'n8n-workflow';
 
 import { CacheService } from '@n8n/backend-services';
@@ -45,6 +47,14 @@ export class PoolConfigService {
 
 		const pool = await this.getProjectDefaultPool(data.projectId);
 		if (!pool) return systemDefault;
+		// An F06-controlled worker deployment is exclusive to its configured project.
+		// A legacy shared assignment must never route another tenant into it.
+		try {
+			const owner = reservedQueueOwner(process.env.NRJ8N_F06_KUBERNETES, pool);
+			if (owner !== undefined && owner !== data.projectId) return systemDefault;
+		} catch {
+			return systemDefault;
+		}
 
 		return { queueName: poolQueueName(pool), poolName: pool };
 	}
@@ -63,6 +73,17 @@ export class PoolConfigService {
 		patch: UpdateProjectPoolSettingsDto,
 	): Promise<ProjectPoolSettingsResponse> {
 		const defaultPool = patch.defaultPool ? patch.defaultPool : null;
+		if (defaultPool !== null) {
+			let owner: string | undefined;
+			try {
+				owner = reservedQueueOwner(process.env.NRJ8N_F06_KUBERNETES, defaultPool);
+			} catch {
+				throw new ServiceUnavailableError('Dedicated worker pool configuration is invalid.');
+			}
+			if (owner !== undefined && owner !== projectId) {
+				throw new ForbiddenError('This dedicated worker pool belongs to another project.');
+			}
+		}
 
 		await this.projectPoolSettingsRepository.setDefaultPool(projectId, defaultPool);
 		await this.cacheService.delete(this.cacheKey(projectId));
