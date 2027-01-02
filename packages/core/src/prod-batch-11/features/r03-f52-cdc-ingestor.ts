@@ -369,7 +369,7 @@ export async function captureCdcBatchTransaction(
 			)
 				throw new CdcIngestorError(403, 'CDC_STREAM_FORBIDDEN', 'CDC source denied.');
 			const page = TrustedCdcPageSchema.parse(
-				await boundedSourceRead((signal) => loader(principal, range, signal)),
+				await boundedSourceRead(async (signal) => await loader(principal, range, signal)),
 			);
 			const received = normalizeRange({
 				sourceType: page.sourceType,
@@ -416,8 +416,8 @@ export async function captureCdcBatchTransaction(
 			});
 			const docs = normalizedAcls(
 				normalized,
-				await boundedSourceRead(() =>
-					authority.resolveAcls(principal, range.sourceType, range.streamName, normalized),
+				await boundedSourceRead(async () =>
+					await authority.resolveAcls(principal, range.sourceType, range.streamName, normalized),
 				),
 			);
 			const batchDigest = sha256Canonical({ range, flushReason: page.flushReason, docs });
@@ -923,7 +923,7 @@ export async function dispatchCdcIndex(
 			worker.tenantId,
 			`f52:${sha256Canonical([doc.source_type, doc.stream_name, target])}`,
 		);
-		if (earlier.rows[0]?.pending === true || !admission.allowed) {
+		if (Object.is(earlier.rows[0]?.pending, true) || !admission.allowed) {
 			if (
 				!(await outbox.retry(
 					worker.tenantId,
