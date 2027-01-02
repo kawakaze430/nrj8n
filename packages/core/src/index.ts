@@ -53,3 +53,34 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	FederatedSharingService,
+	FederatedSharingError,
+	CreateFederationLinkSchema,
+	PublishFederationListingSchema,
+	UpdateFederationLinkSchema,
+	RequestFederationAccessSchema,
+	type FederationAuthority,
+} from './prod-batch-8/features/r03-f37-federated-sharing';
+export { ConfiguredFederationAuthority } from './prod-batch-8/features/r03-f37-configured-authority';
+export {
+	FEDERATION_CAPABILITIES,
+	FederationProtocolError,
+	federationDigest,
+	signFederationListing,
+	verifyFederationListing,
+	signFederationAcceptance,
+	verifyFederationAcceptance,
+	signFederationApproval,
+	verifyFederationApproval,
+	negotiateFederationCapabilities,
+	negotiateAccess,
+	safeFederationCatalog,
+	type FederationListing,
+	type FederationAcceptance,
+	type FederationApproval,
+	type FederationAccessRequest,
+	type NegotiatedCapability,
+	type FederationCapability,
+} from './prod-batch-8/features/r03-f37-federation-protocol';
