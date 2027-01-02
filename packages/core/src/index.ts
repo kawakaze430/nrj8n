@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -49,3 +50,5 @@ export {
 	type CapabilityClaims,
 	type CapabilityContext,
 } from './prod-batch-9/features/r03-f43-capability-token';
+
+export {ConfiguredCapabilityAuthority,CapabilityPrincipalSchema,capabilityOperationId} from './prod-batch-9/features/r03-f43-configured-authority';
