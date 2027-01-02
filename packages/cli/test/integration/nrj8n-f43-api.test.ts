@@ -27,7 +27,7 @@ describe('F43 native R22 + R08 step-scoped action boundary',()=>{
 		process.env.F43_TEST_ISSUER=issuer.privateKey.export({format:'pem',type:'pkcs8'}).toString();process.env.F43_TEST_WORKER=bearer.slice(7);process.env.F43_TEST_R22='policy-fixture-token-'.repeat(3);process.env.F43_TEST_R08='vault-fixture-token-'.repeat(3);
 		process.env.NRJ8N_F43_AUTHORITY=JSON.stringify({policy:{base:'https://r22.example.test/bridge',keys:[policyPin]},vault:{base:'https://r08.example.test/bridge',keys:[vaultPin]},tenants:[{tenantId:project.id,activeKeyId:issuerPin.keyId,signers:[{keyId:issuerPin.keyId,privateKeyEnv:'F43_TEST_ISSUER',expiresAtMs:issuerPin.expiresAtMs}]}],bindings:[{...principal,workflowId:workflow.id,executionId:input.executionId,workerTokenEnv:'F43_TEST_WORKER',policyTokenEnv:'F43_TEST_R22',vaultTokenEnv:'F43_TEST_R08',steps:[step]}]});
 		let mode:'none'|'policy-signature'|'vault-signature'|'deny'|'no-idempotency'|'revision'='none',effects=0;
-		const receipts=new Map<string,{output:unknown;outputDigest:string}>();
+		const receipts=new Map<string,{output:unknown;outputDigest:string;permitId:string}>();
 		const remote=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
 			const uri=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url),isPolicy=uri.hostname==='r22.example.test',purpose=uri.pathname.replace('/bridge/','');
 			expect(init?.redirect).toBe('error');
@@ -48,8 +48,13 @@ describe('F43 native R22 + R08 step-scoped action boundary',()=>{
 				expect(verify(null,Buffer.from(canonicalNrj8nJson(['nrj8n-f43-action-permit-v1',body])),issuer.publicKey,Buffer.from(request.permit.signature,'hex'))).toBe(true);
 				expect(JSON.stringify(request)).not.toContain('F43_TEST_ISSUER');
 				let receipt=receipts.get(body.operationId);
-				if(!receipt){effects++;const output={customer:'cust-42',verified:true};receipt={output,outputDigest:digest(output)};receipts.set(body.operationId,receipt);}
+				if(!receipt){effects++;const output={customer:'cust-42',verified:true};receipt={output,outputDigest:digest(output),permitId:body.permitId};receipts.set(body.operationId,receipt);}
 				result={...receipt,permitId:body.permitId,operationId:body.operationId,inputDigest:context.inputDigest,status:'completed'};
+			}else if(purpose==='action/lookup'){
+				const request=envelope.request as {context:CapabilityContext;operationId:string;policyRevision:string;vaultKeyId:string};
+				expect(request.context).toEqual(context);expect(request.operationId).toBe(capabilityOperationId(context));expect(request.policyRevision).toBe('rev-1');expect(request.vaultKeyId).toBe('vault-key');
+				const receipt=receipts.get(request.operationId);
+				result=receipt?{state:'found',receipt:{...receipt,operationId:request.operationId,inputDigest:context.inputDigest,status:'completed'}}:{state:'absent'};
 			}else throw Error('Unexpected authority purpose '+purpose);
 			const body={principal,purpose,requestDigest:digest(envelope.request),keyId:(isPolicy?policyPin:vaultPin).keyId,expiresAtMs:Date.now()+60000,result};
 			const signer=isPolicy?(mode==='policy-signature'?vault:policy):(mode==='vault-signature'?policy:vault);
@@ -65,6 +70,8 @@ describe('F43 native R22 + R08 step-scoped action boundary',()=>{
 		for(const failure of ['policy-signature','vault-signature','deny','no-idempotency'] as const){mode=failure;const response=await issue(failure);expect(response.status,diagnostic(response.body)).toBe(403);}
 		mode='none';
 		const issued=await issue('issue');expect(issued.status,diagnostic(issued.body)).toBe(200);expect(issued.body.record.grantStatus).toBe('active');expect(typeof issued.body.token).toBe('string');
+		const lookup=async()=>await bridge.post(root+'/bridge/action/lookup').set('Authorization',bearer).send({principal,input:call});
+		const absent=await lookup();expect(absent.status,diagnostic(absent.body)).toBe(200);expect(absent.body).toEqual({state:'unknown'});expect(effects).toBe(0);
 		const token=issued.body.token as string,id=issued.body.record.id as string,statusPath=root+'/'+project.id+'/'+workflow.id+'/grants/'+id;
 		const metadata=await agent.get(statusPath);expect(metadata.status,diagnostic(metadata.body)).toBe(200);expect(JSON.stringify(metadata.body)).not.toContain(token);
 		expect((await server.authAgentFor(stranger,{noRest:true}).get(statusPath)).status).toBe(403);
@@ -76,6 +83,7 @@ describe('F43 native R22 + R08 step-scoped action boundary',()=>{
 		expect(attempts.find(r=>r.status===200)?.body).toMatchObject({operationId:capabilityOperationId(context),output:{customer:'cust-42',verified:true}});
 		expect((await agent.get(statusPath)).body.data.grantStatus).toBe('consumed');
 		expect((await execute('retry')).status).toBe(403);expect(effects).toBe(1);
+		const recovered=await lookup();expect(recovered.status,diagnostic(recovered.body)).toBe(200);expect(recovered.body).toMatchObject({state:'found',receipt:{operationId:capabilityOperationId(context),output:{customer:'cust-42',verified:true}}});expect(effects).toBe(1);
 		const second=await issue('second');expect(second.status,diagnostic(second.body)).toBe(200);
 		const retry=await execute('same-operation-new-grant',{principal,input:{...call,token:second.body.token},payload});expect(retry.status,diagnostic(retry.body)).toBe(200);expect(effects).toBe(1);
 		const revoked=await issue('revoke');expect(revoked.status,diagnostic(revoked.body)).toBe(200);

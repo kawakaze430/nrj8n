@@ -9,6 +9,7 @@ import {userHasScopes} from '@/permissions.ee/check-access';
 const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Id=z.string().regex(/^[a-f0-9]{64}$/),Key=z.string().min(1).max(255);
 const Issue=z.object({principal:CapabilityPrincipalSchema,input:CreateCapabilityGrantSchema}).strict();
 const Json=z.custom<unknown>(value=>{try{return Buffer.byteLength(canonicalNrj8nJson(value),'utf8')<=65536;}catch{return false;}});
+const Lookup=z.object({principal:CapabilityPrincipalSchema,input:CreateCapabilityGrantSchema.omit({ttlSeconds:true})}).strict();
 const Execute=z.object({principal:CapabilityPrincipalSchema,input:ConsumeCapabilityGrantSchema,payload:Json}).strict();
 type Principal=z.infer<typeof CapabilityPrincipalSchema>;
 type AclPhase='issue'|'consume'|'read'|'revoke';
@@ -64,6 +65,13 @@ export class Nrj8nStepCapabilitiesController{
 		const parsed=Execute.safeParse(req.body);if(!parsed.success)throw new BadRequestError('Invalid scoped action.');
 		const {principal,input,payload}=parsed.data,token=bearer(req),requestKey=key(req);
 		const result=await this.service(req,res,principal,async(svc,a)=>await a.execute(principal,svc,requestKey,input,payload),a=>a.authenticateWorker(principal,context(principal,input),token));
+		res.status(200).json(result);
+	}
+	@Post('/bridge/action/lookup',{skipAuth:true,ipRateLimit:true})
+	async lookup(req:Request,res:Response):Promise<void>{
+		const parsed=Lookup.safeParse(req.body);if(!parsed.success)throw new BadRequestError('Invalid scoped action lookup.');
+		const {principal,input}=parsed.data,token=bearer(req),scope=context(principal,input);
+		const result=await this.service(req,res,principal,async(_svc,a)=>await a.lookup(principal,scope),a=>a.authenticateWorker(principal,scope,token));
 		res.status(200).json(result);
 	}
 	@Get('/:projectId/:workflowId/grants/:grantId')

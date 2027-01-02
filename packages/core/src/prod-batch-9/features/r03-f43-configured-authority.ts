@@ -121,4 +121,22 @@ export class ConfiguredCapabilityAuthority implements CapabilityAuthority{
 		if(!result.success||result.data.permitId!==permit.permitId||result.data.operationId!==body.operationId||result.data.inputDigest!==c.inputDigest||capabilityHash(result.data.output)!==result.data.outputDigest)throw denied();
 		return result.data;
 	}
+	/** F41 crash recovery: read an existing provider receipt, never redispatch.
+	 * Absence/ambiguity is deliberately projected as unknown, not execution permission. */
+	async lookup(p:Principal,c:CapabilityContext){
+		const b=this.binding(p,c);
+		if(!b||!await this.nativeAcl(p,c,'consume'))throw denied();
+		const e=await this.resolveEntitlement(p,c,'consume');
+		if(!e||!e.allowed||Object.entries(c).some(([key,value])=>e[key as keyof CapabilityContext]!==value)||!await this.verifyBroker(p,e))throw denied();
+		const operationId=capabilityOperationId(c),result=z.discriminatedUnion('state',[
+			z.object({state:z.literal('found'),receipt:Receipt}).strict(),
+			z.object({state:z.literal('absent')}).strict(),
+			z.object({state:z.literal('unknown')}).strict(),
+		]).safeParse(await this.request('vault',p,b,'action/lookup',{context:c,operationId,policyRevision:e.policyRevision,vaultKeyId:e.vaultKeyId}));
+		if(!result.success)throw denied();
+		if(result.data.state!=='found')return {state:'unknown' as const};
+		const receipt=result.data.receipt;
+		if(receipt.operationId!==operationId||receipt.inputDigest!==c.inputDigest||capabilityHash(receipt.output)!==receipt.outputDigest)throw denied();
+		return {state:'found' as const,receipt};
+	}
 }
