@@ -1,8 +1,8 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const t=escape.tableName('nrj8n_hitl_card_grants_f54');
+	async up({ escape, runQuery }: MigrationContext) {
+		const t = escape.tableName('nrj8n_hitl_card_grants_f54');
 		await runQuery(`CREATE TABLE ${t}(
 			id UUID PRIMARY KEY,tenant_id TEXT NOT NULL,binding_json JSONB NOT NULL,
 			not_before_ms BIGINT NOT NULL CHECK(not_before_ms>=0),expires_at_ms BIGINT NOT NULL CHECK(expires_at_ms>not_before_ms),
@@ -21,8 +21,10 @@ export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigrati
 		)`);
 		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f54_card_recipient')} ON ${t}
 			(tenant_id,(binding_json->>'approvalId'),(binding_json->>'approvalVersion'),(binding_json->>'recipientActorId'),(binding_json->>'channel'))`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f54_due')} ON ${t}(tenant_id,not_before_ms) WHERE status='scheduled'`);
-		const guard=escape.functionName('nrj8n_f54_card_guard');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f54_due')} ON ${t}(tenant_id,not_before_ms) WHERE status='scheduled'`,
+		);
+		const guard = escape.functionName('nrj8n_f54_card_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='consumed' THEN RAISE EXCEPTION 'Approval card evidence is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.binding_json,NEW.not_before_ms,NEW.expires_at_ms) IS DISTINCT FROM
@@ -31,11 +33,17 @@ export class CreateNrj8nHitlCardGrants1796655486754 implements ReversibleMigrati
 				THEN RAISE EXCEPTION 'Invalid approval card transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f54_card_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f54_card_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const t=escape.tableName('nrj8n_hitl_card_grants_f54'),rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Approval card rollback blocked: preserve signed action evidence.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const t = escape.tableName('nrj8n_hitl_card_grants_f54'),
+			rows = await runQuery<Array<{ has_data: boolean }>>(
+				`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`,
+			);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Approval card rollback blocked: preserve signed action evidence.');
 		await runQuery(`DROP TABLE ${t}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f54_card_guard')}()`);
 	}
