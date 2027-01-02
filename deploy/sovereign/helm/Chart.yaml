@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nrj8n
+description: Offline NRJ8N and PostgreSQL deployment with pinned local images
+type: application
+version: 0.1.0
+appVersion: "pinned-by-release"

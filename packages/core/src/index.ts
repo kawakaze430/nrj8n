@@ -53,3 +53,28 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	SovereignBundleService,
+	SovereignBundleError,
+	CreateSovereignBundleSchema,
+	UpdateSovereignBundleSchema,
+	type SovereignBundleAuthority,
+	type VerifiedSovereignTarget,
+} from './prod-batch-7/features/r03-f31-sovereign-bundle';
+export {
+	sovereignDigest,
+	sovereignByteDigest,
+	validateSovereignManifest,
+	validatePinnedOciDigests,
+	signSovereignManifest,
+	verifySovereignManifest,
+	verifySovereignBundle,
+	signSovereignReconcile,
+	verifySovereignReconcile,
+	type SovereignManifest,
+	type SovereignReader,
+	type SovereignImage,
+	type ReconcileReceipt,
+	type ReconcileBinding,
+} from './prod-batch-7/features/r03-f31-bundle-protocol';

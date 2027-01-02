@@ -1,0 +1,14 @@
+registry: ""
+images:
+  n8n:
+    repository: nrj8n/n8n
+    digest: ""
+  postgres:
+    repository: library/postgres
+    digest: ""
+existingSecret: nrj8n-secrets
+storage:
+  n8n: 10Gi
+  postgres: 20Gi
+  storageClassName: ""
+postgresUid: 999

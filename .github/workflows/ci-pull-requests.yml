@@ -42,6 +42,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build with the locked workspace
         uses: ./.github/actions/setup-nodejs
+      - name: Verify actual offline Helm and Compose render
+        run: |
+          helm version --short
+          helm lint deploy/sovereign/helm -f deploy/sovereign/fixtures/values.yaml --namespace sovereign-test --strict
+          helm template nrj8n deploy/sovereign/helm -f deploy/sovereign/fixtures/values.yaml --namespace sovereign-test > "$RUNNER_TEMP/nrj8n-sovereign.yaml"
+          docker compose --env-file deploy/sovereign/fixtures/compose.env -f deploy/sovereign/compose.yaml config --format json > "$RUNNER_TEMP/nrj8n-sovereign-compose.json"
+          node scripts/nrj8n-sovereign-render-check.mjs "$RUNNER_TEMP/nrj8n-sovereign-compose.json" "$RUNNER_TEMP/nrj8n-sovereign.yaml"
       - name: Verify real migrated host PostgreSQL API and scoped access
         run: pnpm --filter n8n test:postgres:integration:tc test/integration/nrj8n --maxWorkers=1
 
