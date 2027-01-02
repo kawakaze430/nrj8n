@@ -53,3 +53,24 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	PluginRuntimeService,
+	PluginRuntimeError,
+	CreatePluginExtensionSchema,
+	UpdatePluginExtensionSchema,
+	type PluginRuntimeAuthority,
+	type VerifiedPluginGrant,
+} from './prod-batch-7/features/r03-f32-plugin-runtime';
+export {
+	assertAllowedCapabilities,
+	pluginDigest,
+	pluginScopeDigest,
+	inspectPluginWasm,
+	signPluginManifest,
+	verifyPluginManifest,
+	boundedHookJson,
+	runPluginWasm,
+	type SignedPluginManifest,
+	type PluginCapability,
+} from './prod-batch-7/features/r03-f32-wasm-protocol';
