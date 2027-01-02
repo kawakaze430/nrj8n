@@ -35,7 +35,7 @@ export class Nrj8nBrowserActuationController{
 	@Post('/:projectId/:workflowId')
 	@ProjectScope('workflow:update')
 	async create(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{
-		requireClean(req);await this.check(projectId,workflowId);const body=Body.safeParse(req.body as unknown);if(!body.success||body.data.input.workspaceId!==projectId||body.data.input.workflowId!==workflowId)throw new BadRequestError('Invalid native R15 scope.');
+		requireClean(req);await this.check(projectId,workflowId);const body=Body.safeParse(req.body);if(!body.success||body.data.input.workspaceId!==projectId||body.data.input.workflowId!==workflowId)throw new BadRequestError('Invalid native R15 scope.');
 		return await this.service(res,projectId,this.nativeUser(req,projectId,workflowId),async svc=>await svc.create({tenantId:projectId,actorId:req.user.id},body.data.idempotencyKey,body.data.input));
 	}
 	@Post('/:projectId/:workflowId/node',{skipAuth:true,ipRateLimit:true})
