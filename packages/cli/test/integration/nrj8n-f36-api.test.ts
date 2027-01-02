@@ -15,9 +15,9 @@ afterEach(()=>{if(original===undefined)delete process.env[envKey];else process.e
 describe('F36 authenticated public-path regional control surface',()=>{
 	test('checks native project relationship, deployment grant, exact body and signed route evidence',async()=>{
 		const [owner,other]=await Promise.all([createOwner(),createMember()]);
-		const project=await createTeamProject(undefined,owner),tenantId=project.id,path='/api/v2/nrj8n/active-active-multi-region-geo-replication/'+tenantId+'/directory',agent=server.authAgentFor(owner);
-		expect((await server.authlessAgent.get(path)).status).toBe(401);
-		expect((await server.authAgentFor(other).get(path)).status).toBe(403);
+		const project=await createTeamProject(undefined,owner),tenantId=project.id,path='/api/v2/nrj8n/active-active-multi-region-geo-replication/'+tenantId+'/directory',agent=server.authAgentFor(owner, { noRest: true });
+		expect((await server.restlessAgent.get(path)).status).toBe(401);
+		expect((await server.authAgentFor(other, { noRest: true }).get(path)).status).toBe(403);
 		expect((await agent.get(path).set('x-tenant-id','bad')).status).toBe(403);
 		expect((await agent.get(path)).status).toBe(503);
 		if(Container.get(DataSource).options.type!=='postgres')return;
