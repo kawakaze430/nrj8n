@@ -29,8 +29,11 @@ export class CreateNrj8nPdfExportArtifacts1796655486824 implements ReversibleMig
 
 	async down({ escape, runQuery }: MigrationContext) {
 		const table = escape.tableName('nrj8n_pdf_artifacts_f24');
-		const rows = await runQuery<Array<{ has_data: boolean }>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
-		if (!Object.is(rows[0]?.has_data, false)) throw new Error('PDF artifact rollback blocked: preserve evidence.');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('PDF artifact rollback blocked: preserve evidence.');
 		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_pdf_render_breaker_f24')}`);
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f24_artifact_guard')}()`);
