@@ -38,7 +38,7 @@ export class CreateNrj8nRebacRestrictions1796655486709 implements ReversibleMigr
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
 			`SELECT EXISTS(SELECT 1 FROM ${policies}) AS has_data`,
 		);
-		if (rows[0]?.has_data !== false)
+		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('ReBAC rollback blocked: retain tenant restrictions.');
 		await runQuery(`DROP TABLE ${policies}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f09_policy_guard')}()`);
