@@ -355,15 +355,13 @@ export class HitlApprovalCardService {
 				[p.tenantId, p.actorId, canonicalNrj8nJson(approvals), after ?? null],
 			)
 		).rows;
-		const items = rows
-			.slice(0, 50)
-			.map((row) => ({
-				cardId: row.id,
-				approvalId: row.binding_json.approvalId,
-				approvalVersion: row.binding_json.approvalVersion,
-				previewKind: row.binding_json.previewKind,
-				expiresAtMs: row.binding_json.expiresAtMs,
-			}));
+		const items = rows.slice(0, 50).map((row) => ({
+			cardId: row.id,
+			approvalId: row.binding_json.approvalId,
+			approvalVersion: row.binding_json.approvalVersion,
+			previewKind: row.binding_json.previewKind,
+			expiresAtMs: row.binding_json.expiresAtMs,
+		}));
 		return { items, nextCursor: rows.length > 50 ? (items.at(-1)?.cardId ?? null) : null };
 	}
 	/** Only the authenticated assigned web recipient may load this card token. */
