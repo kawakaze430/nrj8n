@@ -1,0 +1,15 @@
+# R03-F22: native workflow layout collaboration
+
+This branch mounts the PostgreSQL-backed F22 causal register journal on the real n8n authenticated host:
+`/api/v2/nrj8n/r11-crdt-multiplayer-co-editing-presence/:projectId/:workflowId`.
+The project membership, explicit workflow share, workflow scope, person/session generation and node identity are rechecked. Configure a dedicated 32-byte hex `NRJ8N_F22_DEVICE_KEY` identically on all main processes. Without PostgreSQL or the key the feature fails closed. Device tokens are HMAC-bound to project, actor, session generation, snapshot and a server-derived client identity; retries retain the same causal clock. Tokens are never persisted in the journal.
+
+The mounted API supports create/read, device join, causal position operations, bounded ordered replay, presence heartbeat and TTL, document status changes, revision SSE, plus a separately confirmed native draft save. The editor route is `/prod-control-plane/crdt-collaboration`. Concurrent position edits remain explicit conflicts; a later operation must observe both causal predecessors to resolve them. Only finite bounded node coordinates or a null deletion marker are admitted. Arbitrary node parameters, credentials, expressions, workflow names, executable fields and text are never sent to the collaboration journal or browser projection.
+
+Native draft save locks the exact journal revision and native workflow row, verifies its current content checksum, checks write locks and real workflow scope, uses the existing policy/credential-gated WorkflowService preparation and native history/repository save in one PostgreSQL transaction with the F22 idempotency receipt, audit and outbox. A native save may not activate or publish; if native normalization changes executable content outside the resolved positions, rollback. Native notification runs only after commit. An unknown network result can be retried with the same idempotency key.
+
+Tests include actual PostgreSQL native mounted APIs with two authorized editors, foreign actor/workflow/device denial, concurrent conflicts and causal resolution, immutable replay, stale checksum rejection, native workflow version/position persistence, idempotent save, revocation, and bounded streaming; plus existing 25-client PostgreSQL causal journal and isolated tests. Device signing, safe projection and browser protocol have separate unit tests. SQLite does not provide F22 and is tested to fail closed.
+
+## Remaining target gaps
+
+The implemented protocol is `nrj8n-causal-register-v1`, **not** Yjs wire compatibility. The OWN-06 R11 Yjs WebSocket bridge, canonical full workflow graph/parameter DLP and ReBAC integration, native canvas integration beyond the position-only collaborative layout page, and independently measured deployed 25-editor <40ms target are not verified/complete. SSE polls the durable journal with 500ms intervals and a bounded 30-second lifetime; it must not be advertised as the target WebSocket latency. Full hosted CI must pass on this exact head before readiness.

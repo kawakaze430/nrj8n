@@ -124,13 +124,14 @@ async function record(
 	row: DocumentRow,
 	action: string,
 	opDigest: string | null,
+	started: number,
 ) {
 	await new PostgresUsageLedgerRepository(db).append({
 		...p,
 		featureId: 'R03-F22',
 		entityId: row.id,
 		action,
-		latencyMs: 0,
+		latencyMs: Math.max(0, Math.round(performance.now() - started)),
 	});
 	await new PostgresNrj8nOutbox(db).enqueue({
 		tenantId: p.tenantId,
@@ -174,6 +175,7 @@ export class CrdtPresenceService {
 		}
 	}
 	async create(p: CrdtPrincipal, idempotencyKey: string, raw: unknown) {
+		const started = performance.now();
 		const input = CreateCrdtSnapshotSchema.parse(raw);
 		await this.requireAccess(p, input.documentId, 'create');
 		return await this.coordinator.execute(
@@ -185,6 +187,7 @@ export class CrdtPresenceService {
 				request: { ...input },
 			},
 			async (db) => {
+				await this.requireAccess(p, input.documentId, 'create');
 				const id = randomUUID(),
 					state = emptyCausalState(),
 					payload = { documentId: input.documentId, state, stateDigest: causalStateDigest(state) };
@@ -195,15 +198,27 @@ export class CrdtPresenceService {
 				);
 				if (!result.rows[0])
 					throw new CrdtPresenceError(409, 'CRDT_DOCUMENT_EXISTS', 'Document already exists.');
-				await record(db, p, result.rows[0], 'crdt_document_created', null);
+				await record(db, p, result.rows[0], 'crdt_document_created', null, started);
 				return summary(result.rows[0]);
 			},
 		);
+	}
+	async getByDocument(p: CrdtPrincipal, documentId: string) {
+		const input = CreateCrdtSnapshotSchema.parse({ documentId });
+		await this.requireAccess(p, input.documentId, 'read');
+		const result = await this.db.query<DocumentRow>(
+			`SELECT id,tenant_id,status,version,payload_json FROM ${docs(this.db)} WHERE tenant_id=$1 AND document_id=$2`,
+			[p.tenantId, input.documentId],
+		);
+		const row = result.rows[0];
+		return row ? await this.getById(p, row.id) : null;
 	}
 	async getById(p: CrdtPrincipal, id: string) {
 		const row = await find(this.db, p, id);
 		if (!row) return null;
 		await this.requireAccess(p, row.payload_json.documentId, 'read');
+		if (causalStateDigest(row.payload_json.state) !== row.payload_json.stateDigest)
+			throw new CrdtPresenceError(503, 'CRDT_STATE_CORRUPT', 'Document digest mismatch.');
 		return { ...summary(row), state: row.payload_json.state };
 	}
 	/** Bounded durable client registration; clocks survive reconnect. Client
@@ -224,6 +239,7 @@ export class CrdtPresenceService {
 				const row = await find(db, p, id, true);
 				if (!row || row.status === 'archived')
 					throw new CrdtPresenceError(409, 'CRDT_DOCUMENT_ARCHIVED', 'Document archived.');
+				await this.requireAccess(p, row.payload_json.documentId, 'join');
 				const existing = await db.query<{ actor_id: string }>(
 					`SELECT actor_id FROM ${clients(db)} WHERE tenant_id=$1 AND snapshot_id=$2 AND client_id=$3`,
 					[p.tenantId, id, p.clientId],
@@ -257,6 +273,7 @@ export class CrdtPresenceService {
 		);
 	}
 	async apply(p: CrdtPrincipal, id: string, idempotencyKey: string, raw: unknown) {
+		const started = performance.now();
 		const input = CrdtOperationSchema.parse(raw),
 			op: CausalOperation = { ...input, clientId: p.clientId, value: input.value as CrdtValue };
 		const digest = operationDigest(op);
@@ -277,6 +294,9 @@ export class CrdtPresenceService {
 				const row = await find(db, p, id, true);
 				if (!row || row.status !== 'active')
 					throw new CrdtPresenceError(409, 'CRDT_DOCUMENT_READONLY', 'Document is not editable.');
+				await this.requireAccess(p, row.payload_json.documentId, 'edit', op.nodeId, op.field);
+				if (!(await this.validateContent(p, row.payload_json.documentId, op)))
+					throw new CrdtPresenceError(403, 'CRDT_CONTENT_DENIED', 'Operation content is not allowed.');
 				const membership = await db.query(
 					`SELECT client_id FROM ${clients(db)} WHERE tenant_id=$1 AND snapshot_id=$2 AND client_id=$3 AND actor_id=$4`,
 					[p.tenantId, id, p.clientId, p.actorId],
@@ -293,6 +313,8 @@ export class CrdtPresenceService {
 					[p.tenantId, id, p.clientId, op.seq],
 				);
 				if (previous.rows[0]) {
+					if (operationDigest(previous.rows[0].operation_json) !== previous.rows[0].operation_digest)
+						throw new CrdtPresenceError(503, 'CRDT_JOURNAL_CORRUPT', 'Operation digest mismatch.');
 					if (previous.rows[0].operation_digest !== digest)
 						throw new CrdtPresenceError(
 							409,
@@ -316,6 +338,7 @@ export class CrdtPresenceService {
 				if (
 					prerequisites.rowCount !== dependencyCount ||
 					prerequisites.rows.some((previous) =>
+						operationDigest(previous.operation_json) !== previous.operation_digest ||
 						Object.entries(previous.operation_json.deps).some(
 							([client, seq]) => (op.deps[client] ?? 0) < seq,
 						),
@@ -351,7 +374,7 @@ export class CrdtPresenceService {
 				);
 				if (!changed.rows[0])
 					throw new CrdtPresenceError(409, 'VERSION_CONFLICT', 'Document version changed.');
-				await record(db, p, changed.rows[0], 'crdt_operation_committed', digest);
+				await record(db, p, changed.rows[0], 'crdt_operation_committed', digest, started);
 				return {
 					...summary(changed.rows[0]),
 					operationRevision: revision,
@@ -376,6 +399,11 @@ export class CrdtPresenceService {
 			`SELECT operation_digest,revision,operation_json FROM ${journal(this.db)} WHERE tenant_id=$1 AND snapshot_id=$2 AND revision>$3 AND revision<=$4 ORDER BY revision LIMIT $5`,
 			[p.tenantId, id, afterRevision, row.version, limit],
 		);
+		for (const entry of result.rows) {
+			if (operationDigest(entry.operation_json) !== entry.operation_digest)
+				throw new CrdtPresenceError(503, 'CRDT_JOURNAL_CORRUPT', 'Operation digest mismatch.');
+		}
+		await this.requireAccess(p, row.payload_json.documentId, 'read');
 		return {
 			snapshotVersion: row.version,
 			operations: result.rows.map((r) => ({
@@ -389,7 +417,7 @@ export class CrdtPresenceService {
 		const cursor = PresenceCursorSchema.parse(rawCursor);
 		const row = await find(this.db, p, id);
 		if (!row || row.status === 'archived') return false;
-		await this.requireAccess(p, row.payload_json.documentId, 'presence');
+		await this.requireAccess(p, row.payload_json.documentId, 'presence', cursor.nodeId);
 		const result = await this.db.query(
 			`UPDATE ${clients(this.db)} SET cursor_json=$5::jsonb,expires_at=clock_timestamp()+interval '30 seconds'
 		 WHERE tenant_id=$1 AND snapshot_id=$2 AND client_id=$3 AND actor_id=$4 AND EXISTS(
@@ -409,6 +437,7 @@ export class CrdtPresenceService {
 		return result.rows;
 	}
 	async update(p: CrdtPrincipal, id: string, idempotencyKey: string, raw: unknown) {
+		const started = performance.now();
 		const input = UpdateCrdtSnapshotSchema.parse(raw),
 			visible = await find(this.db, p, id);
 		if (!visible) return null;
@@ -425,6 +454,7 @@ export class CrdtPresenceService {
 				const row = await find(db, p, id, true);
 				if (!row || row.version !== input.version || row.status === 'archived')
 					throw new CrdtPresenceError(409, 'VERSION_CONFLICT', 'Document changed or archived.');
+				await this.requireAccess(p, row.payload_json.documentId, 'manage');
 				const result = await db.query<DocumentRow>(
 					`UPDATE ${docs(db)} SET status=$3,version=version+1,updated_at=clock_timestamp()
 			 WHERE tenant_id=$1 AND id=$2 AND version=$4 RETURNING id,tenant_id,status,version,payload_json`,
@@ -432,7 +462,7 @@ export class CrdtPresenceService {
 				);
 				if (!result.rows[0])
 					throw new CrdtPresenceError(409, 'VERSION_CONFLICT', 'Document changed.');
-				await record(db, p, result.rows[0], 'crdt_document_' + input.status, null);
+				await record(db, p, result.rows[0], 'crdt_document_' + input.status, null, started);
 				return summary(result.rows[0]);
 			},
 		);
