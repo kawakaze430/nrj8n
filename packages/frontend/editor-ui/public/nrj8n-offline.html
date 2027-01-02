@@ -1,25 +1,59 @@
 <!doctype html>
 <html lang="en">
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width,initial-scale=1">
-	<meta name="theme-color" content="#111827">
-	<title>NRJ8N · Offline</title>
-	<style>
-		:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-		body { display:grid; place-items:center; min-height:100vh; margin:0; background:#111827; color:#f8fafc; }
-		main { width:min(86%,32rem); padding:2rem; box-sizing:border-box; border:1px solid #475569; border-radius:1rem; }
-		h1 { margin:0 0 1rem; font-size:clamp(1.5rem,5vw,2rem); }
-		p { line-height:1.6; }
-		a { background:#ff715b; color:#111827; display:inline-block; padding:.8rem 1.1rem; border-radius:.5rem; font-weight:700; }
-	</style>
-</head>
-<body>
-	<main id="nrj8n-offline-shell">
-		<h1>You're offline</h1>
-		<p>The server is currently unavailable. Reconnect and reload to return to the editor. The offline page does not cache your private workflow or credentials.</p>
-		<p>Any previously saved encrypted drafts remain on this device until the authenticated editor confirms their synchronization.</p>
-		<a href="">Try again</a>
-	</main>
-</body>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<meta name="theme-color" content="#111827" />
+		<title>NRJ8N · Offline</title>
+		<style>
+			:root {
+				color-scheme: light dark;
+				font-family: system-ui, sans-serif;
+			}
+			body {
+				display: grid;
+				place-items: center;
+				min-height: 100vh;
+				margin: 0;
+				background: #111827;
+				color: #f8fafc;
+			}
+			main {
+				width: min(86%, 32rem);
+				padding: 2rem;
+				box-sizing: border-box;
+				border: 1px solid #475569;
+				border-radius: 1rem;
+			}
+			h1 {
+				margin: 0 0 1rem;
+				font-size: clamp(1.5rem, 5vw, 2rem);
+			}
+			p {
+				line-height: 1.6;
+			}
+			a {
+				background: #ff715b;
+				color: #111827;
+				display: inline-block;
+				padding: 0.8rem 1.1rem;
+				border-radius: 0.5rem;
+				font-weight: 700;
+			}
+		</style>
+	</head>
+	<body>
+		<main id="nrj8n-offline-shell">
+			<h1>You're offline</h1>
+			<p>
+				The server is currently unavailable. Reconnect and reload to return to the editor. The
+				offline page does not cache your private workflow or credentials.
+			</p>
+			<p>
+				Any previously saved encrypted drafts remain on this device until the authenticated editor
+				confirms their synchronization.
+			</p>
+			<a href="">Try again</a>
+		</main>
+	</body>
 </html>
