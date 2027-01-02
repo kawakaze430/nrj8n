@@ -113,15 +113,7 @@ const required = [
 	'sbom/spdx.json',
 	'LICENSES.txt',
 ];
-export function validateSovereignManifest(raw: unknown): SovereignManifest {
-	if (
-		!exact(
-			raw,
-			'chartVersion,files,gitRevision,images,namespace,registry,releaseName,tenantId,version,workspaceId',
-		)
-	)
-		throw Error('Invalid exact sovereign manifest schema.');
-	const m = raw as unknown as SovereignManifest;
+function validateReleaseIdentity(m:SovereignManifest){
 	if (
 		m.version !== 1 ||
 		![m.releaseName, m.namespace, m.chartVersion, m.gitRevision, m.registry].every(
@@ -139,6 +131,8 @@ export function validateSovereignManifest(raw: unknown): SovereignManifest {
 		m.registry.includes('..')
 	)
 		throw Error('Invalid sovereign release identity.');
+}
+function validateImageInventory(m:SovereignManifest){
 	if (
 		!Array.isArray(m.images) ||
 		m.images.length !== 2 ||
@@ -158,6 +152,8 @@ export function validateSovereignManifest(raw: unknown): SovereignManifest {
 		m.images.map((i) => i.reference),
 		m.registry,
 	);
+}
+function validateFileInventory(m:SovereignManifest){
 	if (
 		new Set(m.images.map((i) => i.digest)).size !== m.images.length ||
 		!Array.isArray(m.files) ||
@@ -197,6 +193,19 @@ export function validateSovereignManifest(raw: unknown): SovereignManifest {
 		!m.files.some((f) => f.path.startsWith('deploy/helm/templates/'))
 	)
 		throw Error('Incomplete offline package.');
+}
+export function validateSovereignManifest(raw: unknown): SovereignManifest {
+	if (
+		!exact(
+			raw,
+			'chartVersion,files,gitRevision,images,namespace,registry,releaseName,tenantId,version,workspaceId',
+		)
+	)
+		throw Error('Invalid exact sovereign manifest schema.');
+	const m = raw as unknown as SovereignManifest;
+	validateReleaseIdentity(m);
+	validateImageInventory(m);
+	validateFileInventory(m);
 	return m;
 }
 export function signSovereignManifest(raw: unknown, key: KeyObject) {
@@ -288,6 +297,49 @@ function list(v: unknown): unknown[] {
 function imageRef(m: SovereignManifest, role: ImageRole) {
 	return m.images.find((i) => i.role === role)?.reference;
 }
+function validateComposeRuntime(s:Record<string,unknown>,m:SovereignManifest,role:ImageRole,networkName:string){
+	if (
+		s.image !== imageRef(m, role) ||
+		s.pull_policy !== 'never' ||
+		s.build !== undefined ||
+		s.network_mode !== undefined ||
+		s.privileged === true ||
+		s.pid !== undefined ||
+		s.ipc !== undefined ||
+		s.devices !== undefined ||
+		s.cap_add !== undefined
+	)
+		throw Error('Unsafe Compose image or host access.');
+	const joined = Array.isArray(s.networks) ? s.networks : Object.keys(asMap(s.networks));
+	if (
+		joined.length !== 1 ||
+		joined[0] !== networkName ||
+		typeof s.user !== 'string' ||
+		!/^([1-9][0-9]*):([1-9][0-9]*)$/.test(s.user) ||
+		!list(s.cap_drop ?? []).includes('ALL') ||
+		!list(s.security_opt ?? []).some(
+			(x) => x === 'no-new-privileges:true' || x === 'no-new-privileges=true',
+		)
+	)
+		throw Error('Compose isolation or rootless hardening missing.');
+}
+function validateComposeMountsAndPorts(s:Record<string,unknown>,role:ImageRole){
+	for (const v of list(s.volumes ?? [])) {
+		const mount = asMap(v);
+		if (
+			mount.type !== 'volume' ||
+			typeof mount.target !== 'string' ||
+			!mount.target.startsWith('/') ||
+			mount.target.includes('docker.sock')
+		)
+			throw Error('Only named local volumes are permitted.');
+	}
+	for (const v of list(s.ports ?? [])) {
+		const port = asMap(v);
+		if (role !== 'n8n' || port.host_ip !== '127.0.0.1' || port.target !== 5678)
+			throw Error('Compose exposure must be loopback n8n only.');
+	}
+}
 export function validateRenderedCompose(raw: unknown, m: SovereignManifest) {
 	const doc = asMap(raw),
 		services = asMap(doc.services),
@@ -302,45 +354,8 @@ export function validateRenderedCompose(raw: unknown, m: SovereignManifest) {
 		throw Error('Compose must use exactly two services and isolated internal network.');
 	for (const role of ['n8n', 'postgres'] as const) {
 		const s = asMap(services[role]);
-		if (
-			s.image !== imageRef(m, role) ||
-			s.pull_policy !== 'never' ||
-			s.build !== undefined ||
-			s.network_mode !== undefined ||
-			s.privileged === true ||
-			s.pid !== undefined ||
-			s.ipc !== undefined ||
-			s.devices !== undefined ||
-			s.cap_add !== undefined
-		)
-			throw Error('Unsafe Compose image or host access.');
-		const joined = Array.isArray(s.networks) ? s.networks : Object.keys(asMap(s.networks));
-		if (
-			joined.length !== 1 ||
-			joined[0] !== networkName ||
-			typeof s.user !== 'string' ||
-			!/^([1-9][0-9]*):([1-9][0-9]*)$/.test(s.user) ||
-			!list(s.cap_drop ?? []).includes('ALL') ||
-			!list(s.security_opt ?? []).some(
-				(x) => x === 'no-new-privileges:true' || x === 'no-new-privileges=true',
-			)
-		)
-			throw Error('Compose isolation or rootless hardening missing.');
-		for (const v of list(s.volumes ?? [])) {
-			const mount = asMap(v);
-			if (
-				mount.type !== 'volume' ||
-				typeof mount.target !== 'string' ||
-				!mount.target.startsWith('/') ||
-				mount.target.includes('docker.sock')
-			)
-				throw Error('Only named local volumes are permitted.');
-		}
-		for (const v of list(s.ports ?? [])) {
-			const port = asMap(v);
-			if (role !== 'n8n' || port.host_ip !== '127.0.0.1' || port.target !== 5678)
-				throw Error('Compose exposure must be loopback n8n only.');
-		}
+		validateComposeRuntime(s,m,role,networkName);
+		validateComposeMountsAndPorts(s,role);
 	}
 }
 function safeNetworkPeer(raw: unknown) {
@@ -363,6 +378,86 @@ function safeNetworkPeer(raw: unknown) {
 		if (Object.keys(psel).length < 1) throw Error('Unbounded pod selector.');
 	}
 }
+function validateKubernetesContainer(c0:unknown,m:SovereignManifest,roles:Set<string>){
+	const c = asMap(c0),
+		security = asMap(c.securityContext),
+		role = c.name as ImageRole;
+	if (
+		!['n8n', 'postgres'].includes(role) ||
+		roles.has(role) ||
+		c.image !== imageRef(m, role) ||
+		!['Never', 'IfNotPresent'].includes(String(c.imagePullPolicy)) ||
+		security.privileged === true ||
+		security.allowPrivilegeEscalation !== false ||
+		security.runAsNonRoot !== true ||
+		!Number.isSafeInteger(security.runAsUser) ||
+		Number(security.runAsUser) <= 0 ||
+		c.command !== undefined ||
+		c.args !== undefined
+	)
+		throw Error('Unpinned or privileged container.');
+	const drop = list(asMap(security.capabilities).drop);
+	if (!drop.includes('ALL') || asMap(security.seccompProfile).type !== 'RuntimeDefault')
+		throw Error('Container hardening missing.');
+	roles.add(role);
+}
+function validateKubernetesWorkload(spec:Record<string,unknown>,m:SovereignManifest,roles:Set<string>){
+	const template = asMap(spec.template),
+		pod = asMap(template.spec),
+		labels = asMap(asMap(template.metadata).labels);
+	if (labels['app.kubernetes.io/instance'] !== m.releaseName)
+		throw Error('Workload must be selected by release isolation.');
+	if (
+		pod.hostNetwork === true ||
+		pod.hostPID === true ||
+		pod.hostIPC === true ||
+		pod.automountServiceAccountToken !== false ||
+		list(pod.initContainers ?? []).length ||
+		list(pod.ephemeralContainers ?? []).length
+	)
+		throw Error('Unsafe workload host privileges.');
+	for (const v of list(pod.volumes ?? []))
+		if (asMap(v).hostPath !== undefined) throw Error('Host path denied.');
+	const containers = list(pod.containers);
+	if (containers.length !== 1) throw Error('Unexpected sidecar.');
+	for (const c0 of containers) validateKubernetesContainer(c0,m,roles);
+}
+function validateKubernetesNetwork(spec:Record<string,unknown>,m:SovereignManifest){
+	let deny=false;
+	const types = list(spec.policyTypes);
+	if (
+		types.includes('Ingress') &&
+		types.includes('Egress') &&
+		list(spec.ingress ?? []).length === 0 &&
+		list(spec.egress ?? []).length === 0
+	) {
+		const labels = asMap(asMap(spec.podSelector).matchLabels);
+		if (
+			Object.keys(labels).length === 1 &&
+			labels['app.kubernetes.io/instance'] === m.releaseName
+		)
+			deny = true;
+	}
+	for (const [rules, peer] of [
+		[spec.ingress ?? [], 'from'],
+		[spec.egress ?? [], 'to'],
+	] as const)
+		for (const r0 of list(rules)) {
+			const r = asMap(r0),
+				peers = list(r[peer]),
+				ports = list(r.ports);
+			if (!peers.length || !ports.length) throw Error('Unbounded network policy rule.');
+			for (const p of peers) {
+				safeNetworkPeer(p);
+				if (
+					asMap(p).namespaceSelector !== undefined &&
+					(peer !== 'to' || ports.some((x) => asMap(x).port !== 53))
+				)
+					throw Error('DNS egress must be only port 53.');
+			}
+		}
+	return deny;
+}
 export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 	const docs = list(raw);
 	if (docs.length < 5 || docs.length > 30) throw Error('Incomplete rendered Kubernetes bundle.');
@@ -377,47 +472,7 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 		switch (d.kind) {
 			case 'Deployment':
 			case 'StatefulSet': {
-				const template = asMap(spec.template),
-					pod = asMap(template.spec),
-					labels = asMap(asMap(template.metadata).labels);
-				if (labels['app.kubernetes.io/instance'] !== m.releaseName)
-					throw Error('Workload must be selected by release isolation.');
-				if (
-					pod.hostNetwork === true ||
-					pod.hostPID === true ||
-					pod.hostIPC === true ||
-					pod.automountServiceAccountToken !== false ||
-					list(pod.initContainers ?? []).length ||
-					list(pod.ephemeralContainers ?? []).length
-				)
-					throw Error('Unsafe workload host privileges.');
-				for (const v of list(pod.volumes ?? []))
-					if (asMap(v).hostPath !== undefined) throw Error('Host path denied.');
-				const containers = list(pod.containers);
-				if (containers.length !== 1) throw Error('Unexpected sidecar.');
-				for (const c0 of containers) {
-					const c = asMap(c0),
-						security = asMap(c.securityContext),
-						role = c.name as ImageRole;
-					if (
-						!['n8n', 'postgres'].includes(role) ||
-						roles.has(role) ||
-						c.image !== imageRef(m, role) ||
-						!['Never', 'IfNotPresent'].includes(String(c.imagePullPolicy)) ||
-						security.privileged === true ||
-						security.allowPrivilegeEscalation !== false ||
-						security.runAsNonRoot !== true ||
-						!Number.isSafeInteger(security.runAsUser) ||
-						Number(security.runAsUser) <= 0 ||
-						c.command !== undefined ||
-						c.args !== undefined
-					)
-						throw Error('Unpinned or privileged container.');
-					const drop = list(asMap(security.capabilities).drop);
-					if (!drop.includes('ALL') || asMap(security.seccompProfile).type !== 'RuntimeDefault')
-						throw Error('Container hardening missing.');
-					roles.add(role);
-				}
+				validateKubernetesWorkload(spec,m,roles);
 				break;
 			}
 			case 'Service':
@@ -430,38 +485,7 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 					throw Error('External Service exposure denied.');
 				break;
 			case 'NetworkPolicy': {
-				const types = list(spec.policyTypes);
-				if (
-					types.includes('Ingress') &&
-					types.includes('Egress') &&
-					list(spec.ingress ?? []).length === 0 &&
-					list(spec.egress ?? []).length === 0
-				) {
-					const labels = asMap(asMap(spec.podSelector).matchLabels);
-					if (
-						Object.keys(labels).length === 1 &&
-						labels['app.kubernetes.io/instance'] === m.releaseName
-					)
-						deny = true;
-				}
-				for (const [rules, peer] of [
-					[spec.ingress ?? [], 'from'],
-					[spec.egress ?? [], 'to'],
-				] as const)
-					for (const r0 of list(rules)) {
-						const r = asMap(r0),
-							peers = list(r[peer]),
-							ports = list(r.ports);
-						if (!peers.length || !ports.length) throw Error('Unbounded network policy rule.');
-						for (const p of peers) {
-							safeNetworkPeer(p);
-							if (
-								asMap(p).namespaceSelector !== undefined &&
-								(peer !== 'to' || ports.some((x) => asMap(x).port !== 53))
-							)
-								throw Error('DNS egress must be only port 53.');
-						}
-					}
+				if(validateKubernetesNetwork(spec,m))deny=true;
 				break;
 			}
 			case 'PersistentVolumeClaim':
@@ -474,6 +498,26 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 	}
 	if (!roles.has('n8n') || !roles.has('postgres') || !deny)
 		throw Error('Missing workloads or default deny policy.');
+}
+function validateSovereignSbom(raw:unknown,m:SovereignManifest){
+	const sbom = asMap(raw);
+	if (
+		typeof sbom.spdxVersion !== 'string' ||
+		!sbom.spdxVersion.startsWith('SPDX-2.') ||
+		!list(sbom.packages).length
+	)
+		throw Error('Missing SPDX package inventory.');
+	for (const image of m.images) {
+		if (
+			!list(sbom.packages).some((p) =>
+				list(asMap(p).checksums ?? []).some(
+					(c) =>
+						asMap(c).algorithm === 'SHA256' && asMap(c).checksumValue === image.digest.slice(7),
+				),
+			)
+		)
+			throw Error('SPDX inventory missing pinned image digest.');
+	}
 }
 export async function verifySovereignBundle(
 	raw: unknown,
@@ -551,24 +595,7 @@ export async function verifySovereignBundle(
 		throw Error('Unreferenced OCI blob.');
 	validateRenderedCompose(await readJson('rendered/compose.json'), m);
 	validateRenderedKubernetes(await readJson('rendered/kubernetes.json'), m);
-	const sbom = asMap(await readJson('sbom/spdx.json'));
-	if (
-		typeof sbom.spdxVersion !== 'string' ||
-		!sbom.spdxVersion.startsWith('SPDX-2.') ||
-		!list(sbom.packages).length
-	)
-		throw Error('Missing SPDX package inventory.');
-	for (const image of m.images) {
-		if (
-			!list(sbom.packages).some((p) =>
-				list(asMap(p).checksums ?? []).some(
-					(c) =>
-						asMap(c).algorithm === 'SHA256' && asMap(c).checksumValue === image.digest.slice(7),
-				),
-			)
-		)
-			throw Error('SPDX inventory missing pinned image digest.');
-	}
+	validateSovereignSbom(await readJson('sbom/spdx.json'),m);
 	return {
 		manifestDigest: sovereignDigest(m),
 		files: m.files.length,
