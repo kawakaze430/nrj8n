@@ -258,7 +258,9 @@ describe('F55 real PostgreSQL embedded tenant/customer capability, OAuth and quo
 			cost: 1,
 		});
 		const result = await Promise.allSettled(
-			['a', 'b', 'c'].map(async (key) => await svc.execute(tenantId, one, origin, a.token, key, dag)),
+			['a', 'b', 'c'].map(
+				async (key) => await svc.execute(tenantId, one, origin, a.token, key, dag),
+			),
 		);
 		const accepted = result.flatMap((r, index) =>
 			r.status === 'fulfilled' ? [{ key: ['a', 'b', 'c'][index], result: r.value.result }] : [],
