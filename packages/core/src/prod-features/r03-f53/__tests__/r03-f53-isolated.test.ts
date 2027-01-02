@@ -198,14 +198,18 @@ describe('F53 lossless workflow and actual GitHub adapter evidence', () => {
 				: undefined;
 		};
 		const gitReadResponse = (path: string) => {
-			if (path === '/git/ref/heads/main')
-				return out({ object: { sha: base } });
+			if (path === '/git/ref/heads/main') return out({ object: { sha: base } });
 			if (path === '/git/ref/heads/' + previewBranch)
 				return branch ? out({ object: { sha: head } }) : out({}, 404);
 			if (path === '/git/commits/' + base)
 				return out({ sha: base, tree: { sha: tree }, parents: [], message: 'base' });
 			if (path === '/git/commits/' + head)
-				return out({ sha: head, tree: { sha: tree }, parents: [{ sha: base }], message: 'NRJ8N preview ' + operationId });
+				return out({
+					sha: head,
+					tree: { sha: tree },
+					parents: [{ sha: base }],
+					message: 'NRJ8N preview ' + operationId,
+				});
 			return undefined;
 		};
 		const transport: typeof fetch = async (input, init) => {
