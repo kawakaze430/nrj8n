@@ -73,15 +73,15 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 				}
 			>();
 			const authority: OfflinePwaAuthority = {
-				authorize: (principal, w, d) =>
-					Promise.resolve(
+				authorize: async (principal, w, d) =>
+					await Promise.resolve(
 						principal.tenantId === tenantId &&
 							principal.actorId === 'owner' &&
 							w === 'workspace' &&
 							d === 'device-ref',
 					),
-				resolveDevice: (principal, w, ref) =>
-					Promise.resolve<VerifiedOfflineDevice>({
+				resolveDevice: async (principal, w, ref) =>
+					await Promise.resolve<VerifiedOfflineDevice>({
 						tenantId: foreign ? other.tenantId : principal.tenantId,
 						actorId: principal.actorId,
 						workspaceId: w,
@@ -114,8 +114,8 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 						newRevision: r.rows[0].revision,
 					};
 				},
-				resolvePushConsent: (principal, d, ref) =>
-					Promise.resolve<VerifiedPushConsent | null>(
+				resolvePushConsent: async (principal, d, ref) =>
+					await Promise.resolve<VerifiedPushConsent | null>(
 						ref === 'push-ref'
 							? {
 									tenantId: d.tenantId,
@@ -128,17 +128,17 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 								}
 							: null,
 					),
-				authorizeWorker: (principal, d) =>
-					Promise.resolve(principal.tenantId === d.tenantId && principal.actorId === 'worker'),
-				authorizePushWorker: (principal) =>
-					Promise.resolve(principal.tenantId === tenantId && principal.actorId === 'worker'),
-				authorizeAlert: (principal, d, event) =>
-					Promise.resolve(
+				authorizeWorker: async (principal, d) =>
+					await Promise.resolve(principal.tenantId === d.tenantId && principal.actorId === 'worker'),
+				authorizePushWorker: async (principal) =>
+					await Promise.resolve(principal.tenantId === tenantId && principal.actorId === 'worker'),
+				authorizeAlert: async (principal, d, event) =>
+					await Promise.resolve(
 						principal.actorId === 'worker' && d.tenantId === tenantId && event === 'event-1',
 					),
-				lookupPush: (principal, c, b) => {
+				lookupPush: async (principal, c, b) => {
 					const receipt = provider.get(b.operationId);
-					return Promise.resolve(
+					return await Promise.resolve(
 						unknown
 							? { state: 'unknown' as const }
 							: receipt
@@ -146,7 +146,7 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 								: { state: 'absent' as const },
 					);
 				},
-				sendPushIdempotent: (principal, c, b, payload) => {
+				sendPushIdempotent: async (principal, c, b, payload) => {
 					sendCalls++;
 					expect(payload.kind).toBe('nrj8n-sync');
 					expect(Object.keys(payload).sort()).toEqual(['kind', 'notificationId']);
@@ -158,9 +158,9 @@ describe('F34 real PostgreSQL device cursor, atomic draft replay and push accept
 					provider.set(b.operationId, receipt);
 					if (lostAck) {
 						lostAck = false;
-						return Promise.reject(Error('Push acceptance acknowledgement lost'));
+						throw Error('Push acceptance acknowledgement lost');
 					}
-					return Promise.resolve(receipt);
+					return await Promise.resolve(receipt);
 				},
 			};
 			const svc = new OfflinePwaService(db, coordinator, authority),
