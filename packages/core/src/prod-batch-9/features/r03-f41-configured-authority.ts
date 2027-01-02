@@ -14,7 +14,7 @@ const Receipt=z.object({tenantId:Ref,workflowId:Ref,executionId:Ref,revision:Dig
 const SourceInput=z.object({inputRef:Ref,inputDigest:Digest,input:z.record(z.string(),z.unknown())}).strict();
 const Input=z.object({inputRef:Ref,inputDigest:Digest}).strict(),Lookup=z.discriminatedUnion('state',[z.object({state:z.literal('found'),receipt:Receipt}).strict(),z.object({state:z.literal('absent')}).strict(),z.object({state:z.literal('unknown')}).strict()]);
 const Decision=z.object({idempotent:z.boolean()}).strict();
-const Config=z.object({journalPrivateKeyEnv:Env,source:z.object({base:Url,keys:z.array(Key).min(1).max(20)}).strict(),runtime:z.object({base:Url,tokenEnv:Env,keys:z.array(Key).min(1).max(20),receiptKeys:z.array(Key).min(1).max(30)}).strict(),bindings:z.array(z.object({tenantId:Ref,workflowId:Ref,revisions:z.array(Digest).min(1).max(100),sourceTokenEnv:Env,registrationTokenEnv:Env,replayTokenEnv:Env.optional(),grants:z.array(z.object({actorId:Ref,actions:z.array(z.enum(['start','execute','read'])).min(1).max(3)}).strict()).max(500)}).strict()).max(200)}).strict();
+const Config=z.object({journalPrivateKeyEnv:Env,source:z.object({base:Url,keys:z.array(Key).min(1).max(20)}).strict(),runtime:z.object({base:Url,tokenEnv:Env,keys:z.array(Key).min(1).max(20),receiptKeys:z.array(Key).min(1).max(30)}).strict(),approval:z.object({base:Url,keys:z.array(Key).min(1).max(20),receiptKeys:z.array(Key).min(1).max(30)}).strict().optional(),bindings:z.array(z.object({tenantId:Ref,workflowId:Ref,revisions:z.array(Digest).min(1).max(100),sourceTokenEnv:Env,registrationTokenEnv:Env,replayTokenEnv:Env.optional(),approvalTokenEnv:Env.optional(),grants:z.array(z.object({actorId:Ref,actions:z.array(z.enum(['start','execute','read'])).min(1).max(3)}).strict()).max(500)}).strict()).max(200)}).strict();
 const Wire=z.object({body:z.object({principal:DurableJournalPrincipalSchema,workflowId:Ref,purpose:Ref,requestDigest:Digest,keyId:Digest,expiresAtMs:z.number().int().positive(),result:z.unknown()}).strict(),signature:Sig}).strict();
 const Registration=z.object({executionId:Ref,revision:Digest,planDigest:Digest,operationId:Digest}).strict();
 export const DurableJournalRegistrationSchema=z.object({principal:DurableJournalPrincipalSchema,workflowId:Ref,request:Registration}).strict();
@@ -37,11 +37,13 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 	private readonly sourceKeys=new Map<string,KeyObject>();
 	private readonly runtimeKeys=new Map<string,KeyObject>();
 	private readonly receiptKeys=new Map<string,KeyObject>();
+	private readonly approvalKeys=new Map<string,KeyObject>();
+	private readonly approvalReceiptKeys=new Map<string,KeyObject>();
 	constructor(raw:string,private readonly secret:(name:string)=>string|undefined,private readonly nativeAcl:(p:DurableJournalPrincipal,workflowId:string,action:Action)=>Promise<boolean>,private readonly transport:typeof fetch=fetch){
 		if(!raw||Buffer.byteLength(raw,'utf8')>1024*1024)throw unavailable();this.config=Config.parse(JSON.parse(raw) as unknown);
 		const pem=secret(this.config.journalPrivateKeyEnv);if(!pem)throw unavailable();this.journalKey=createPrivateKey(pem);this.journalKeyId=keyId(createPublicKey(this.journalKey));
 		const seen=new Set([this.journalKeyId]);
-		for(const [records,map] of [[this.config.source.keys,this.sourceKeys],[this.config.runtime.keys,this.runtimeKeys],[this.config.runtime.receiptKeys,this.receiptKeys]] as const){
+		for(const [records,map] of [[this.config.source.keys,this.sourceKeys],[this.config.runtime.keys,this.runtimeKeys],[this.config.runtime.receiptKeys,this.receiptKeys],[this.config.approval?.keys??[],this.approvalKeys],[this.config.approval?.receiptKeys??[],this.approvalReceiptKeys]] as const){
 			for(const k of records){if(seen.has(k.keyId)||!k.pem.startsWith('-----BEGIN PUBLIC KEY-----'))throw unavailable();const pub=createPublicKey(k.pem);if(keyId(pub)!==k.keyId)throw unavailable();seen.add(k.keyId);map.set(k.keyId,pub);}
 		}
 		const bindings=this.config.bindings;if(new Set(bindings.map(b=>journalHash([b.tenantId,b.workflowId]))).size!==bindings.length||bindings.some(b=>new Set(b.grants.map(g=>g.actorId)).size!==b.grants.length||new Set(b.revisions).size!==b.revisions.length))throw unavailable();
@@ -66,19 +68,20 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 		const body={principal:p,workflowId:w,purpose,requestDigest:journalHash(request),keyId:this.journalKeyId,expiresAtMs:Date.now()+60000,result};
 		return {body,signature:sign(null,Buffer.from(canonicalNrj8nJson(['nrj8n-f41-journal-v1',body])),this.journalKey).toString('hex')};
 	}
-	private transportKey(service:'source'|'runtime',id:string){
-		const keys=service==='source'?this.sourceKeys:this.runtimeKeys,config=this.config[service];
-		return config.keys.some(k=>k.keyId===id&&k.expiresAtMs>Date.now())?keys.get(id):undefined;
+	private transportKey(service:'source'|'runtime'|'approval',id:string){
+		const keys=service==='source'?this.sourceKeys:service==='approval'?this.approvalKeys:this.runtimeKeys,config=this.config[service];
+		return config?.keys.some(k=>k.keyId===id&&k.expiresAtMs>Date.now())?keys.get(id):undefined;
 	}
-	private async request(service:'source'|'runtime',p:DurableJournalPrincipal,w:string,revision:string,purpose:string,request:unknown){
-		const b=this.assertRevision(p,w,revision),config=this.config[service],token=this.secret(service==='source'?b.sourceTokenEnv:this.config.runtime.tokenEnv);
+	private async request(service:'source'|'runtime'|'approval',p:DurableJournalPrincipal,w:string,revision:string,purpose:string,request:unknown){
+		const b=this.assertRevision(p,w,revision),config=this.config[service],tokenName=service==='source'?b.sourceTokenEnv:service==='approval'?b.approvalTokenEnv:this.config.runtime.tokenEnv;
+		const token=tokenName?this.secret(tokenName):undefined;if(!config)throw unavailable();
 		if(!token||! /^[!-~]{32,8192}$/.test(token))throw unavailable();
 		const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),service==='source'?5000:15000),requestDigest=journalHash(request);
 		try{
 			const response=await this.transport(config.base.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json','Cache-Control':'no-store'},body:canonicalNrj8nJson({principal:p,workflowId:w,request}),redirect:'error',signal:ctrl.signal});
 			if(response.status===403)throw denied();if(!response.ok)throw unavailable();
 			const wire=Wire.parse(await readJson(response)),body=wire.body,key=this.transportKey(service,body.keyId);
-			if(!key||journalHash(body.principal)!==journalHash(p)||body.workflowId!==w||body.purpose!==purpose||body.requestDigest!==requestDigest||body.expiresAtMs<=Date.now()||body.expiresAtMs>Date.now()+300000||!verify(null,Buffer.from(canonicalNrj8nJson([service==='source'?'nrj8n-f01-source-v1':'nrj8n-f41-runtime-v1',body])),key,Buffer.from(wire.signature,'hex')))throw denied();
+			if(!key||journalHash(body.principal)!==journalHash(p)||body.workflowId!==w||body.purpose!==purpose||body.requestDigest!==requestDigest||body.expiresAtMs<=Date.now()||body.expiresAtMs>Date.now()+300000||!verify(null,Buffer.from(canonicalNrj8nJson([service==='source'?'nrj8n-f01-source-v1':service==='approval'?'nrj8n-f03-runtime-v1':'nrj8n-f41-runtime-v1',body])),key,Buffer.from(wire.signature,'hex')))throw denied();
 			return body.result;
 		}catch(e){if(e instanceof DurableExecutionError)throw e;throw unavailable();}finally{clearTimeout(timer);}
 	}
@@ -87,6 +90,7 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 		const raw=Plan.parse(await this.request('source',p,input.workflowId,input.revision,'plan/read',{executionId:input.executionId,revision:input.revision}));
 		const plan=normalizeDurablePlan(raw);
 		if(plan.tenantId!==p.tenantId||plan.workflowId!==input.workflowId||plan.executionId!==input.executionId||plan.revision!==input.revision||(input.expectedPlanDigest&&journalHash(plan)!==input.expectedPlanDigest))throw denied();
+		if(plan.steps.some(step=>step.kind==='approval')&&(!this.config.approval||!this.binding(p,input.workflowId)?.approvalTokenEnv))throw unavailable();
 		return plan;
 	}
 	async resolveInput(p:DurableJournalPrincipal,plan:DurablePlan,step:DurableStep,dependencies:Dependencies){
@@ -110,7 +114,7 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 	}
 	async canExecuteIdempotently(p:DurableJournalPrincipal,r:StepRequest){
 		this.checkStep(p,r);
-		return Decision.parse(await this.request('runtime',p,r.workflowId,r.revision,'step/idempotency',r)).idempotent;
+		return Decision.parse(await this.request(r.kind==='approval'?'approval':'runtime',p,r.workflowId,r.revision,'step/idempotency',r)).idempotent;
 	}
 	private async checkReceipt(p:DurableJournalPrincipal,r:StepRequest,receipt:StepReceipt){
 		const signer=await this.resolveSigner(p,r,receipt.keyId);if(!signer)throw denied();
@@ -118,18 +122,20 @@ export class ConfiguredDurableJournalAuthority implements DurableAuthority {
 	}
 	async lookupStep(p:DurableJournalPrincipal,r:StepRequest):Promise<Awaited<ReturnType<DurableAuthority['lookupStep']>>>{
 		this.checkStep(p,r);
-		try{const result=Lookup.parse(await this.request('runtime',p,r.workflowId,r.revision,'step/lookup',r));if(result.state==='found')await this.checkReceipt(p,r,result.receipt);return result;}catch{return {state:'unknown'};}
+		try{const result=Lookup.parse(await this.request(r.kind==='approval'?'approval':'runtime',p,r.workflowId,r.revision,'step/lookup',r));if(result.state==='found')await this.checkReceipt(p,r,result.receipt);return result;}catch{return {state:'unknown'};}
 	}
 	async executeStep(p:DurableJournalPrincipal,r:StepRequest){
 		this.checkStep(p,r);
 		// Even pure adapters are mapped to a verified, constrained runtime
 		// capability. Idempotency is not assumed from the caller's node label.
 		if(!await this.canExecuteIdempotently(p,r))throw unavailable();
-		const receipt=Receipt.parse(await this.request('runtime',p,r.workflowId,r.revision,'step/execute',r));
-		return await this.checkReceipt(p,r,receipt);
+		const result=await this.request(r.kind==='approval'?'approval':'runtime',p,r.workflowId,r.revision,'step/execute',r);
+		if(r.kind==='approval'&&result===null)return null;
+		return await this.checkReceipt(p,r,Receipt.parse(result));
 	}
 	async resolveSigner(p:DurableJournalPrincipal,r:StepRequest,id:string){
 		this.checkStep(p,r);
-		return await Promise.resolve(this.config.runtime.receiptKeys.some(k=>k.keyId===id&&k.expiresAtMs>Date.now())?this.receiptKeys.get(id)??null:null);
+		const records=r.kind==='approval'?this.config.approval?.receiptKeys:this.config.runtime.receiptKeys,keys=r.kind==='approval'?this.approvalReceiptKeys:this.receiptKeys;
+		return records?.some(k=>k.keyId===id&&k.expiresAtMs>Date.now())?keys.get(id)??null:null;
 	}
 }
