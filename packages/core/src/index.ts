@@ -39,3 +39,7 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { FederatedSharingService, FederatedSharingError, CreateFederationLinkSchema, PublishFederationListingSchema, UpdateFederationLinkSchema, RequestFederationAccessSchema, type FederationAuthority } from './prod-batch-8/features/r03-f37-federated-sharing';
+export { ConfiguredFederationAuthority } from './prod-batch-8/features/r03-f37-configured-authority';
+export { FEDERATION_CAPABILITIES, FederationProtocolError, federationDigest, signFederationListing, verifyFederationListing, signFederationAcceptance, verifyFederationAcceptance, signFederationApproval, verifyFederationApproval, negotiateFederationCapabilities, negotiateAccess, safeFederationCatalog, type FederationListing, type FederationAcceptance, type FederationApproval, type FederationAccessRequest, type NegotiatedCapability, type FederationCapability } from './prod-batch-8/features/r03-f37-federation-protocol';

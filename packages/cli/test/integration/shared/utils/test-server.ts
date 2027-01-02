@@ -383,6 +383,7 @@ export const setupTestServer = ({
 						break;
 					case 'nrj8n-foundation':
 						await import('@/controllers/nrj8n-foundation.controller.js');
+						await import('@/controllers/nrj8n-federation.controller.js');
 						break;
 
 					case 'role':
