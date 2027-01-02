@@ -48,7 +48,7 @@ export const UpdateHitlApprovalCardSchema = z
 		(x) => (x.action === 'edit') === (x.editSummary !== undefined),
 		'Edit requires a request; approve/reject cannot mutate preview.',
 	);
-const PlanSchema = CreateHitlApprovalCardSchema.extend({
+export const CardPlanSchema = CreateHitlApprovalCardSchema.extend({
 	tenantId: Ref,
 	approvalVersion: z.number().int().positive(),
 	previewKind: z.enum(HITL_PREVIEW_KINDS),
@@ -58,12 +58,12 @@ const PlanSchema = CreateHitlApprovalCardSchema.extend({
 	notBeforeMs: Time,
 	expiresAtMs: Time,
 }).strict();
-export type CardPlan = z.infer<typeof PlanSchema>;
+export type CardPlan = z.infer<typeof CardPlanSchema>;
 export type CreateHitlApprovalCardInput = z.infer<typeof CreateHitlApprovalCardSchema>;
 export type UpdateHitlApprovalCardInput = z.infer<typeof UpdateHitlApprovalCardSchema>;
 type Principal = { tenantId: string; actorId: string };
 type Key = { keyId: string; secret: Buffer };
-type DecisionReceipt = {
+export type CardDecisionReceipt = {
 	approvalId: string;
 	approvalVersion: number;
 	outcome: 'pending' | 'approved' | 'rejected' | 'edit_requested';
@@ -73,9 +73,17 @@ type CardRow = Record<string, unknown> & {
 	id: string;
 	binding_json: CardBinding;
 	status: 'scheduled' | 'queued' | 'consumed';
-	decision_json: DecisionReceipt | null;
+	decision_json: CardDecisionReceipt | null;
 };
+export type CardDeliveryReceipt={cardId:string;deliveryKey:string;channel:CardChannel;destinationRef:string;providerMessageRef:string;sentAtMs:number};
+export type CardDeliveryProof={receipt:CardDeliveryReceipt;body:{principal:Principal;purpose:string;requestDigest:string;keyId:string;expiresAtMs:number;result:unknown};signature:string};
+export type CardDeliveryLookup={state:'absent'|'unknown'}|{state:'found';proof:CardDeliveryProof};
+export interface CardDeliveryAuthority{
+	lookup(p:Principal,binding:CardBinding,deliveryKey:string):Promise<CardDeliveryLookup>;
+	send(p:Principal,binding:CardBinding,delivery:{deliveryKey:string;destinationRef:string;rendered:unknown}):Promise<CardDeliveryProof>;
+}
 export interface HitlCardAuthority {
+	readonly delivery?:CardDeliveryAuthority;
 	/** Authoritative F03 snapshot, R22 identity/role, DLP-safe exact preview,
 	 * approved channel destination, primary/backup timing. Never trust roles
 	 * or preview supplied by inbound card bodies. */
@@ -96,7 +104,7 @@ export interface HitlCardAuthority {
 		binding: CardBinding,
 		action: CardAction,
 		editSummary: string | null,
-	): Promise<DecisionReceipt>;
+	): Promise<CardDecisionReceipt>;
 }
 export class HitlApprovalCardError extends Error {
 	constructor(
@@ -170,7 +178,7 @@ export class HitlApprovalCardService {
 		expected?: CardBinding,
 	) {
 		validatePrincipal(p);
-		const candidate = PlanSchema.safeParse(await this.authority.resolvePlan(p, request, phase));
+		const candidate = CardPlanSchema.safeParse(await this.authority.resolvePlan(p, request, phase));
 		if (!candidate.success) throw fail('HITL_ACCESS_DENIED', 'Approval scope not authorized.', 403);
 		const plan = candidate.data;
 		if (
@@ -308,16 +316,67 @@ export class HitlApprovalCardService {
 			rendered: renderApprovalCard(b, plan.preview, token),
 		};
 	}
+	/** Only the authenticated assigned web recipient may load this card token. */
+	async prepareWebReview(p:Principal,id:string){
+		Id.parse(id);const row=await loadRow(this.db,p,id);
+		if(!row||row.status!=='queued'||row.binding_json.channel!=='web'||row.binding_json.recipientActorId!==p.actorId)throw fail('HITL_CARD_NOT_FOUND','Card unavailable.',404);
+		const b=row.binding_json,plan=await this.plan(p,requestFrom(b),'decide',b),now=await clock(this.db);
+		if(now<b.notBeforeMs||now>=b.expiresAtMs)throw fail('HITL_EXPIRED','Card is not active.',403);
+		const signer=await this.authority.resolveKey(p,b.keyId);
+		if(!validKey(signer)||signer.keyId!==b.keyId)throw fail('HITL_SIGNER_UNAVAILABLE','Card signer unavailable.',503);
+		return {cardId:id,approvalId:b.approvalId,approvalVersion:b.approvalVersion,previewKind:b.previewKind,expiresAtMs:b.expiresAtMs,rendered:renderApprovalCard(b,plan.preview,signApprovalCard(b,signer.secret))};
+	}
+	/** Dispatch signed provider delivery exactly once. Unknown/lost response must
+	 * be recovered by lookup; never resend without a verified idempotent gateway. */
+	async dispatchDelivery(p:Principal){
+		validatePrincipal(p);
+		const authority=this.authority.delivery;
+		if(!authority||!await this.authority.authorizeScheduler(p))throw fail('HITL_SCHEDULER_DENIED','Scoped delivery worker unavailable.',403);
+		const box=new PostgresNrj8nOutbox(this.db),[claim]=await box.claim(p.tenantId,1,120,HITL_APPROVAL_EVENT_TYPE);
+		if(!claim)return null;
+		try{
+			const payload=z.object({cardId:Id,channel:z.enum(HITL_CHANNELS)}).strict().parse(claim.payload),row=await loadRow(this.db,p,payload.cardId);
+			if(!row||row.binding_json.channel!==payload.channel)throw fail('HITL_CARD_NOT_FOUND','Card unavailable.',404);
+			const b=row.binding_json,key='f54-delivery:'+row.id;
+			const lookup=await authority.lookup(p,b,key);
+			if(lookup.state==='unknown')throw fail('HITL_DELIVERY_UNKNOWN','Provider delivery outcome unknown; no blind resend.',503);
+			let proof:CardDeliveryProof;
+			if(lookup.state==='found')proof=lookup.proof;
+			else{
+				if(row.status!=='queued'||await clock(this.db)>=b.expiresAtMs){
+					await this.coordinator.execute({...p,operation:'f54.delivery.suppress',idempotencyKey:key,request:{cardId:row.id,status:row.status}},async db=>{
+						if(!await new PostgresNrj8nOutbox(db).complete(p.tenantId,claim.id,claim.leaseId))throw fail('HITL_DELIVERY_LEASE_LOST','Delivery lease lost.');
+						await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F54',entityId:row.id,action:'delivery_suppressed',latencyMs:0});
+						return {id:row.id};
+					});
+					return {id:row.id,state:'suppressed' as const};
+				}
+				const delivery=await this.prepareDelivery(p,row.id);
+				proof=await authority.send(p,b,delivery);
+			}
+			const receipt=proof.receipt;
+			if(receipt.cardId!==row.id||receipt.deliveryKey!==key||receipt.channel!==b.channel||receipt.destinationRef!==b.destinationRef||!Ref.safeParse(receipt.providerMessageRef).success||!Time.safeParse(receipt.sentAtMs).success||receipt.sentAtMs<b.notBeforeMs||receipt.sentAtMs>=b.expiresAtMs||!Hex.safeParse(proof.body.keyId).success||!Hex.safeParse(proof.body.requestDigest).success||! /^[a-f0-9]{128}$/.test(proof.signature))throw fail('HITL_DELIVERY_INVALID','Signed provider delivery proof does not match card.');
+			await this.coordinator.execute({...p,operation:'f54.delivery.settle',idempotencyKey:key,request:{cardId:row.id,receiptDigest:hash(receipt)}},async db=>{
+				const evidenceTable=qualifyNrj8nTable(db,'nrj8n_f54_delivery_evidence');
+				const inserted=await db.query(`INSERT INTO ${evidenceTable}(tenant_id,card_id,receipt,proof) VALUES($1,$2,$3::jsonb,$4::jsonb) ON CONFLICT DO NOTHING RETURNING card_id`,[p.tenantId,row.id,canonicalNrj8nJson(receipt),canonicalNrj8nJson(proof)]);
+				if(inserted.rowCount!==1){const prior=(await db.query<{receipt:CardDeliveryReceipt}>(`SELECT receipt FROM ${evidenceTable} WHERE tenant_id=$1 AND card_id=$2`,[p.tenantId,row.id])).rows[0];if(!prior||hash(prior.receipt)!==hash(receipt))throw fail('HITL_DELIVERY_INVALID','Provider delivery receipt changed.');}
+				if(!await new PostgresNrj8nOutbox(db).complete(p.tenantId,claim.id,claim.leaseId))throw fail('HITL_DELIVERY_LEASE_LOST','Delivery lease lost.');
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F54',entityId:row.id,action:'delivery_verified',latencyMs:0});
+				return {id:row.id};
+			});
+			return {id:row.id,state:'delivered' as const,providerMessageRef:receipt.providerMessageRef};
+		}catch(e){await box.retry(p.tenantId,claim.id,claim.leaseId,Math.min(300,2**Math.min(claim.attempts,8)));throw e;}
+	}
 	/** Host must verify the provider webhook signature and map its identity to
 	 * this authenticated principal/channel before calling. No caller roles. */
-	async update(p: Principal, channel: CardChannel, idempotencyKey: string, raw: unknown) {
+	async update(p: Principal, channel: CardChannel, idempotencyKey: string, raw: unknown, expectedApprovalId?:string) {
 		validatePrincipal(p);
 		const input = UpdateHitlApprovalCardSchema.parse(raw),
 			id = Id.parse(input.token.slice(0, 36));
 		const row = await loadRow(this.db, p, id);
 		if (!row) throw fail('HITL_CARD_NOT_FOUND', 'Card unavailable.', 404);
 		const b = row.binding_json;
-		if (b.recipientActorId !== p.actorId || b.channel !== channel)
+		if (b.recipientActorId !== p.actorId || b.channel !== channel || (expectedApprovalId!==undefined&&b.approvalId!==expectedApprovalId))
 			throw fail('HITL_TOKEN_INVALID', 'Approval token is not authorized.', 403);
 		const signer = await this.authority.resolveKey(p, b.keyId);
 		if (!validKey(signer) || signer.keyId !== b.keyId)

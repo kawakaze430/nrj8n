@@ -43,7 +43,7 @@ jobs:
       - name: Build with the locked workspace
         uses: ./.github/actions/setup-nodejs
       - name: Verify real migrated host PostgreSQL API and scoped access
-        run: pnpm --filter n8n test:postgres:integration:tc test/integration/nrj8n-foundation.api.test.ts test/integration/nrj8n-f54.test.ts --maxWorkers=1
+        run: pnpm --filter n8n test:postgres:integration:tc test/integration/nrj8n-foundation.api.test.ts test/integration/nrj8n-f54.test.ts test/integration/nrj8n-f54-api.test.ts --maxWorkers=1
 
   required-checks:
     name: Required standalone verification
