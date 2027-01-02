@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	EdgeWebhookResponderService,
+	verifySignedWebhook,
+	edgeEventId,
+	sealEdgePayload,
+	openEdgePayload,
+	envelopeDigest,
+	verifyRegionalReceipt,
+	type EdgeIngressAuthority,
+	type RegionalJetStreamGateway,
+	type EdgeEndpointProfile,
+	type EdgeIngressRequest,
+	type EdgeEncryptionKey,
+	type EdgeBinding,
+	type EdgeEnvelope,
+	type RegionalPublishReceipt,
+} from './prod-batch-15/features/r03-f75-edge-webhook-responder';
