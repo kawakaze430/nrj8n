@@ -77,7 +77,7 @@ export class NativeF05BridgeService{
 	async revisionMetadataBridge(raw:unknown){
 		const {principal:p,scope:s,revisionDigest}=F05BridgeReadSchema.parse(raw);
 		const actual=await this.revisionRead({principal:p,scope:s,revisionDigest});
-		return this.signed('f05-canonical-revision-metadata-v1',{...binding(p,s),requestDigest:digest({revisionDigest}),revisionId:actual.revisionId,revisionDigest:actual.revisionDigest,contentDigest:actual.manifest.contentDigest});
+		return this.signed('f05-canonical-revision-metadata-v1',{...binding(p,s),requestDigest:digest({revisionDigest}),expiresAtMs:Date.now()+60000,revisionId:actual.revisionId,revisionDigest:actual.revisionDigest,contentDigest:actual.manifest.contentDigest});
 	}
 	async promotionStatusBridge(raw:unknown){
 		const {principal:p,scope:s,request:i}=F05BridgeStatusSchema.parse(raw);await this.allow(p,s,'read');
@@ -85,7 +85,7 @@ export class NativeF05BridgeService{
 		const g=F05GovernanceSchema.parse(evidence.governance);
 		if(evidence.requestedBy!==p.actorId||g.operationRef!==i.operationRef||g.revisionDigest!==i.revisionDigest||evidence.revisionDigest!==i.revisionDigest||evidence.expectedActiveDigest!==i.expectedActiveDigest||evidence.environment!=='production'||g.action!==evidence.action||(g.shadow?.evidenceDigest??undefined)!==i.shadowEvidenceDigest||(evidence.status==='applied')!==(evidence.receiptDigest!==null))throw denied();
 		const env=await readGitOpsEnvironment(this.db,p,s.workflowId,'production',this.authorizer(s));
-		return this.signed('f05-canonical-promotion-status-v1',{...binding(p,s),requestDigest:digest(i),promotionId:evidence.id,operationRef:g.operationRef,revisionDigest:evidence.revisionDigest,expectedActiveDigest:evidence.expectedActiveDigest,environment:evidence.environment,action:evidence.action,status:evidence.status,receiptDigest:evidence.receiptDigest,currentActiveDigest:env.activeDigest,pendingPromotionId:env.pendingPromotionId,shadowEvidenceDigest:g.shadow?.evidenceDigest??null});
+		return this.signed('f05-canonical-promotion-status-v1',{...binding(p,s),requestDigest:digest(i),expiresAtMs:Date.now()+60000,promotionId:evidence.id,operationRef:g.operationRef,revisionDigest:evidence.revisionDigest,expectedActiveDigest:evidence.expectedActiveDigest,environment:evidence.environment,action:evidence.action,status:evidence.status,receiptDigest:evidence.receiptDigest,currentActiveDigest:env.activeDigest,pendingPromotionId:env.pendingPromotionId,shadowEvidenceDigest:g.shadow?.evidenceDigest??null});
 	}
 	async exportAuthorize(raw:unknown){
 		const i=F05BridgeExportSchema.parse(raw),p=i.principal,s=i.scope;await this.allow(p,s,'export');
