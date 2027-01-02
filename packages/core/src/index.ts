@@ -53,3 +53,13 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	AirgapK8sOperatorService,
+	buildAirgapManifests,
+	type AirgapAuthorizer,
+	type AirgapProfileProvider,
+	type AirgapObservationProvider,
+	type AirgapApprovedProfile,
+	type AirgapReceipt,
+} from './prod-batch-14/features/r03-f68-airgap-k8s-operator';

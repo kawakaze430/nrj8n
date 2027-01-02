@@ -348,8 +348,10 @@ jobs:
 
       # One package runs on this runner, so use every CPU. The CI default
       # (half the CPUs) is for jobs that run many suites at once.
+      # The native isolated-vm suite aborted under full runner concurrency on independently tested branches.
+      # Preserve the complete test selection, but cap concurrent workers while validating this runner issue.
       - name: Test Nodes
-        run: node packages/quality/testing/janitor/dist/cli.js test-run --full-task=test --scoped-task=test:changed --filter=n8n-nodes-base --summarize -- --maxWorkers=100%
+        run: node packages/quality/testing/janitor/dist/cli.js test-run --full-task=test --scoped-task=test:changed --filter=n8n-nodes-base --summarize -- --maxWorkers=2
 
       - name: Send Test Stats
         if: ${{ (github.repository == 'n8n-io/n8n') && (!cancelled()) }}
