@@ -1,10 +1,11 @@
 import Redis from 'ioredis';
+import nock from 'nock';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Container } from '@n8n/di';
 import { DataSource } from '@n8n/db';
 import { testDb } from '@n8n/backend-test-utils';
-import { beginOutboundQuota, installOutboundQuotaGovernor, settleQuota, withOutboundQuotaCredential } from '@n8n/backend-network';
+import { OutboundHttp, beginOutboundQuota, installOutboundQuotaGovernor, settleQuota, withOutboundQuotaCredential } from '@n8n/backend-network';
 import { RedisRuntimeQuotaGovernor, redisQuotaEpochKey, redisQuotaEpochValue } from 'n8n-core';
 
 const prefix='nrj8n:f58:';
@@ -32,15 +33,16 @@ describe('F58 real Redis distributed runtime quota',()=>{
 			const wrongPepper=new RedisRuntimeQuotaGovernor(config,randomBytes(32),async(script,keys,argv)=>await redis[0].eval(script,keys.length,...keys,...argv));
 			await expect(wrongPepper.begin({origin:shared.origin,authorization:'Bearer '+rawKey})).rejects.toThrow('epoch_mismatch');
 			const timestamps:number[]=[];
-			const workers=governors.map(async(g,index)=>{
-				const req=index%2===0?{origin:shared.origin,authorization:'Bearer '+rawKey}:{origin:shared.origin,basic:{username:rawKey,password:''}};
-				const permit=await g.begin(req);
-				if(!permit)throw Error('Permit required.');
-				timestamps.push(performance.now());
-				await sleep(4);
-				await permit.complete(200,null);
-			});
-			await Promise.all(workers);
+			let nextWorker=0;
+			const uninstallNative=installOutboundQuotaGovernor({matches:origin=>governors[0].matches(origin),begin:async request=>await governors[nextWorker++%governors.length].begin(request)});
+			try{
+				const mockUpstream=nock(shared.origin).get('/native-fixture').times(50).reply(200,()=>{timestamps.push(performance.now());return {ok:true};});
+				const client=Container.get(OutboundHttp).requests();
+				const results=await Promise.all(governors.map(async(_governor,index)=>await client.request({url:shared.origin+'/native-fixture',...(index%2===0?{headers:{Authorization:'Bearer '+rawKey}}:{auth:{username:rawKey,password:''}})})));
+				expect(results).toEqual(Array.from({length:50},()=>({ok:true})));
+				expect(mockUpstream.isDone()).toBe(true);
+				expect(nextWorker).toBe(50);
+			}finally{uninstallNative();}
 			timestamps.sort((a,b)=>a-b);
 			expect(timestamps).toHaveLength(50);
 			for(const time of timestamps)expect(timestamps.filter(t=>t>=time&&t<time+1000).length).toBeLessThanOrEqual(10);
@@ -88,6 +90,7 @@ describe('F58 real Redis distributed runtime quota',()=>{
 			await redis[0].del(key);
 			await expect(governors[0].begin({origin:shared.origin,authorization:'Bearer '+rawKey})).rejects.toThrow('epoch_mismatch');
 		}finally{
+			nock.cleanAll();
 			try{const keys=await redis[0].keys(prefix+'{'+namespace+'}:*');if(keys.length)await redis[0].del(...keys);}finally{for(const client of redis)client.disconnect();pepper.fill(0);}
 		}
 	},90000);
