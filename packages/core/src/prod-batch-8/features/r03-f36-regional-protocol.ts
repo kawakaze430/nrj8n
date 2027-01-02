@@ -11,8 +11,8 @@ export const geoDigest=(v:unknown)=>createHash('sha256').update(canonicalNrj8nJs
 const region=(v:unknown):v is RegionCode=>typeof v==='string'&&REGION_CODES.includes(v as RegionCode);
 const exact=(v:unknown,k:string)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===k;
 const safeInt=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
-export function validateRegionTopology(home:RegionCode,active:readonly RegionCode[]){
-	if(!region(home)||!Array.isArray(active)||active.length<1||active.length>REGION_CODES.length||active.some(r=>!region(r))||new Set(active).size!==active.length||!active.includes(home))throw new RegionalProtocolError('Invalid regional topology.');return [...active].sort();
+export function validateRegionTopology(home:RegionCode,active:readonly RegionCode[]):RegionCode[]{
+	if(!region(home)||!Array.isArray(active)||active.length<1||active.length>REGION_CODES.length||active.some(r=>!region(r))||new Set(active).size!==active.length||!active.includes(home))throw new RegionalProtocolError('Invalid regional topology.');return Array.from<RegionCode>(active).sort();
 }
 export function validateRegionalTopology(t:RegionalTopology){
 	if(!exact(t,'activeRegions,directoryId,endpoints,epoch,homeRegion,maxLagMs,metadataMultiwriter,policy,residencyRegions,tenantId,workspaceId')||![t.tenantId,t.workspaceId,t.directoryId].every(v=>typeof v==='string'&&ref.test(v))||!safeInt(t.epoch,1)||!safeInt(t.maxLagMs,0,300000)||!['crdt-lww','home-region-wins'].includes(t.policy)||typeof t.metadataMultiwriter!=='boolean')throw new RegionalProtocolError('Invalid exact regional topology.');
