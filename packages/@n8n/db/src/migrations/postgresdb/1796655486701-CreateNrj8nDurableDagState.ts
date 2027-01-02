@@ -26,6 +26,11 @@ export class CreateNrj8nDurableDagState1796655486701 implements ReversibleMigrat
 				jsonb_typeof(payload_json->'encryptedCheckpoint') = 'object' AND
 				jsonb_typeof(payload_json->'requestDigest') = 'string' AND
 				payload_json->>'requestDigest' ~ '^[0-9a-f]{64}$'),
+			CHECK (NOT(payload_json ? 'executionTarget') OR
+				(jsonb_typeof(payload_json->'executionTarget')='object' AND
+				 (payload_json->'executionTarget'->>'workflowId') ~ '^[A-Za-z0-9_.:/-]{1,160}$' AND
+				 (payload_json->'executionTarget'->>'revisionDigest') ~ '^[0-9a-f]{64}$' AND
+				 (payload_json->>'requestedBy') ~ '^[A-Za-z0-9_.:/-]{1,160}$') IS TRUE),
 			CHECK (status <> 'completed' OR
 				jsonb_array_length(payload_json->'completedNodes') =
 				jsonb_array_length(payload_json->'topologicalOrder'))
@@ -37,7 +42,7 @@ export class CreateNrj8nDurableDagState1796655486701 implements ReversibleMigrat
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF TG_OP = 'DELETE' THEN
-					IF OLD.status NOT IN ('completed', 'failed', 'cancelled') THEN
+					IF OLD.payload_json ? 'executionTarget' OR OLD.status NOT IN ('completed', 'failed', 'cancelled') THEN
 						RAISE EXCEPTION 'Active DAG execution cannot be deleted';
 					END IF;
 					RETURN OLD;
@@ -49,14 +54,31 @@ export class CreateNrj8nDurableDagState1796655486701 implements ReversibleMigrat
 					NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR
 					NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key OR
 					NEW.version <> OLD.version + 1 OR
-					(NEW.payload_json - ARRAY['completedNodes', 'encryptedCheckpoint', 'degradedFallbackUsed'])
+					(NEW.payload_json - ARRAY['completedNodes', 'encryptedCheckpoint', 'degradedFallbackUsed', 'canonicalRun'])
 						IS DISTINCT FROM
-					(OLD.payload_json - ARRAY['completedNodes', 'encryptedCheckpoint', 'degradedFallbackUsed']) THEN
+					(OLD.payload_json - ARRAY['completedNodes', 'encryptedCheckpoint', 'degradedFallbackUsed', 'canonicalRun']) THEN
 					RAISE EXCEPTION 'DAG execution identity or definition is immutable';
 				END IF;
 				IF NOT ((NEW.payload_json->'completedNodes') @> (OLD.payload_json->'completedNodes')) THEN
 					RAISE EXCEPTION 'DAG completion cannot move backwards';
 				END IF;
+				IF NEW.payload_json ? 'canonicalRun' THEN
+					IF NOT (NEW.payload_json ? 'executionTarget') OR
+						(jsonb_typeof(NEW.payload_json->'canonicalRun') = 'object' AND
+						 (NEW.payload_json->'canonicalRun'->>'runId') ~ '^[0-9a-f]{64}$' AND
+						 (NEW.payload_json->'canonicalRun'->>'planDigest') ~ '^[0-9a-f]{64}$' AND
+						 (NEW.payload_json->'canonicalRun'->>'tailHash') ~ '^[0-9a-f]{64}$' AND
+						 (NEW.payload_json->'canonicalRun'->>'sequence')::int >= 1 AND
+						 (NEW.payload_json->'canonicalRun'->>'status') IN ('running','paused_hitl','completed','failed')) IS NOT TRUE THEN
+						RAISE EXCEPTION 'Invalid canonical DAG projection';
+					END IF;
+				END IF;
+				IF OLD.payload_json ? 'canonicalRun' AND (
+					NOT (NEW.payload_json ? 'canonicalRun') OR
+					NEW.payload_json->'canonicalRun'->>'runId' IS DISTINCT FROM OLD.payload_json->'canonicalRun'->>'runId' OR
+					NEW.payload_json->'canonicalRun'->>'planDigest' IS DISTINCT FROM OLD.payload_json->'canonicalRun'->>'planDigest' OR
+					(NEW.payload_json->'canonicalRun'->>'sequence')::int <= (OLD.payload_json->'canonicalRun'->>'sequence')::int
+				) THEN RAISE EXCEPTION 'Canonical DAG projection cannot regress or change identity'; END IF;
 				RETURN NEW;
 			END;
 		$$`);

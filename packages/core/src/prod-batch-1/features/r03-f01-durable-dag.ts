@@ -35,10 +35,17 @@ export const DagNodeSchema = z.strictObject({
 	config: z.record(z.string(), z.unknown()).default({}),
 });
 
+export const DagExecutionTargetSchema = z.strictObject({
+	workflowId: z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),
+	revisionDigest: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type DagExecutionTarget = z.infer<typeof DagExecutionTargetSchema>;
+
 export const CreateDurableDagSchema = z.strictObject({
 	workflowName: z.string().min(1).max(200),
 	nodes: z.array(DagNodeSchema).min(1).max(250),
 	initialContext: z.record(z.string(), z.unknown()).default({}),
+	executionTarget: DagExecutionTargetSchema.optional(),
 });
 
 export const UpdateDurableDagSchema = z.strictObject({
@@ -48,8 +55,18 @@ export const UpdateDurableDagSchema = z.strictObject({
 	checkpointState: z.record(z.string(), z.unknown()).optional(),
 });
 
+export interface CanonicalDagProjection {
+	readonly runId: string;
+	readonly planDigest: string;
+	readonly sequence: number;
+	readonly tailHash: string;
+	readonly status: 'running' | 'paused_hitl' | 'completed' | 'failed';
+}
 export interface DurableDagPayload {
 	readonly workflowName: string;
+	readonly requestedBy?: string;
+	readonly executionTarget?: DagExecutionTarget;
+	readonly canonicalRun?: CanonicalDagProjection;
 	readonly topologicalOrder: readonly string[];
 	readonly dependencies: Readonly<Record<string, readonly string[]>>;
 	readonly encryptedDefinition: EncryptedBlob;
@@ -133,6 +150,13 @@ export function validateAndSortDag(nodes: ReadonlyArray<z.infer<typeof DagNodeSc
 	}
 
 	return order;
+}
+
+export function normalizeDagNodes(nodes: ReadonlyArray<z.infer<typeof DagNodeSchema>>) {
+	validateAndSortDag(nodes);
+	return [...nodes]
+		.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+		.map((node) => ({ ...node, dependsOn: [...node.dependsOn].sort() }));
 }
 
 type DagStatus = z.infer<typeof UpdateDurableDagSchema>['status'];
@@ -234,9 +258,7 @@ export class DurableDagWorkflowService {
 		) {
 			throw new DagValidationError('Tenant, actor and idempotency key are required.');
 		}
-		const nodes = [...input.nodes]
-			.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
-			.map((node) => ({ ...node, dependsOn: [...node.dependsOn].sort() }));
+		const nodes = normalizeDagNodes(input.nodes);
 		const definition = requireJson(nodes);
 		const checkpoint = requireJson(input.initialContext);
 		const requestDigest = createHmac(
@@ -249,6 +271,7 @@ export class DurableDagWorkflowService {
 					workflowName: input.workflowName,
 					definition,
 					checkpoint,
+					...(input.executionTarget ? { executionTarget: input.executionTarget } : {}),
 				}),
 			)
 			.digest('hex');
@@ -281,6 +304,8 @@ export class DurableDagWorkflowService {
 
 		const payload: DurableDagPayload = {
 			workflowName: input.workflowName,
+			requestedBy: principal.actorId,
+			...(input.executionTarget ? { executionTarget: input.executionTarget } : {}),
 			topologicalOrder,
 			dependencies,
 			encryptedDefinition,
@@ -294,6 +319,8 @@ export class DurableDagWorkflowService {
 		const auditChecksum = sha256Canonical({
 			tenantId: principal.tenantId,
 			idempotencyKey,
+			requestedBy: principal.actorId,
+			...(input.executionTarget ? { executionTarget: input.executionTarget } : {}),
 			workflowName: input.workflowName,
 			topologicalOrder,
 			requestDigest,
@@ -327,7 +354,9 @@ export class DurableDagWorkflowService {
 		});
 
 		const dispatch = this.poolDispatchFn;
-		if (!dispatch) return { record, deduplicated: false, degradedFallbackUsed: true };
+		// Canonical-target executions are dispatched only through the durable F41
+		// handoff; the legacy callback must never run a second execution.
+		if (input.executionTarget || !dispatch) return { record, deduplicated: false, degradedFallbackUsed: true };
 		const outcome = await this.circuitBreaker.execute(
 			async () => {
 				await dispatch(topologicalOrder, {
@@ -396,6 +425,7 @@ export class DurableDagWorkflowService {
 		const input = UpdateDurableDagSchema.parse(rawInput);
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return null;
+		if (existing.payload.executionTarget) throw new DagConflictError('CANONICAL_RUNTIME_OWNS_STATE', 'Canonical F41 runtime owns this execution state.');
 
 		const currentStatus = UpdateDurableDagSchema.shape.status.safeParse(existing.status);
 		if (!currentStatus.success || !VALID_TRANSITIONS[currentStatus.data].includes(input.status)) {
@@ -483,6 +513,7 @@ export class DurableDagWorkflowService {
 		const startMs = Date.now();
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing) return false;
+		if (existing.payload.executionTarget) throw new DagConflictError('CANONICAL_HISTORY_IMMUTABLE', 'Preserve canonical execution history.');
 		if (!['completed', 'failed', 'cancelled'].includes(existing.status)) {
 			throw new DagConflictError(
 				'WORKFLOW_ACTIVE',
