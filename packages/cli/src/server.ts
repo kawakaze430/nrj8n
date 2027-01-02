@@ -180,6 +180,7 @@ export class Server extends AbstractServer {
 		if (this.dbConnection.options.type === 'postgres') {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
+			await import('@/controllers/nrj8n-crdt.controller.js');
 		}
 
 		if (this.globalConfig.diagnostics.enabled) {

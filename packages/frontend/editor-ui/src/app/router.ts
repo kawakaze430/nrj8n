@@ -1118,6 +1118,15 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/crdt-collaboration',
+		name: 'Nrj8nCrdtCollaboration',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nCrdtView.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'NRJ8N workflow multiplayer layout collaboration',
+		},
+	},
+	{
 		path: '/prod-control-plane/batch-5',
 		name: 'ProdBatch5ControlPlane',
 		component: async () =>
