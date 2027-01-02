@@ -53,3 +53,17 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	SsoScimAuditService,
+	SsoScimAuditError,
+	type SsoScimAuthority,
+	type VerifiedNativeScimSnapshot,
+} from './prod-batch-6/features/r03-f27-sso-scim-audit';
+export {
+	signScimSyncReceipt,
+	verifyScimSyncReceipt,
+	verifyAuditChainIntegrity,
+	mapScimGroupsToRebacTuples,
+	type ScimSyncReceipt,
+} from './prod-batch-6/features/r03-f27-scim-protocol';
