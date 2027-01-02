@@ -38,7 +38,7 @@ export class CreateNrj8nGitOpsRevisions1796655486705 implements ReversibleMigrat
 			id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,environment TEXT NOT NULL CHECK(environment IN('staging','production')),
 			action TEXT NOT NULL CHECK(action IN('promote','rollback')),revision_id TEXT NOT NULL,revision_digest TEXT NOT NULL,
 			expected_active_digest TEXT,requested_by TEXT NOT NULL,policy_digest CHAR(64) NOT NULL CHECK(policy_digest~'^[a-f0-9]{64}$'),
-			status TEXT NOT NULL CHECK(status IN('queued','applied')),receipt_digest CHAR(64) CHECK(receipt_digest~'^[a-f0-9]{64}$'),
+			governance_json JSONB CHECK(governance_json IS NULL OR jsonb_typeof(governance_json)='object'),status TEXT NOT NULL CHECK(status IN('queued','applied')),receipt_digest CHAR(64) CHECK(receipt_digest~'^[a-f0-9]{64}$'),
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),applied_at TIMESTAMPTZ,
 			UNIQUE(tenant_id,workflow_id,environment,id),
 			FOREIGN KEY(tenant_id,revision_id,workflow_id,revision_digest) REFERENCES ${revisions}(tenant_id,id,workflow_id,revision_digest) ON DELETE RESTRICT,

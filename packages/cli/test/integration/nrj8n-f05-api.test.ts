@@ -1,0 +1,51 @@
+import {createTeamProject,createWorkflow,testDb} from '@n8n/backend-test-utils';
+import {DataSource} from '@n8n/db';
+import {Container} from '@n8n/di';
+import {publicKeyId,GITOPS_GENESIS} from 'n8n-core';
+import {generateKeyPairSync,createHash,sign} from 'node:crypto';
+import {vi} from 'vitest';
+import {createMember,createOwner} from './shared/db/users';
+import {setupTestServer} from './shared/utils';
+const server=setupTestServer({endpointGroups:['nrj8n-foundation'],enabledFeatures:['feat:advancedPermissions','feat:projectRole:admin'],quotas:{'quota:maxTeamProjects':-1}});
+const envs=['NRJ8N_F05_AUTHORITY','F05_TEST_REVISION_KEY','F05_TEST_BRIDGE_KEY','F05_TEST_ENCRYPTION_KEY','F05_TEST_BRIDGE_TOKEN','F05_TEST_POLICY_TOKEN'] as const,original=new Map(envs.map(k=>[k,process.env[k]]));
+function canonical(v:unknown):string{if(v===null||typeof v!=='object')return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';const r=v as Record<string,unknown>;return '{'+Object.keys(r).sort().map(k=>JSON.stringify(k)+':'+canonical(r[k])).join(',')+'}';}
+const digest=(v:unknown)=>createHash('sha256').update(canonical(v)).digest('hex');
+beforeEach(async()=>{for(const k of envs)delete process.env[k];await testDb.truncate(['WorkflowEntity','User','Project']);});
+afterEach(()=>{vi.restoreAllMocks();for(const key of envs){const value=original.get(key);if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+describe('F05 actual authenticated host API and raw F53 canonical bridge wire',()=>{
+	test('rejects unrelated workflows and forged bridge token, creates signed local revision, streams staging intent without direct production activation',async()=>{
+		await createOwner();const [member,stranger]=await Promise.all([createMember(),createMember()]),project=await createTeamProject(undefined,member),other=await createTeamProject(undefined,stranger),workflow=await createWorkflow({},project),otherWorkflow=await createWorkflow({},other),root='/api/v2/nrj8n/gitops-workflow-versioning/',path=root+project.id+'/'+workflow.id,agent=server.authAgentFor(member,{noRest:true}),definition={id:workflow.id,name:'private definition',nodes:[{id:'a',name:'Start',type:'n8n-nodes-base.manualTrigger',parameters:{}}],connections:{}},input={workflowId:workflow.id,branch:'main',semver:'1.0.0',parentDigest:GITOPS_GENESIS,workflowDefinition:definition};
+		expect((await server.restlessAgent.post(path+'/revisions').set('Idempotency-Key','one').send(input)).status).toBe(401);
+		expect((await server.authAgentFor(stranger,{noRest:true}).get(path)).status).toBe(403);
+		expect((await agent.get(path).set('x-actor-id','spoof')).status).toBe(403);
+		expect((await agent.get(root+project.id+'/'+otherWorkflow.id)).status).toBe(404);
+		expect((await agent.post(path+'/revisions').send(input)).status).toBe(400);
+		expect((await agent.post(path+'/revisions').set('Idempotency-Key','one').send(input)).status).toBe(503);
+		if(Container.get(DataSource).options.type!=='postgres')return;
+		const revision=generateKeyPairSync('ed25519'),bridge=generateKeyPairSync('ed25519'),policy=generateKeyPairSync('ed25519'),deploy=generateKeyPairSync('ed25519');
+		const publicRecord=(k:typeof revision.publicKey)=>({keyId:publicKeyId(k),pem:k.export({format:'pem',type:'spki'}).toString(),expiresAtMs:Date.now()+3600000});
+		const profile={repository:'team/workflows',artifactPath:'workflows/flow.yaml',requesterProviderId:1,allowedReviewerIds:[2,3],minimumApprovals:2,requiredChecks:[{name:'NRJ8N Ephemeral Workflow Preview',appId:10}]};
+		process.env.F05_TEST_REVISION_KEY=revision.privateKey.export({format:'pem',type:'pkcs8'}).toString();process.env.F05_TEST_BRIDGE_KEY=bridge.privateKey.export({format:'pem',type:'pkcs8'}).toString();process.env.F05_TEST_ENCRYPTION_KEY='ab'.repeat(32);process.env.F05_TEST_BRIDGE_TOKEN='bridge-test-token-'.repeat(3);process.env.F05_TEST_POLICY_TOKEN='policy-fixture-token';
+		process.env.NRJ8N_F05_AUTHORITY=JSON.stringify({revisionPrivateKeyEnv:'F05_TEST_REVISION_KEY',bridgePrivateKeyEnv:'F05_TEST_BRIDGE_KEY',encryptionKeyEnv:'F05_TEST_ENCRYPTION_KEY',revisionKeys:[publicRecord(revision.publicKey)],policy:{base:'https://policy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(policy.publicKey)]},deploy:{base:'https://deploy.example.test',tokenEnv:'F05_TEST_POLICY_TOKEN',keys:[publicRecord(deploy.publicKey)]},bindings:[{tenantId:project.id,workspaceId:project.id,workflowId:workflow.id,bridgeTokenEnv:'F05_TEST_BRIDGE_TOKEN',profile,grants:[{actorId:member.id,actions:['create','read','export','import','promote','rollback','review'],environments:['staging','production']}]}]});
+		vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
+			const u=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url);expect(u.origin).toBe('https://policy.example.test');expect(init?.redirect).toBe('error');if(typeof init?.body!=='string')throw Error('Expected policy JSON request.');
+			const req=JSON.parse(init.body) as {principal:unknown;scope:unknown;request:{contentDigest:string}},purpose=u.pathname.slice(1);let result:unknown;
+			if(purpose==='workflow/verify')result={contentDigest:req.request.contentDigest,checks:[{name:'schema',passed:true,artifactDigest:'a'.repeat(64)},{name:'lint',passed:true,artifactDigest:'b'.repeat(64)},{name:'security',passed:true,artifactDigest:'c'.repeat(64)}]};
+			else if(purpose==='workflow/export-authorize')result={allowed:true};
+			else throw Error('Unexpected native policy request '+purpose);
+			const body={service:'policy',principal:req.principal,scope:req.scope,purpose,requestDigest:digest(req.request),keyId:publicKeyId(policy.publicKey),expiresAtMs:Date.now()+60000,result};
+			const signature=sign(null,Buffer.from(canonical(['nrj8n-f05-native-v1',body])),policy.privateKey).toString('hex');return await Promise.resolve(new Response(JSON.stringify({body,signature})));
+		});
+		const made=await agent.post(path+'/revisions').set('Idempotency-Key','one').send(input);expect(made.status,JSON.stringify(made.body)).toBe(200);
+		const v=made.body.data.result as {revisionId:string;revisionDigest:string};const meta=await agent.get(path+'/revisions/'+v.revisionDigest);expect(meta.status).toBe(200);expect(meta.body.data.revisionDigest).toBe(v.revisionDigest);expect(meta.body.data).not.toHaveProperty('definition');
+		const request={principal:{tenantId:project.id,actorId:member.id},scope:{workspaceId:project.id,workflowId:workflow.id},revisionDigest:v.revisionDigest},bridgePath=root+'bridge/revision/read';
+		expect((await server.restlessAgent.post(bridgePath).send(request)).status).toBe(403);
+		expect((await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+('wrong'.repeat(10))).send(request)).status).toBe(403);
+		const response=await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send(request);expect(response.status,JSON.stringify(response.body)).toBe(200);expect(response.body.definition).toEqual(definition);expect(response.body).not.toHaveProperty('data');
+		const exportResponse=await server.restlessAgent.post(root+'bridge/export/authorize').set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send({...request,repository:profile.repository,artifactPath:profile.artifactPath,contentDigest:response.body.manifest.contentDigest});expect(exportResponse.status).toBe(200);expect(exportResponse.body.body.allowed).toBe(true);
+		expect((await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','bypass').send({action:'promote',targetEnvironment:'production',expectedActiveDigest:null})).status).toBe(400);
+		const staged=await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest:null});expect(staged.status).toBe(200);
+		const promotionId=staged.body.data.result.promotionId as string,progress=await agent.get(path+'/promotions/'+promotionId);expect(progress.body.data.status).toBe('queued');
+		const stream=await agent.get(path+'/promotions/'+promotionId+'/events').set('Accept','text/event-stream');expect(stream.status).toBe(200);expect(stream.text).toContain('event: gitops-promotion');
+	},60000);
+});

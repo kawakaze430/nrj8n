@@ -57,3 +57,7 @@ export {
 } from './prod-batch-1/features/r03-f05-gitops-versioning';
 export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
 export { GITOPS_GENESIS, publicKeyId } from './prod-batch-1/features/r03-f05-manifest';
+
+export * from './prod-batch-1/features/r03-f05-native-bridge';
+export * from './prod-batch-1/features/r03-f05-configured-authority';
+export { verifyGitOpsManifest } from './prod-batch-1/features/r03-f05-manifest';
