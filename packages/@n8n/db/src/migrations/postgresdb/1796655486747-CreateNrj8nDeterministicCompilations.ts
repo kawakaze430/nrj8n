@@ -1,8 +1,8 @@
-import type { MigrationContext,ReversibleMigration } from '../migration-types';
+import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nDeterministicCompilations1796655486747 implements ReversibleMigration {
-	async up({escape,runQuery}:MigrationContext){
-		const t=escape.tableName('nrj8n_deterministic_compilations_f47');
+	async up({ escape, runQuery }: MigrationContext) {
+		const t = escape.tableName('nrj8n_deterministic_compilations_f47');
 		await runQuery(`CREATE TABLE ${t}(
 			id UUID PRIMARY KEY,tenant_id TEXT NOT NULL,workflow_id TEXT NOT NULL,node_id TEXT NOT NULL,source_revision TEXT NOT NULL,
 			snapshot_digest CHAR(64) NOT NULL CHECK(snapshot_digest~'^[a-f0-9]{64}$'),
@@ -17,7 +17,7 @@ export class CreateNrj8nDeterministicCompilations1796655486747 implements Revers
 				(status='rolled-back' AND swap_receipt IS NOT NULL AND rollback_receipt IS NOT NULL)),
 			CHECK(status='candidate' OR (metrics_json->>'eligible'='true' AND (metrics_json->>'parityBps')::int>=9900 AND (metrics_json->>'costReductionBps')::int>=7000) IS TRUE)
 		)`);
-		const guard=escape.functionName('nrj8n_f47_compiler_guard');
+		const guard = escape.functionName('nrj8n_f47_compiler_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.status='rolled-back' THEN RAISE EXCEPTION 'Compiler evidence is immutable'; END IF;
 			IF ROW(NEW.id,NEW.tenant_id,NEW.workflow_id,NEW.node_id,NEW.source_revision,NEW.snapshot_digest,NEW.rule_json,NEW.rule_digest,NEW.metrics_json) IS DISTINCT FROM
@@ -27,11 +27,17 @@ export class CreateNrj8nDeterministicCompilations1796655486747 implements Revers
 				THEN RAISE EXCEPTION 'Invalid compilation transition'; END IF;
 			RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f47_compiler_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f47_compiler_immutable')} BEFORE UPDATE OR DELETE ON ${t} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const t=escape.tableName('nrj8n_deterministic_compilations_f47'),r=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`);
-		if(!Object.is(r[0]?.has_data,false))throw new Error('Compiler rollback blocked: preserve parity and swap evidence.');
+	async down({ escape, runQuery }: MigrationContext) {
+		const t = escape.tableName('nrj8n_deterministic_compilations_f47'),
+			r = await runQuery<Array<{ has_data: boolean }>>(
+				`SELECT EXISTS(SELECT 1 FROM ${t}) AS has_data`,
+			);
+		if (!Object.is(r[0]?.has_data, false))
+			throw new Error('Compiler rollback blocked: preserve parity and swap evidence.');
 		await runQuery(`DROP TABLE ${t}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f47_compiler_guard')}()`);
 	}
