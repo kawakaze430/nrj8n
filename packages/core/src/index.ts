@@ -53,3 +53,21 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	PortfolioBusService,
+	PortfolioBusError,
+	type PortfolioBusAuthority,
+} from './prod-batch-10/features/r03-f50-cloudevents-bus';
+export {
+	signPortfolioWebhook,
+	verifyPortfolioWebhook,
+	portfolioDigest,
+	portfolioIdentity,
+	portfolioSubject,
+	signJetStreamReceipt,
+	verifyJetStreamReceipt,
+	buildJetStreamPublish,
+	type PortfolioCloudEvent,
+	type JetStreamReceipt,
+} from './prod-batch-10/features/r03-f50-portfolio-protocol';
