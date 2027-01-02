@@ -10,9 +10,7 @@ import {
 } from '../packages/core/dist/prod-batch-7/features/r03-f33-icu.js';
 const [source, revision, out] = process.argv.slice(2);
 if (!source || !out || !/^([a-f0-9]{40}|[a-f0-9]{64})$/.test(revision ?? ''))
-	throw Error(
-		'Usage: node scripts/nrj8n-icu-extract.mjs SOURCE BASE_REVISION OUTPUT_DIR',
-	);
+	throw Error('Usage: node scripts/nrj8n-icu-extract.mjs SOURCE BASE_REVISION OUTPUT_DIR');
 const bytes = readFileSync(source),
 	native = JSON.parse(bytes.toString('utf8'));
 if (!native || typeof native !== 'object' || Array.isArray(native))

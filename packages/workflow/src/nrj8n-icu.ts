@@ -339,7 +339,13 @@ function checkSimpleIcuNode(n: unknown[], kind: string, inPlural: boolean): bool
 	}
 	return false;
 }
-function checkIcuOptions(options: unknown[], kind: string, depth: number, inPlural: boolean, count: {value:number}) {
+function checkIcuOptions(
+	options: unknown[],
+	kind: string,
+	depth: number,
+	inPlural: boolean,
+	count: { value: number },
+) {
 	const seen = new Set<string>();
 	for (const opt of options) {
 		if (
@@ -357,7 +363,13 @@ function checkIcuOptions(options: unknown[], kind: string, depth: number, inPlur
 	}
 	if (!seen.has('other')) throw Error('Missing compiled ICU fallback.');
 }
-function checkIcuChoice(n: unknown[], kind: string, depth: number, inPlural: boolean, count: {value:number}) {
+function checkIcuChoice(
+	n: unknown[],
+	kind: string,
+	depth: number,
+	inPlural: boolean,
+	count: { value: number },
+) {
 	if (
 		!['select', 'plural', 'selectordinal'].includes(kind) ||
 		n.length !== 4 ||
