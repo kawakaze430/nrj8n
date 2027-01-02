@@ -280,6 +280,7 @@ onBeforeUnmount(() => {
 				</p>
 			</div>
 			<div class="header-actions">
+				<RouterLink :to="{ name: 'Nrj8nInteractiveCards' }">Interactive approval cards</RouterLink>
 				<button
 					type="button"
 					class="btn btn-secondary"

@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -53,3 +54,29 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	HitlApprovalCardService,
+	HitlApprovalCardError,
+	CreateHitlApprovalCardSchema,
+	UpdateHitlApprovalCardSchema,
+	type CardDecisionReceipt,
+	type CardDeliveryProof,
+	type HitlCardAuthority,
+	type CardPlan,
+} from './prod-batch-11/features/r03-f54-hitl-approval-cards';
+export {
+	signApprovalCard,
+	verifyApprovalCard,
+	previewDigest,
+	renderApprovalCard,
+	type CardBinding,
+	type CardAction,
+} from './prod-batch-11/features/r03-f54-card-protocol';
+
+export {
+	ConfiguredHitlCardAuthority,
+	HitlCardCallbackSchema,
+	type CanonicalCardPort,
+	type CardAccess,
+} from './prod-batch-11/features/r03-f54-configured-authority';
