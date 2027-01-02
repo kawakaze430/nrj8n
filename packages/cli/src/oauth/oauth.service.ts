@@ -13,13 +13,13 @@ import {
 } from '@n8n/backend-services';
 import { OAuthJweServiceProxy } from '@n8n/backend-services/auth';
 import { GlobalConfig, SsrfProtectionConfig } from '@n8n/config';
-import type { AuthenticatedRequest, CredentialsEntity, ICredentialsDb } from '@n8n/db';
-import { CredentialsRepository } from '@n8n/db';
+import type { AuthenticatedRequest, ICredentialsDb, EntityManager } from '@n8n/db';
+import { CredentialsRepository, CredentialsEntity } from '@n8n/db';
 import { Service } from '@n8n/di';
 import { isRecord } from '@n8n/utils/is-record';
 import Csrf from 'csrf';
 import type { Request, Response } from 'express';
-import { Credentials, Cipher } from 'n8n-core';
+import { Credentials, Cipher, type OAuthCircuitOutcome } from 'n8n-core';
 import type { ICredentialDataDecryptedObject, IWorkflowExecuteAdditionalData } from 'n8n-workflow';
 import { jsonParse, MANAGED_VERSION_KEY } from 'n8n-workflow';
 
@@ -143,6 +143,57 @@ export interface OAuth2CredentialRefreshResult {
 	expiresInSeconds?: number;
 }
 
+export interface OAuth2BrokerContext {
+	userId: string;
+	authorize: () => Promise<boolean>;
+	/** Recheck the admitted exact endpoint at the real transport boundary. */
+	authorizeEndpoint?: (endpoint: string) => Promise<boolean>;
+	onExchangeResult?: (outcome: OAuthCircuitOutcome) => Promise<void>;
+	/** Internal transport marker after endpoint and SSRF authorization. */
+	onTransportAuthorized?: () => void;
+	/** Metadata-only receipt, written in the exact native token transaction. */
+	persistReceipt?: (
+		manager: EntityManager,
+		expiresAt: number | null,
+		mode: 'stored' | 'observed',
+	) => Promise<void>;
+}
+
+class OAuthBrokerEndpointDenied extends Error {
+	constructor() {
+		super('OAuth broker endpoint or lease unavailable.');
+	}
+}
+
+/** Distinguish provider outage from credential-specific rejection. The native
+ * client preserves HTTP status for OAuth errors, so a 429 cannot be mistaken
+ * for a credential error simply because the response included an OAuth body. */
+export function classifyOAuthBrokerOutcome(error: unknown): OAuthCircuitOutcome {
+	if (error instanceof OAuthBrokerEndpointDenied) return 'neutral';
+	const value: Record<string, unknown> = isRecord(error) ? error : {};
+	const response: Record<string, unknown> = isRecord(value.response) ? value.response : {};
+	const status = typeof value.status === 'number' ? value.status : response.status;
+	if (typeof status === 'number' && (status === 429 || status >= 500)) return 'target-failure';
+	if (error instanceof OAuth2AuthError) {
+		const body: unknown = error.body;
+		const code = isRecord(body) ? body.error : undefined;
+		if (
+			typeof code === 'string' &&
+			[
+				'invalid_grant',
+				'invalid_client',
+				'invalid_scope',
+				'invalid_request',
+				'unauthorized_client',
+				'unsupported_grant_type',
+			].includes(code)
+		)
+			return 'neutral';
+	}
+	if (typeof status === 'number' && status >= 400 && status < 500) return 'neutral';
+	return 'target-failure';
+}
+
 export interface OAuth2CredentialTokenRevision {
 	accessToken?: string;
 	expiresAt?: number;
@@ -212,6 +263,8 @@ export class InvalidOAuthUrlError extends BadRequestError {
 @Service()
 export class OauthService {
 	private readonly oauth2Refreshes = new SingleFlightLease<OAuth2CredentialRefreshResult | null>();
+	private readonly oauth2BrokerRefreshes =
+		new SingleFlightLease<OAuth2CredentialRefreshResult | null>();
 
 	constructor(
 		protected readonly logger: Logger,
@@ -494,6 +547,8 @@ export class OauthService {
 		credential: ICredentialsDb,
 		toUpdate: ICredentialDataDecryptedObject,
 		toDelete: string[] = [],
+		strictCompare = false,
+		persistReceipt?: (manager: EntityManager) => Promise<void>,
 	) {
 		const identifier = extractAccountIdentifierFromData(toUpdate);
 		if (identifier) {
@@ -512,7 +567,31 @@ export class OauthService {
 			...(toUpdate.oauthTokenData !== undefined && { pendingAuthorizationExpiresAt: null }),
 			updatedAt: new Date(),
 		};
-		await this.credentialsRepository.update(credential.id, update);
+		if (strictCompare) {
+			if (typeof credential.data !== 'string' || credential.data.length === 0)
+				throw new OperationalError('Credential ciphertext unavailable.');
+			const where = {
+				id: credential.id,
+				data: credential.data,
+				type: credential.type,
+				usageScope: 'project' as const,
+				isResolvable: false,
+			};
+			if (persistReceipt) {
+				await this.credentialsRepository.runInTransaction({}, async (manager) => {
+					const result = await manager.update(CredentialsEntity, where, update);
+					if (result.affected !== 1)
+						throw new OperationalError('Credential changed during broker refresh.');
+					await persistReceipt(manager);
+				});
+			} else {
+				const result = await this.credentialsRepository.update(where, update);
+				if (result.affected !== 1)
+					throw new OperationalError('Credential changed during broker refresh.');
+			}
+		} else {
+			await this.credentialsRepository.update(credential.id, update);
+		}
 	}
 
 	/** Get a credential without user check */
@@ -889,7 +968,32 @@ export class OauthService {
 		return oauthTokenData.resource ?? oauthCredentials.resource ?? oauthCredentials.resourceUrl;
 	}
 
-	private createOAuth2ClientForRefresh(oauthCredentials: OAuth2CredentialData, resource?: string) {
+	/** Broker-managed token exchanges cannot forward credentials through redirects. */
+	private refreshNetworkBridge(broker?: OAuth2BrokerContext): ClientOAuth2Options['ssrfBridge'] {
+		const bridge = this.getSsrfBridge();
+		if (!broker) return bridge;
+		if (bridge === undefined) throw new AuthError('OAuth broker network policy unavailable.');
+		return {
+			validateUrl: async (url) => {
+				if (broker.authorizeEndpoint && !(await broker.authorizeEndpoint(new URL(url).href)))
+					throw new OAuthBrokerEndpointDenied();
+				const result = await bridge.validateUrl(url);
+				if (!result.ok) throw new OAuthBrokerEndpointDenied();
+				broker.onTransportAuthorized?.();
+				return result;
+			},
+			validateRedirectSync: () => {
+				throw new BadRequestError('OAuth broker token redirects denied.');
+			},
+			createSecureLookup: () => bridge.createSecureLookup(),
+		};
+	}
+
+	private createOAuth2ClientForRefresh(
+		oauthCredentials: OAuth2CredentialData,
+		resource?: string,
+		broker?: OAuth2BrokerContext,
+	) {
 		if (!oauthCredentials.clientId || !oauthCredentials.accessTokenUrl) {
 			throw new UserError(
 				'This credential is missing its OAuth client details. Reconnect it to continue.',
@@ -909,7 +1013,8 @@ export class OauthService {
 			...(resource ? { resource } : {}),
 			ignoreSSLIssues: oauthCredentials.ignoreSSLIssues,
 			authentication: oauthCredentials.authentication ?? 'header',
-			ssrfBridge: this.getSsrfBridge(),
+			ssrfBridge: this.refreshNetworkBridge(broker),
+			...(broker ? { requireAccessToken: true } : {}),
 		});
 	}
 
@@ -967,11 +1072,72 @@ export class OauthService {
 	 * Refresh the OAuth2 token stored on a credential by ID. Save the new token data.
 	 * Return the auth headers and expiry time for outbound requests.
 	 */
+	private async requireBrokerAccess(broker?: OAuth2BrokerContext, signal?: AbortSignal) {
+		if (!broker) return;
+		if (
+			signal?.aborted === true ||
+			this.getSsrfBridge() === undefined ||
+			!Object.is(await broker.authorize(), true)
+		) {
+			throw new AuthError('OAuth broker authorization unavailable.');
+		}
+	}
+
+	private requireBrokerEndpoint(
+		broker: OAuth2BrokerContext | undefined,
+		credentials: OAuth2CredentialData,
+	) {
+		if (!broker) return;
+		const endpoint = new URL(credentials.accessTokenUrl ?? '');
+		if (
+			endpoint.protocol !== 'https:' ||
+			endpoint.username.length > 0 ||
+			endpoint.password.length > 0 ||
+			endpoint.hash ||
+			credentials.ignoreSSLIssues === true
+		) {
+			throw new BadRequestError('Broker token exchange requires verified HTTPS.');
+		}
+	}
+
+	/** The broker resolves only the actual native credential's HTTPS token URL,
+	 * after its project/actor authorization. No caller-supplied endpoint. */
+	async resolveNativeOAuthBrokerEndpoint(credentialId: string, projectId: string, userId: string) {
+		const credential = await this.credentialsRepository.findOne({
+			where: { id: credentialId, usageScope: 'project', isResolvable: false },
+			relations: { shared: true },
+		});
+		if (!credential || !this.credentialIsAccessibleToProject(credential, projectId)) return null;
+		const data = await this.getOAuthCredentials<OAuth2CredentialData>(credential, userId);
+		if (!data.oauthTokenData || !data.accessTokenUrl || data.ignoreSSLIssues === true) return null;
+		try {
+			const url = new URL(data.accessTokenUrl);
+			if (url.protocol !== 'https:' || url.username || url.password || url.hash) return null;
+			return url.href;
+		} catch {
+			return null;
+		}
+	}
+
+	private async notifyOAuthBrokerResult(
+		broker: OAuth2BrokerContext | undefined,
+		outcome: OAuthCircuitOutcome,
+	) {
+		try {
+			await broker?.onExchangeResult?.(outcome);
+		} catch {
+			// A provider exchange may already have rotated the token. A health
+			// evidence outage must never cause the native token write to be skipped.
+		}
+	}
+
 	async refreshOAuth2CredentialById(
 		credentialId: string,
 		projectId: string,
 		knownTokenRevision?: OAuth2CredentialTokenRevision,
+		broker?: OAuth2BrokerContext,
 	): Promise<OAuth2CredentialRefreshResult | null> {
+		await this.requireBrokerAccess(broker);
 		const credential = await this.credentialsRepository.findOne({
 			where: { id: credentialId, usageScope: 'project' },
 			relations: { shared: true },
@@ -980,12 +1146,17 @@ export class OauthService {
 
 		if (!this.credentialIsAccessibleToProject(credential, projectId)) return null;
 
-		const oauthCredentials = await this.getOAuthCredentials<OAuth2CredentialData>(credential);
+		const oauthCredentials = broker
+			? await this.getOAuthCredentials<OAuth2CredentialData>(credential, broker.userId)
+			: await this.getOAuthCredentials<OAuth2CredentialData>(credential);
 		const oauthTokenData = oauthCredentials.oauthTokenData as ClientOAuth2TokenData | undefined;
 		if (!oauthTokenData) return null;
 		const tokenRevision = knownTokenRevision ?? getOAuth2TokenRevision(oauthTokenData);
 
-		const runRefresh = async (): Promise<OAuth2CredentialRefreshResult | null> => {
+		const runRefresh = async (
+			signal: AbortSignal,
+		): Promise<OAuth2CredentialRefreshResult | null> => {
+			await this.requireBrokerAccess(broker, signal);
 			const currentCredential = await this.credentialsRepository.findOne({
 				where: { id: credentialId, usageScope: 'project' },
 				relations: { shared: true },
@@ -993,19 +1164,71 @@ export class OauthService {
 			if (!currentCredential) return null;
 			if (!this.credentialIsAccessibleToProject(currentCredential, projectId)) return null;
 
-			const currentOAuthCredentials =
-				await this.getOAuthCredentials<OAuth2CredentialData>(currentCredential);
+			const currentOAuthCredentials = broker
+				? await this.getOAuthCredentials<OAuth2CredentialData>(currentCredential, broker.userId)
+				: await this.getOAuthCredentials<OAuth2CredentialData>(currentCredential);
 			const currentTokenData = currentOAuthCredentials.oauthTokenData as
 				| ClientOAuth2TokenData
 				| undefined;
 			if (!currentTokenData) return null;
 
 			if (this.oauth2TokenRevisionChanged(tokenRevision, currentTokenData)) {
-				return this.buildOAuth2RefreshResult(currentTokenData);
+				const observed = this.buildOAuth2RefreshResult(currentTokenData);
+				if (observed && broker?.persistReceipt) {
+					await this.requireBrokerAccess(broker, signal);
+					if (typeof currentCredential.data !== 'string' || !currentCredential.data)
+						throw new OperationalError('Credential ciphertext unavailable.');
+					await this.credentialsRepository.runInTransaction({}, async (manager) => {
+						const locked = await manager.findOne(CredentialsEntity, {
+							where: {
+								id: credentialId,
+								data: currentCredential.data,
+								usageScope: 'project',
+								isResolvable: false,
+							},
+							lock: { mode: 'pessimistic_write' },
+						});
+						if (!locked)
+							throw new OperationalError('Credential changed before broker observation.');
+						if (signal.aborted) throw new OperationalError('OAuth broker lease expired.');
+						await broker.persistReceipt!(manager, observed.expiresAt ?? null, 'observed');
+					});
+				}
+				await this.notifyOAuthBrokerResult(broker, 'neutral');
+				return observed;
 			}
 
+			this.requireBrokerEndpoint(broker, currentOAuthCredentials);
+			if (
+				broker?.authorizeEndpoint &&
+				!(await broker.authorizeEndpoint(new URL(currentOAuthCredentials.accessTokenUrl).href))
+			) {
+				await this.notifyOAuthBrokerResult(broker, 'neutral');
+				throw new OAuthBrokerEndpointDenied();
+			}
+			if (
+				broker &&
+				currentOAuthCredentials.grantType !== 'clientCredentials' &&
+				!currentTokenData.refresh_token
+			) {
+				await this.notifyOAuthBrokerResult(broker, 'neutral');
+				return null;
+			}
 			const resource = this.resolveOAuth2Resource(currentOAuthCredentials, currentTokenData);
-			const oAuthClient = this.createOAuth2ClientForRefresh(currentOAuthCredentials, resource);
+			let transportAuthorized = false;
+			const transportBroker = broker
+				? {
+						...broker,
+						onTransportAuthorized: () => {
+							transportAuthorized = true;
+						},
+					}
+				: undefined;
+			const oAuthClient = this.createOAuth2ClientForRefresh(
+				currentOAuthCredentials,
+				resource,
+				transportBroker,
+			);
 			const token = oAuthClient.createToken(
 				{
 					...currentTokenData,
@@ -1017,6 +1240,7 @@ export class OauthService {
 				currentTokenData.token_type,
 			);
 
+			await this.requireBrokerAccess(broker, signal);
 			let refreshed;
 			try {
 				refreshed =
@@ -1024,6 +1248,13 @@ export class OauthService {
 						? await token.client.credentials.getToken()
 						: await token.refresh();
 			} catch (error) {
+				if (broker) {
+					await this.notifyOAuthBrokerResult(
+						broker,
+						transportAuthorized ? classifyOAuthBrokerOutcome(error) : 'neutral',
+					);
+					return null; // Never log provider details from broker jobs.
+				}
 				if (this.isRevokedOAuth2GrantError(error)) {
 					throw new UserError('This credential needs to be reconnected.', { cause: error });
 				}
@@ -1034,6 +1265,7 @@ export class OauthService {
 				return null;
 			}
 
+			await this.notifyOAuthBrokerResult(broker, transportAuthorized ? 'success' : 'neutral');
 			const refreshedTokenData = this.mergeRefreshedOAuthTokenData(
 				currentTokenData,
 				refreshed.data,
@@ -1041,8 +1273,33 @@ export class OauthService {
 			);
 
 			try {
-				await this.encryptAndSaveData(currentCredential, { oauthTokenData: refreshedTokenData });
+				await this.requireBrokerAccess(broker, signal);
+				if (broker) {
+					const result = this.buildOAuth2RefreshResult(refreshedTokenData, refreshed.accessToken);
+					if (!result)
+						throw new OperationalError('Broker refresh returned no verified access token.');
+					if (broker.persistReceipt) {
+						await this.encryptAndSaveData(
+							currentCredential,
+							{ oauthTokenData: refreshedTokenData },
+							[],
+							true,
+							async (manager) => {
+								if (signal.aborted) throw new OperationalError('OAuth broker lease expired.');
+								await broker.persistReceipt!(manager, result.expiresAt ?? null, 'stored');
+							},
+						);
+					} else
+						await this.encryptAndSaveData(
+							currentCredential,
+							{ oauthTokenData: refreshedTokenData },
+							[],
+							true,
+						);
+				} else
+					await this.encryptAndSaveData(currentCredential, { oauthTokenData: refreshedTokenData });
 			} catch (error) {
+				if (broker) throw new OperationalError('Could not save the broker OAuth2 token.');
 				this.logger.warn('Refreshed OAuth2 token but failed to persist new token data', {
 					credentialId,
 					error: error instanceof Error ? error.message : String(error),
@@ -1053,12 +1310,14 @@ export class OauthService {
 			return this.buildOAuth2RefreshResult(refreshedTokenData, refreshed.accessToken);
 		};
 
-		return await this.oauth2Refreshes.run(credentialId, runRefresh, {
+		const flights = broker ? this.oauth2BrokerRefreshes : this.oauth2Refreshes;
+		return await flights.run(credentialId, runRefresh, {
 			lockService: this.lockService,
 			namespace: LockNamespace.CREDENTIALS,
 			waitTimeoutMs: 10_000,
-			leaseTtlMs: 30_000,
+			leaseTtlMs: broker ? 360_000 : 30_000,
 			onLeaseTimeout: (error) => {
+				if (broker) throw new OperationalError('OAuth broker lease unavailable.');
 				this.logger.warn('Refreshing the OAuth2 credential without cross-process coordination', {
 					credentialId,
 					error: error.message,
