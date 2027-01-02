@@ -33,7 +33,13 @@ const array = (v: unknown): unknown[] => {
 };
 const ref = (v: unknown): string => {
 	if (typeof v === 'number' && Number.isSafeInteger(v)) return String(v);
-	if (typeof v === 'string' && v.trim() && v.length <= 160 && !/[\u0000-\u001f]/.test(v)) return v;
+	if (
+		typeof v === 'string' &&
+		v.trim() &&
+		v.length <= 160 &&
+		!Array.from(v).some((ch) => ch.charCodeAt(0) < 32)
+	)
+		return v;
 	throw Error('Invalid import reference.');
 };
 const mapping: Record<string, string> = {
