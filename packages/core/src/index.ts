@@ -53,3 +53,26 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	GitOpsVersioningError,
+	GitOpsVersioningService,
+	CreateGitOpsVersionSchema,
+	UpdateGitOpsVersionSchema,
+	createGitOpsRevisionTransaction,
+	queueGitOpsPromotionTransaction,
+	dispatchGitOpsPromotion,
+	readGitOpsEnvironment,
+	type GitOpsVersionPayload,
+	type GitOpsPrincipal,
+	type GitOpsEnvironment,
+	type GitOpsAuthorizer,
+	type GitOpsPolicyEvaluator,
+	type GitOpsKeyResolver,
+	type GitOpsDeployAdapter,
+} from './prod-batch-1/features/r03-f05-gitops-versioning';
+export { GITOPS_GENESIS, publicKeyId } from './prod-batch-1/features/r03-f05-manifest';
+
+export * from './prod-batch-1/features/r03-f05-native-bridge';
+export * from './prod-batch-1/features/r03-f05-configured-authority';
+export { verifyGitOpsManifest } from './prod-batch-1/features/r03-f05-manifest';
