@@ -1,5 +1,11 @@
 import { DatabaseConfig } from '@n8n/config';
-import { DataSource, ProjectRepository, SharedWorkflowRepository, UserRepository, type AuthenticatedRequest } from '@n8n/db';
+import {
+	DataSource,
+	ProjectRepository,
+	SharedWorkflowRepository,
+	UserRepository,
+	type AuthenticatedRequest,
+} from '@n8n/db';
 import { Get, Post, Param, ProjectScope, RootLevelController } from '@n8n/decorators';
 import {
 	BadRequestError,
@@ -48,17 +54,22 @@ export class Nrj8nTopologyAdvisorController {
 		res: Response,
 		projectId: string,
 		workflowId: string | undefined,
-		work: (svc: TopologyAdvisorService, authority: ConfiguredTopologyAdvisorAuthority) => Promise<unknown>,
+		work: (
+			svc: TopologyAdvisorService,
+			authority: ConfiguredTopologyAdvisorAuthority,
+		) => Promise<unknown>,
 	) {
 		for (const [key, value] of Object.entries(req.headers)) {
 			if (value !== undefined && SPOOFABLE_IDENTITY_HEADERS.some((h) => h === key.toLowerCase()))
 				throw new ForbiddenError('Spoofed identity headers are forbidden.');
 		}
-		if (!(await this.projectRepository.existsBy({id:projectId}))) throw new NotFoundError('Project not found.');
-		if (workflowId !== undefined && (
-			!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId })) ||
-			!(await userHasScopes(req.user, ['workflow:read'], false, { workflowId }))
-		))
+		if (!(await this.projectRepository.existsBy({ id: projectId })))
+			throw new NotFoundError('Project not found.');
+		if (
+			workflowId !== undefined &&
+			(!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId })) ||
+				!(await userHasScopes(req.user, ['workflow:read'], false, { workflowId })))
+		)
 			throw new NotFoundError('Workflow not found.');
 		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres')
 			throw new ServiceUnavailableError('Topology evidence requires PostgreSQL.');
@@ -68,30 +79,60 @@ export class Nrj8nTopologyAdvisorController {
 				process.env.NRJ8N_TOPOLOGY_AUTHORITY ?? '',
 				(name) => process.env[name],
 				async (p, s, action) => {
-					if(p.tenantId!==projectId||s.workspaceId!==projectId||
-						(workflowId!==undefined&&(p.actorId!==req.user.id||s.workflowId!==workflowId||action==='worker')))return false;
-					if(!await this.sharedWorkflowRepository.existsBy({projectId,workflowId:s.workflowId}))return false;
-					const user=p.actorId===req.user.id?req.user:await this.userRepository.findByIdWithRole(p.actorId);if(!user)return false;
-					try{return await userHasScopes(user,[action==='read'?'workflow:read':'workflow:update'],false,{workflowId:s.workflowId});}catch{return false;}
+					if (
+						p.tenantId !== projectId ||
+						s.workspaceId !== projectId ||
+						(workflowId !== undefined &&
+							(p.actorId !== req.user.id || s.workflowId !== workflowId || action === 'worker'))
+					)
+						return false;
+					if (
+						!(await this.sharedWorkflowRepository.existsBy({ projectId, workflowId: s.workflowId }))
+					)
+						return false;
+					const user =
+						p.actorId === req.user.id
+							? req.user
+							: await this.userRepository.findByIdWithRole(p.actorId);
+					if (!user) return false;
+					try {
+						return await userHasScopes(
+							user,
+							[action === 'read' ? 'workflow:read' : 'workflow:update'],
+							false,
+							{ workflowId: s.workflowId },
+						);
+					} catch {
+						return false;
+					}
 				},
 			);
 		} catch {
 			throw new ServiceUnavailableError('Native topology authority is not configured.');
 		}
 		const source = this.dataSource;
-		const db = createNrj8nQueryExecutor({
-			async query(sql, params) {
-				const runner = source.createQueryRunner();
-				try {
-					return await runner.query(sql, params, true);
-				} finally {
-					await runner.release();
-				}
+		const db = createNrj8nQueryExecutor(
+			{
+				async query(sql, params) {
+					const runner = source.createQueryRunner();
+					try {
+						return await runner.query(sql, params, true);
+					} finally {
+						await runner.release();
+					}
+				},
 			},
-		}, this.databaseConfig.tablePrefix);
+			this.databaseConfig.tablePrefix,
+		);
 		try {
-			const rate=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:2}).consume(projectId,'f78:'+req.user.id);
-			if(!rate.allowed){res.setHeader('Retry-After',String(rate.retryAfterSeconds));throw new TooManyRequestsError('Topology request rate exceeded.');}
+			const rate = await new PostgresTenantRateLimiter(db, {
+				capacity: 120,
+				refillPerSecond: 2,
+			}).consume(projectId, 'f78:' + req.user.id);
+			if (!rate.allowed) {
+				res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+				throw new TooManyRequestsError('Topology request rate exceeded.');
+			}
 			res.setHeader('Cache-Control', 'no-store');
 			return await work(
 				new TopologyAdvisorService(
@@ -121,12 +162,19 @@ export class Nrj8nTopologyAdvisorController {
 	}
 	@Post('/workers/:projectId/dispatch/:kind')
 	@ProjectScope('project:update')
-	async worker(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('kind')kind:string):Promise<unknown>{
-		if(kind!=='advance'&&kind!=='due')throw new BadRequestError('Invalid topology worker topic.');
-		const p={tenantId:projectId,actorId:req.user.id};
-		return await this.service(req,res,projectId,undefined,async(svc,authority)=>{
-			if(!await authority.canWork(p))throw new ForbiddenError('Scoped topology worker grant required.');
-			return kind==='advance'?await svc.advanceNext(p):await svc.runDue(p);
+	async worker(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('kind') kind: string,
+	): Promise<unknown> {
+		if (kind !== 'advance' && kind !== 'due')
+			throw new BadRequestError('Invalid topology worker topic.');
+		const p = { tenantId: projectId, actorId: req.user.id };
+		return await this.service(req, res, projectId, undefined, async (svc, authority) => {
+			if (!(await authority.canWork(p)))
+				throw new ForbiddenError('Scoped topology worker grant required.');
+			return kind === 'advance' ? await svc.advanceNext(p) : await svc.runDue(p);
 		});
 	}
 	@Get('/:projectId/:workflowId')

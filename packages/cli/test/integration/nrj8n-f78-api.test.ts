@@ -90,53 +90,108 @@ describe('F78 native authenticated topology endpoints', () => {
 		};
 		process.env.NRJ8N_F78_TEST_TOKEN = 'test-native-token';
 		const workerActors: string[] = [];
-		const config = () => JSON.stringify({
-			...Object.fromEntries(
-				services.map((n) => [
-					n,
+		const config = () =>
+			JSON.stringify({
+				...Object.fromEntries(
+					services.map((n) => [
+						n,
+						{
+							base: 'https://' + n + '.example.test',
+							tokenEnv: 'NRJ8N_F78_TEST_TOKEN',
+							keys: [keyRecord(keys.get(n)!.publicKey, n)],
+						},
+					]),
+				),
+				f46CaseKeys: [keyRecord(caseKey.publicKey, 'case')],
+				bindings: [
 					{
-						base: 'https://' + n + '.example.test',
-						tokenEnv: 'NRJ8N_F78_TEST_TOKEN',
-						keys: [keyRecord(keys.get(n)!.publicKey, n)],
+						tenantId: project.id,
+						workspaceId: project.id,
+						workflowId: workflow.id,
+						profile,
+						configureActors: [member.id],
+						readActors: [member.id],
+						workerActors,
+						f46CaseKeyIds: ['case'],
 					},
-				]),
-			),
-			f46CaseKeys: [keyRecord(caseKey.publicKey, 'case')],
-			bindings: [
-				{
-					tenantId: project.id,
-					workspaceId: project.id,
-					workflowId: workflow.id,
-					profile,
-					configureActors: [member.id],
-					readActors: [member.id],
-					workerActors,
-					f46CaseKeyIds: ['case'],
-				},
-			],
-		});
+				],
+			});
 		process.env.NRJ8N_TOPOLOGY_AUTHORITY = config();
 		vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
 			const url = new URL(String(input));
-			expect(['https://native.example.test/authorize','https://r07.example.test/telemetry/recent']).toContain(url.href);
+			expect([
+				'https://native.example.test/authorize',
+				'https://r07.example.test/telemetry/recent',
+			]).toContain(url.href);
 			expect(init?.redirect).toBe('error');
 			const req = JSON.parse(String(init?.body)) as { scope: TopologyScope; request: unknown };
-			const isTelemetry=url.hostname==='r07.example.test';
-			const baseline=topologyDigest('baseline'),metric={latencyMs:100,costMicros:10000,tokens:100,jsonValid:true,qualityBps:10000};
-			const now=Date.now(),result=isTelemetry?{telemetryRef:'telemetry-fixture',scope:req.scope,activeRevisionDigest:baseline,windowStartMs:now-30*86400000,windowEndMs:now,observedExecutions:10000,traceDigest:topologyDigest('traces'),graph:{revisionDigest:baseline,nodes:[{id:'a',nodeType:'native.read',effect:'read',credentialScopeDigest:topologyDigest('credential'),configDigest:topologyDigest('config'),modelRef:null,batchSize:1,cacheTtlSeconds:0,cacheScope:'none'}],edges:[]},cases:Array.from({length:1000},(_,i)=>({eventId:'event-'+i,captureDigest:topologyDigest(['capture',i]),outputDigest:topologyDigest(['output',i]),status:'success',metrics:metric})),hotspots:[{nodeId:'a',traceSpanCount:1000,p95Ms:100,failures:0,costMicros:'10000000'}]}:{allowed:true};
+			const isTelemetry = url.hostname === 'r07.example.test';
+			const baseline = topologyDigest('baseline'),
+				metric = {
+					latencyMs: 100,
+					costMicros: 10000,
+					tokens: 100,
+					jsonValid: true,
+					qualityBps: 10000,
+				};
+			const now = Date.now(),
+				result = isTelemetry
+					? {
+							telemetryRef: 'telemetry-fixture',
+							scope: req.scope,
+							activeRevisionDigest: baseline,
+							windowStartMs: now - 30 * 86400000,
+							windowEndMs: now,
+							observedExecutions: 10000,
+							traceDigest: topologyDigest('traces'),
+							graph: {
+								revisionDigest: baseline,
+								nodes: [
+									{
+										id: 'a',
+										nodeType: 'native.read',
+										effect: 'read',
+										credentialScopeDigest: topologyDigest('credential'),
+										configDigest: topologyDigest('config'),
+										modelRef: null,
+										batchSize: 1,
+										cacheTtlSeconds: 0,
+										cacheScope: 'none',
+									},
+								],
+								edges: [],
+							},
+							cases: Array.from({ length: 1000 }, (_, i) => ({
+								eventId: 'event-' + i,
+								captureDigest: topologyDigest(['capture', i]),
+								outputDigest: topologyDigest(['output', i]),
+								status: 'success',
+								metrics: metric,
+							})),
+							hotspots: [
+								{
+									nodeId: 'a',
+									traceSpanCount: 1000,
+									p95Ms: 100,
+									failures: 0,
+									costMicros: '10000000',
+								},
+							],
+						}
+					: { allowed: true };
 			const signed = {
-				service: isTelemetry?'r07':'native',
+				service: isTelemetry ? 'r07' : 'native',
 				scope: req.scope,
-				purpose: isTelemetry?'telemetry/recent':'authorize',
+				purpose: isTelemetry ? 'telemetry/recent' : 'authorize',
 				requestDigest: topologyDigest(req.request),
-				keyId: isTelemetry?'r07':'native',
+				keyId: isTelemetry ? 'r07' : 'native',
 				expiresAtMs: Date.now() + 60000,
 				result,
 			};
 			const signature = sign(
 				null,
 				Buffer.from(canonical(['nrj8n-f78-provider-v1', signed])),
-				keys.get(isTelemetry?'r07':'native')!.privateKey,
+				keys.get(isTelemetry ? 'r07' : 'native')!.privateKey,
 			).toString('hex');
 			return await Promise.resolve(new Response(JSON.stringify({ body: signed, signature })));
 		});
@@ -166,11 +221,16 @@ describe('F78 native authenticated topology endpoints', () => {
 		expect((await agent.get(path + '/schedules')).body.data).toMatchObject([
 			{ enabled: true, cadenceMinutes: 60 },
 		]);
-		const workerPath=root+'workers/'+project.id+'/dispatch';
-		expect((await agent.post(workerPath+'/advance').send({})).status).toBe(403);
-		workerActors.push(member.id);process.env.NRJ8N_TOPOLOGY_AUTHORITY=config();
-		const due=await agent.post(workerPath+'/due').send({});expect(due.status).toBe(200);expect(due.body.data).toBeNull();
-		const advanced=await agent.post(workerPath+'/advance').send({});expect(advanced.status,JSON.stringify(advanced.body)).toBe(200);expect(advanced.body.data).toMatchObject({id,status:'telemetry_verified',version:2});
+		const workerPath = root + 'workers/' + project.id + '/dispatch';
+		expect((await agent.post(workerPath + '/advance').send({})).status).toBe(403);
+		workerActors.push(member.id);
+		process.env.NRJ8N_TOPOLOGY_AUTHORITY = config();
+		const due = await agent.post(workerPath + '/due').send({});
+		expect(due.status).toBe(200);
+		expect(due.body.data).toBeNull();
+		const advanced = await agent.post(workerPath + '/advance').send({});
+		expect(advanced.status, JSON.stringify(advanced.body)).toBe(200);
+		expect(advanced.body.data).toMatchObject({ id, status: 'telemetry_verified', version: 2 });
 		expect(
 			(
 				await agent

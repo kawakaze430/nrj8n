@@ -204,10 +204,21 @@ export class ConfiguredTopologyAdvisorAuthority implements TopologyAdvisorAuthor
 	}
 	async canWork(p: P) {
 		for (const b of this.config.bindings) {
-			if (b.tenantId !== p.tenantId || b.workspaceId !== p.tenantId || !b.workerActors.includes(p.actorId)) continue;
-			const actorId=b.configureActors[0];if(!actorId)continue;
-			const scope = {tenantId:b.tenantId,workspaceId:b.workspaceId,workflowId:b.workflowId,actorId};
-			if (await this.nativeAuthorize(p,scope,'worker')) return true;
+			if (
+				b.tenantId !== p.tenantId ||
+				b.workspaceId !== p.tenantId ||
+				!b.workerActors.includes(p.actorId)
+			)
+				continue;
+			const actorId = b.configureActors[0];
+			if (!actorId) continue;
+			const scope = {
+				tenantId: b.tenantId,
+				workspaceId: b.workspaceId,
+				workflowId: b.workflowId,
+				actorId,
+			};
+			if (await this.nativeAuthorize(p, scope, 'worker')) return true;
 		}
 		return false;
 	}
