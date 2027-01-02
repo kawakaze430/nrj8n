@@ -68,7 +68,7 @@ export class ConfiguredEmbedAuthority implements EmbedAuthority{
 	private async bridge(r:EmbedRegistration,actorId:string,purpose:string,request:unknown,missing=false){
 		if(!this.profile(r))throw denied();const credential=this.secret(this.config.bridgeSecretEnv),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),requestDigest=hash(request);
 		try{
-			const response=await this.fetcher(this.config.bridgeBase.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json',Accept:'application/json'},body:canonicalNrj8nJson({binding:r,actorId,request}),cache:'no-store',redirect:'error',signal:controller.signal});
+			const response=await this.fetcher(this.config.bridgeBase.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{'Cache-Control':'no-store',Authorization:'Bearer '+credential,'Content-Type':'application/json',Accept:'application/json'},body:canonicalNrj8nJson({binding:r,actorId,request}),redirect:'error',signal:controller.signal});
 			if(response.status===404&&missing){await response.body?.cancel();return null;}if(response.status===403){await response.body?.cancel();throw denied();}if(!response.ok)throw unavailable();
 			const value=Signed.parse(await jsonBody(response)),b=value.body,key=this.bridgeKeyMap.get(b.keyId),record=this.config.bridgeKeys.find(k=>k.keyId===b.keyId),now=Date.now();
 			if(!key||!record||record.expiresAtMs<=now||b.expiresAtMs<=now||b.expiresAtMs>now+300000||b.tenantId!==r.tenantId||b.customerId!==r.customerId||b.workspaceId!==r.workspaceId||b.registrationId!==r.registrationId||b.hostApp!==r.hostApp||b.actorId!==actorId||b.purpose!==purpose||b.requestDigest!==requestDigest||!verify(null,Buffer.from(canonicalNrj8nJson(['nrj8n-embed-bridge-v1',b])),key,Buffer.from(value.signature,'hex')))throw denied();
@@ -83,7 +83,7 @@ export class ConfiguredEmbedAuthority implements EmbedAuthority{
 		const params=new URLSearchParams({grant_type:'authorization_code',code,client_id:provider.clientId,redirect_uri:provider.redirectUri,code_verifier:verifier});
 		if(provider.clientSecretEnv)params.set('client_secret',this.secret(provider.clientSecretEnv));const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
 		try{
-			const response=await this.fetcher(provider.tokenUrl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:params,cache:'no-store',redirect:'error',signal:controller.signal});
+			const response=await this.fetcher(provider.tokenUrl,{method:'POST',headers:{'Cache-Control':'no-store','Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:params,redirect:'error',signal:controller.signal});
 			if(!response.ok)throw unavailable();const value=Token.parse(await jsonBody(response,131072));
 			if(value.scope!==undefined&&!provider.scopes.every(s=>value.scope?.split(/\s+/).includes(s)))throw denied();
 			const {access_token,token_type,refresh_token,expires_in,scope,id_token}=value;
