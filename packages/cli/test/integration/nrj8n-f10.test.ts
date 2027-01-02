@@ -29,15 +29,17 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 			owner = { tenantId, actorId: 'owner' },
 			worker = { tenantId, actorId: 'worker' },
 			workflowId = 'workflow-a';
+		let creatorRevoked = false;
 		const authorizer: AiRouteAuthorizer = async (p, w, action) =>
 			p.tenantId === tenantId &&
 			w === workflowId &&
 			(p.actorId === 'owner'
-				? action !== 'dispatch'
+				? action !== 'dispatch' && !(creatorRevoked && action === 'route')
 				: p.actorId === 'worker' && action === 'dispatch');
 		let cap = 10000,
 			quoteCost = 5000,
-			providerCalls = 0;
+			providerCalls = 0,
+			guardCalls = 0;
 		const budget: AiBudgetProvider = async (t) => (t === tenantId ? cap : 0);
 		const quotes: AiQuoteProvider = async (_p, scope, limits) => [
 			{
@@ -57,6 +59,7 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 		const guarded = new Map<string, string>();
 		const dlp: AiDlpProvider = {
 			prepare: async (_p, scope, operationId, purpose, text) => {
+				guardCalls++;
 				const runId = purpose + '-' + operationId,
 					blocked = text.includes('BLOCK');
 				if (!blocked)
@@ -152,12 +155,14 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 		const queued = attempts.filter((r) => r.result.status === 'queued');
 		expect(queued).toHaveLength(2);
 		expect(attempts.filter((r) => r.result.status === 'blocked_budget')).toHaveLength(1);
+		const beforeReplayGuardCalls = guardCalls;
 		const replay = await service.create(owner, 'request-0', input);
 		expect(replay.deduplicated).toBe(true);
 		expect(replay.result.id).toBe(attempts[0].result.id);
 		await expect(
 			service.create(owner, 'request-0', { ...input, prompt: 'changed-input-fixture' }),
 		).rejects.toMatchObject({ code: 'IDEMPOTENCY_PAYLOAD_CONFLICT' });
+		expect(guardCalls).toBe(beforeReplayGuardCalls);
 		expect(providerCalls).toBe(0);
 		const first = queued[0].result,
 			second = queued[1].result;
@@ -203,6 +208,14 @@ describe('F10 DLP-bound AI routing and durable budget settlement', () => {
 			'cancelled',
 		);
 		expect(await state()).toEqual({ spent: 4000, reserved: 5000 });
+		const revoked = await service.create(owner,'revoked-request',{...input,maxCostMicros:1000});
+		expect(revoked.result.status).toBe('queued');
+		expect(await state()).toEqual({spent:4000,reserved:6000});
+		creatorRevoked = true;
+		expect(await service.dispatch(worker,revoked.result.id)).toMatchObject({status:'blocked_dlp'});
+		expect(await state()).toEqual({spent:4000,reserved:5000});
+		expect(providerCalls).toBe(1);
+		creatorRevoked = false;
 		quoteCost = 5000;
 		expect(await service.dispatch(worker, second.id)).toMatchObject({
 			status: 'review_required',

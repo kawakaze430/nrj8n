@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
 	canonicalNrj8nJson,
+	Nrj8nIdempotencyConflict,
 	type Nrj8nMutationCoordinator,
 	PostgresNrj8nOutbox,
 } from '../../prod-batch-1/db/nrj8n-mutation';
@@ -117,6 +118,7 @@ interface RouteRow extends Record<string, unknown> {
 	status: Status;
 	version: number;
 	payload_json: AiRouterDlpPayload;
+	audit_checksum: string;
 	lease_id: string | null;
 	lease_until: string | Date | null;
 	dispatched_at: string | Date | null;
@@ -144,9 +146,19 @@ async function find(db: SqlQueryExecutor, p: AiRouterDlpPrincipal, id: string, l
 		`SELECT * FROM ${routes(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
 		[p.tenantId, id],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0] ?? null;
+	if (row) assertRouteIntegrity(row);
+	return row;
+}
+function assertRouteIntegrity(row: RouteRow) {
+	const expected = row.version === 1
+		? checksum({id:row.id,tenantId:row.tenant_id,status:row.status,payload:row.payload_json})
+		: checksum({id:row.id,status:row.status,payload:row.payload_json,version:row.version});
+	if (expected !== row.audit_checksum)
+		throw new DlpGuardrailError(409,'AI_ROUTE_INTEGRITY_FAILED','AI route evidence inconsistent.');
 }
 function metadata(row: RouteRow) {
+	assertRouteIntegrity(row);
 	const p = row.payload_json;
 	return {
 		id: row.id,
@@ -267,6 +279,32 @@ export class AiRouterDlpService {
 			'guard-input',
 			JSON.stringify([idempotencyKey, promptDigest]),
 		);
+		const request = {workflowId,...limits,promptDigest};
+		const requestChecksum = checksum(request);
+		const previous = await this.db.query<{request_checksum:string;result_text:string|null;completed_at:string|Date|null}>(
+			`SELECT request_checksum,result_json::text AS result_text,completed_at
+			FROM ${qualifyNrj8nTable(this.db,'nrj8n_idempotency_results')}
+			WHERE tenant_id=$1 AND actor_id=$2 AND operation='f10.route' AND idempotency_key=$3`,
+			[p.tenantId,p.actorId,idempotencyKey],
+		);
+		const persisted = previous.rows[0];
+		if (persisted) {
+			if (persisted.request_checksum !== requestChecksum) throw new Nrj8nIdempotencyConflict();
+			if (!persisted.completed_at || typeof persisted.result_text !== 'string') throw new Error('Incomplete AI route request.');
+			const result = JSON.parse(persisted.result_text) as ReturnType<typeof metadata>;
+			const existing = await find(this.db,p,result.id);
+			if (!existing || existing.payload_json.requestedBy !== p.actorId) throw new Error('AI route evidence missing.');
+			return {result,deduplicated:true};
+		}
+		// Reserve the exact request before local DLP sees data or any quote is requested.
+		// Concurrent equal requests share the canonical DLP operation ID.
+		await this.coordinator.execute(
+			{...p,operation:'f10.preflight',idempotencyKey,request},
+			async () => {
+				await this.access(p,workflowId,'route');
+				return {accepted:true};
+			},
+		);
 		const day = new Date().toISOString().slice(0, 10);
 		let guard: GuardedDlpReceipt | null = null,
 			quote: AiRouteQuote | null = null,
@@ -303,9 +341,10 @@ export class AiRouterDlpService {
 				...p,
 				operation: 'f10.route',
 				idempotencyKey,
-				request: { workflowId, ...limits, promptDigest },
+				request,
 			},
 			async (db) => {
+				await this.access(p,workflowId,'route');
 				const id = randomUUID();
 				let status: Status = guard?.status === 'ready' ? 'no_route' : 'blocked_dlp',
 					reservedMicros = 0;
@@ -368,9 +407,36 @@ export class AiRouterDlpService {
 			},
 		);
 	}
+	async listOwn(p: AiRouterDlpPrincipal, limit = 25, offset = 0) {
+		if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+			!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+			throw new DlpGuardrailError(400,'INVALID_PAGE','Invalid AI route page.');
+		const rows = await this.db.query<RouteRow>(
+			`SELECT * FROM ${routes(this.db)} WHERE tenant_id=$1 AND payload_json->>'requestedBy'=$2
+			ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`,[p.tenantId,p.actorId,limit,offset]);
+		const result: Array<ReturnType<typeof metadata>> = [];
+		for (const row of rows.rows) {
+			if (await this.authorize(p,row.payload_json.workflowId,'read')) result.push(metadata(row));
+		}
+		return result;
+	}
+
+	async dispatchCandidates(p: AiRouterDlpPrincipal, limit = 10) {
+		if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+			throw new DlpGuardrailError(400,'INVALID_PAGE','Invalid dispatcher page.');
+		const rows = await this.db.query<RouteRow>(
+			`SELECT * FROM ${routes(this.db)} WHERE tenant_id=$1 AND status='queued'
+			AND (lease_until IS NULL OR lease_until<=clock_timestamp()) ORDER BY updated_at,id LIMIT $2`,[p.tenantId,limit]);
+		const ids: string[] = [];
+		for(const row of rows.rows) {
+			assertRouteIntegrity(row);
+			if(await this.authorize(p,row.payload_json.workflowId,'dispatch')) ids.push(row.id);
+		}
+		return ids;
+	}
 	async getById(p: AiRouterDlpPrincipal, id: string) {
 		const row = await find(this.db, p, id);
-		if (!row) return null;
+		if (!row || row.payload_json.requestedBy !== p.actorId) return null;
 		await this.access(p, row.payload_json.workflowId, 'read');
 		return metadata(row);
 	}
@@ -402,6 +468,10 @@ export class AiRouterDlpService {
 						'Route changed or has an ambiguous provider dispatch.',
 					);
 				}
+				if (status === 'cancelled') {
+					if (row.payload_json.requestedBy !== p.actorId) throw new DlpGuardrailError(403,'AI_ROUTE_DENIED','AI route access denied.');
+					await this.access(p,row.payload_json.workflowId,'cancel');
+				} else await this.access(p,row.payload_json.workflowId,'dispatch');
 				await lockBudget(db, p.tenantId, row.payload_json.budgetDay);
 				await finishBudget(
 					db,
@@ -431,7 +501,7 @@ export class AiRouterDlpService {
 	async update(p: AiRouterDlpPrincipal, id: string, idempotencyKey: string, raw: unknown) {
 		const input = UpdateAiRouteSchema.parse(raw),
 			row = await find(this.db, p, id);
-		if (!row) return null;
+		if (!row || row.payload_json.requestedBy !== p.actorId) return null;
 		await this.access(p, row.payload_json.workflowId, 'cancel');
 		return await this.stopUnstarted(p, id, idempotencyKey, 'cancelled', input.version);
 	}
@@ -452,7 +522,9 @@ export class AiRouterDlpService {
 		);
 		const row = result.rows[0];
 		if (!row) return null;
+		assertRouteIntegrity(row);
 		const { quote, inputGuard, limits, budgetDay, requestedBy } = row.payload_json;
+		const requester = {tenantId:p.tenantId,actorId:requestedBy};
 		if (!quote || !inputGuard || inputGuard.status !== 'ready')
 			throw new Error('Queued AI route lacks DLP or quote.');
 		const request: AiGatewayRequest = {
@@ -463,8 +535,12 @@ export class AiRouterDlpService {
 			maxLatencyMs: limits.maxLatencyMs,
 			maxOutputTokens: quote.maxOutputTokens,
 		};
+		const requesterAllowed = async () => await this.authorize(requester,workflowId,'route');
+		if (!(await requesterAllowed()) && row.dispatched_at === null)
+			return (await this.stopUnstarted(p,id,'access-stop:'+id,'blocked_dlp',row.version)).result;
 		let receipt = row.dispatched_at === null ? null : await this.gateway.lookup(p, request);
 		if (!receipt) {
+			if (!(await requesterAllowed())) return {id,status:'awaiting_provider_receipt'};
 			if (this.inputExpired(quote, inputGuard, budgetDay)) {
 				if (row.dispatched_at === null)
 					return (await this.stopUnstarted(p, id, 'expire:' + id, 'expired', row.version)).result;
@@ -493,6 +569,7 @@ export class AiRouterDlpService {
 							throw new DlpGuardrailError(409, 'AI_LEASE_CHANGED', 'AI route lease changed.');
 						const budget = await lockBudget(db, p.tenantId, budgetDay);
 						if (
+							!(await requesterAllowed()) || !(await this.authorize(p,workflowId,'dispatch')) ||
 							quote.expiresAtMs <= Date.now() ||
 							inputGuard.expiresAtMs <= Date.now() ||
 							!canReserveAiBudget(budget.spent, budget.reserved, 0, cap) ||
@@ -519,6 +596,8 @@ export class AiRouterDlpService {
 				const controller = new AbortController();
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				try {
+					if (!(await requesterAllowed()) || !(await this.authorize(p,workflowId,'dispatch')))
+						return {id,status:'awaiting_provider_receipt'};
 					const timeout = new Promise<never>((_resolve, reject) => {
 						timer = setTimeout(() => {
 							controller.abort();
@@ -552,7 +631,7 @@ export class AiRouterDlpService {
 			operationId: id,
 		});
 		let outputGuard: GuardedDlpReceipt | null = null;
-		if (!metrics.overBudget && !metrics.overLatency && !metrics.overTokens) {
+		if (!metrics.overBudget && !metrics.overLatency && !metrics.overTokens && await requesterAllowed()) {
 			try {
 				outputGuard = verifyGuardedDlp(
 					scope,
@@ -585,7 +664,7 @@ export class AiRouterDlpService {
 						if (metrics.overLatency || metrics.overTokens) {
 							status = 'review_required';
 							reason = 'provider_limit_exceeded';
-						} else if (outputGuard?.status === 'ready') {
+						} else if (outputGuard?.status === 'ready' && await requesterAllowed()) {
 							status = 'completed';
 							reason = 'output_guarded';
 						}
@@ -629,10 +708,24 @@ export class AiRouterDlpService {
 	/** Internal safe output retrieval through F56, never raw provider output. */
 	async readOutput(p: AiRouterDlpPrincipal, id: string) {
 		const row = await find(this.db, p, id);
-		if (!row || row.status !== 'completed' || row.payload_json.outputGuard?.status !== 'ready')
+		if (!row || row.payload_json.requestedBy !== p.actorId || row.status !== 'completed' || row.payload_json.outputGuard?.status !== 'ready')
 			throw new DlpGuardrailError(404, 'AI_OUTPUT_UNAVAILABLE', 'Guarded AI output unavailable.');
 		await this.access(p, row.payload_json.workflowId, 'read_output');
-		return await this.dlp.readSanitized(p, row.payload_json.outputGuard);
+		const guard = row.payload_json.outputGuard;
+		verifyGuardedDlp({tenantId:p.tenantId,workflowId:row.payload_json.workflowId},id,'output',guard,Date.now());
+		const safe = await this.dlp.readSanitized(p,guard);
+		try {
+			if (!Buffer.isBuffer(safe) || !safe.length || safe.length > 131072) throw new Error('Invalid guarded output.');
+			await this.access(p,row.payload_json.workflowId,'read_output');
+			const current = await find(this.db,p,id);
+			if (!current || current.version !== row.version || current.status !== 'completed' ||
+				current.payload_json.requestedBy !== p.actorId || guard.expiresAtMs <= Date.now())
+				throw new DlpGuardrailError(404,'AI_OUTPUT_UNAVAILABLE','Guarded AI output unavailable.');
+			return safe;
+		} catch(error) {
+			if (Buffer.isBuffer(safe)) safe.fill(0);
+			throw error;
+		}
 	}
 }
 export { selectAiQuote, canReserveAiBudget, verifyGuardedDlp, classifyAiReceipt, scopedAiDigest };

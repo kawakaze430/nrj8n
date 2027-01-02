@@ -56,6 +56,11 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 
 export {
 	AiRouterDlpService,
+	DlpGuardrailError,
+	CreateAiRouteSchema,
+	UpdateAiRouteSchema,
+	type AiRouterDlpPrincipal,
+	type AiGatewayRequest,
 	type AiRouteAuthorizer,
 	type AiQuoteProvider,
 	type AiBudgetProvider,
@@ -64,3 +69,5 @@ export {
 	type AiRouteQuote,
 	type ModelExecutionReceipt,
 } from './prod-batch-2/features/r03-f10-ai-router-dlp';
+
+export { ConfiguredF10Authority } from './prod-batch-2/features/r03-f10-configured-authority';
