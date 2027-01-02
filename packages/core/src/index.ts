@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -53,3 +54,20 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	LlmReplayService,
+	LlmReplayError,
+	CreateLlmReplaySchema,
+	UpdateLlmReplaySchema,
+	type ReplayAuthority,
+	type ReplayTrace,
+} from './prod-batch-9/features/r03-f42-llm-replay';
+export {
+	CachedReplayCursor,
+	sealReplayValue,
+	openReplayValue,
+	type ReplayFrame,
+} from './prod-batch-9/features/r03-f42-cached-replay';
+
+export { ConfiguredReplayAuthority } from './prod-batch-9/features/r03-f42-configured-authority';
