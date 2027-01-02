@@ -288,7 +288,7 @@ describe('F54 native scoped interactive card and signed provider boundary', () =
 							deliveryKey,
 							channel: r.channel as 'web' | 'slack',
 							destinationRef: r.destinationRef as string,
-							providerMessageRef: 'message:' + r.channel,
+							providerMessageRef: 'message:' + (r.channel as 'web' | 'slack'),
 							sentAtMs: Date.now(),
 						};
 						receipts.set(deliveryKey, receipt);
