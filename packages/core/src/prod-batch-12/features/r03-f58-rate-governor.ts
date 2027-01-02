@@ -107,27 +107,61 @@ export class RateGovernorError extends Error {
 const groups = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_upstream_quota_groups_f58');
 const requests = (db: SqlQueryExecutor) =>
 	qualifyNrj8nTable(db, 'nrj8n_distributed_rate_governor_f58');
-const runtimeMode = (db:SqlQueryExecutor)=>qualifyNrj8nTable(db,'nrj8n_f58_runtime_mode');
+const runtimeMode = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_f58_runtime_mode');
 const checksum = (x: unknown) => createHash('sha256').update(canonicalNrj8nJson(x)).digest('hex');
 
-async function requirePostgresQuotaMode(db:SqlQueryExecutor){
-	const row=(await db.query<{mode:string}>(`SELECT mode FROM ${runtimeMode(db)} WHERE singleton=1 FOR SHARE`)).rows[0];
-	if(row?.mode!=='postgres')throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Native Redis is the active quota authority.');
+async function requirePostgresQuotaMode(db: SqlQueryExecutor) {
+	const row = (
+		await db.query<{ mode: string }>(
+			`SELECT mode FROM ${runtimeMode(db)} WHERE singleton=1 FOR SHARE`,
+		)
+	).rows[0];
+	if (row?.mode !== 'postgres')
+		throw new RateGovernorError(
+			503,
+			'GOVERNOR_MODE_CONFLICT',
+			'Native Redis is the active quota authority.',
+		);
 }
 /** Must run in a caller-owned PostgreSQL transaction. One-way latch avoids
  * mixed independent admission state and dropping active cooldown evidence. */
-export async function activateRedisQuotaMode(db:SqlQueryExecutor,marker:string){
-	if(!/^[a-f0-9]{64}$/.test(marker))throw new RateGovernorError(400,'GOVERNOR_MODE_INVALID','Invalid Redis authority marker.');
-	const mode=runtimeMode(db),row=(await db.query<{mode:string;redis_marker:string|null}>(`SELECT mode,redis_marker FROM ${mode} WHERE singleton=1 FOR UPDATE`)).rows[0];
-	if(!row)throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Quota authority unavailable.');
-	if(row.mode==='redis'){
-		if(row.redis_marker!==marker)throw new RateGovernorError(503,'GOVERNOR_MODE_CONFLICT','Redis namespace or pepper differs from durable authority.');
+export async function activateRedisQuotaMode(db: SqlQueryExecutor, marker: string) {
+	if (!/^[a-f0-9]{64}$/.test(marker))
+		throw new RateGovernorError(400, 'GOVERNOR_MODE_INVALID', 'Invalid Redis authority marker.');
+	const mode = runtimeMode(db),
+		row = (
+			await db.query<{ mode: string; redis_marker: string | null }>(
+				`SELECT mode,redis_marker FROM ${mode} WHERE singleton=1 FOR UPDATE`,
+			)
+		).rows[0];
+	if (!row)
+		throw new RateGovernorError(503, 'GOVERNOR_MODE_CONFLICT', 'Quota authority unavailable.');
+	if (row.mode === 'redis') {
+		if (row.redis_marker !== marker)
+			throw new RateGovernorError(
+				503,
+				'GOVERNOR_MODE_CONFLICT',
+				'Redis namespace or pepper differs from durable authority.',
+			);
 		return;
 	}
-	const active=(await db.query<{blocked:boolean}>(`SELECT EXISTS(SELECT 1 FROM ${requests(db)} WHERE status IN('queued','started') OR admitted_at_ms>floor(extract(epoch FROM clock_timestamp())*1000)-1100) OR EXISTS(SELECT 1 FROM ${groups(db)} WHERE manual_hold OR cooldown_until_ms>floor(extract(epoch FROM clock_timestamp())*1000)) AS blocked`)).rows[0];
-	if(!Object.is(active?.blocked,false))throw new RateGovernorError(409,'GOVERNOR_MODE_ACTIVE','Drain compatibility quota requests and cooldowns before Redis activation.');
-	const update=await db.query(`UPDATE ${mode} SET mode='redis',redis_marker=$1 WHERE singleton=1 AND mode='postgres' RETURNING singleton`,[marker]);
-	if(update.rowCount!==1)throw new RateGovernorError(409,'GOVERNOR_MODE_CONFLICT','Quota authority changed.');
+	const active = (
+		await db.query<{ blocked: boolean }>(
+			`SELECT EXISTS(SELECT 1 FROM ${requests(db)} WHERE status IN('queued','started') OR admitted_at_ms>floor(extract(epoch FROM clock_timestamp())*1000)-1100) OR EXISTS(SELECT 1 FROM ${groups(db)} WHERE manual_hold OR cooldown_until_ms>floor(extract(epoch FROM clock_timestamp())*1000)) AS blocked`,
+		)
+	).rows[0];
+	if (!Object.is(active?.blocked, false))
+		throw new RateGovernorError(
+			409,
+			'GOVERNOR_MODE_ACTIVE',
+			'Drain compatibility quota requests and cooldowns before Redis activation.',
+		);
+	const update = await db.query(
+		`UPDATE ${mode} SET mode='redis',redis_marker=$1 WHERE singleton=1 AND mode='postgres' RETURNING singleton`,
+		[marker],
+	);
+	if (update.rowCount !== 1)
+		throw new RateGovernorError(409, 'GOVERNOR_MODE_CONFLICT', 'Quota authority changed.');
 }
 function storedPolicy(policy: GlobalQuotaPolicy) {
 	return {

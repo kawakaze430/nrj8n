@@ -3,7 +3,6 @@ import type { Dispatcher } from 'undici';
 import { Agent, EnvHttpProxyAgent, ProxyAgent, fetch as undiciFetch } from 'undici';
 
 import type { ProxyOption } from '../node-agents';
-import { beginOutboundQuota, matchesOutboundQuota, outboundQuotaConfigured, observeQuotaHeaders, settleQuota, type OutboundQuotaPermit } from '../outbound-quota';
 
 /**
  * Drop-in replacement type for the global `fetch`.
@@ -246,58 +245,33 @@ function lazyValue<T>(factory: () => T): () => T {
  * not a protocol-relative URL, so the authority always comes from `opts.origin`, whose own
  * re-parse keeps any userinfo out of the URL we hand to the caller.
  */
-function resolveTargetUrl(opts: Dispatcher.DispatchOptions): URL {
+export function resolveTargetUrl(opts: Dispatcher.DispatchOptions): URL {
 	if (!opts.origin || !opts.path.startsWith('/')) return new URL(opts.path);
 	return new URL(new URL(opts.origin).origin + opts.path);
 }
 
-/** A quota lease per actual dispatched HTTP hop, including SDK retries and
- * undici redirects. Preserve either undici handler ABI and backpressure callbacks. */
-export function createOutboundQuotaInterceptor():Dispatcher.DispatcherComposeInterceptor{
-	return (dispatch)=>(opts,handler)=>{
-		if(!outboundQuotaConfigured())return dispatch(opts,handler);
-		let url:URL;
-		try{url=resolveTargetUrl(opts);}catch(error){failDispatch(handler,ensureError(error));return true;}
-		if(!matchesOutboundQuota(url.origin))return dispatch(opts,handler);
-		if('upgrade' in opts&&opts.upgrade){failDispatch(handler,Error('Connection upgrade is not supported on a governed origin.'));return true;}
-		const signal='signal' in opts&&opts.signal instanceof AbortSignal?opts.signal:undefined;
-		void (async()=>{
-			let permit:OutboundQuotaPermit|null=null;
-			try{
-				permit=await beginOutboundQuota(url.origin,opts.headers,undefined,signal);
-				if(!permit)throw Error('Configured quota permit missing.');
-				const scoped=permit;
-				let status:number|undefined,headers:unknown,finished=false;
-				let observed:Promise<void>=Promise.resolve();
-				const finish=(complete:boolean)=>{
-					if(finished)return;finished=true;
-					void observed.then(async()=>await settleQuota(scoped,status,headers,complete));
-				};
-				const wrapped=new Proxy(handler,{
-					get(target,property){
-						const original:unknown=Reflect.get(target,property,target);
-						if(typeof original!=='function')return original;
-						return (...args:unknown[])=>{
-							if(property==='onResponseStart'||property==='onHeaders'){
-								const code=args[property==='onResponseStart'?1:0];
-								if(typeof code==='number'&&Number.isInteger(code)&&code>=200&&code<=599){
-									status=code;headers=args[property==='onResponseStart'?2:1];
-									if(code===429)observed=observeQuotaHeaders(scoped,code,headers);
-								}
-							}
-							if(property==='onResponseEnd'||property==='onComplete')finish(status!==undefined);
-							if(property==='onResponseError'||property==='onError'||property==='onRequestUpgrade'||property==='onUpgrade')finish(false);
-							return Reflect.apply(original,target,args) as unknown;
-						};
-					},
-				});
-				dispatch(opts,wrapped);
-			}catch(error){
-				if(permit)await settleQuota(permit,undefined,undefined,false);
-				failDispatch(handler,ensureError(error));
-			}
-		})();
-		return true;
+/** Process-local structural hook. The pure transport subpath has no runtime
+ * import of quota policy, AsyncLocalStorage or streams. Native bootstrap installs
+ * the actual policy through the full backend-network entry point. Look up the
+ * current hook on every hop so prebuilt SDK dispatchers are never missed. */
+export const outboundQuotaDispatchBridgeKey = Symbol.for('nrj8n.f58.transport-policy.v1');
+export function createOutboundQuotaInterceptor(): Dispatcher.DispatcherComposeInterceptor {
+	return (dispatch) => (opts, handler) => {
+		const registry = globalThis as unknown as Partial<
+			Record<symbol, Dispatcher.DispatcherComposeInterceptor>
+		>;
+		const bridge = registry[outboundQuotaDispatchBridgeKey];
+		if (bridge === undefined) return dispatch(opts, handler);
+		if (typeof bridge !== 'function') {
+			failDispatch(handler, Error('Invalid native outbound quota bridge.'));
+			return true;
+		}
+		try {
+			return bridge(dispatch)(opts, handler);
+		} catch (error) {
+			failDispatch(handler, ensureError(error));
+			return true;
+		}
 	};
 }
 
@@ -379,7 +353,7 @@ interface FailableDispatchHandler {
  * Coerces an unknown throw into an `Error`. Kept local so the pure transport core
  * (`@n8n/backend-network/transport`) has no runtime dependency beyond `undici`.
  */
-function ensureError(error: unknown): Error {
+export function ensureError(error: unknown): Error {
 	return error instanceof Error
 		? error
 		: new Error('Error that was not an instance of Error was thrown', { cause: error });
@@ -390,7 +364,7 @@ function ensureError(error: unknown): Error {
  * Mirrors undici's own interceptors (e.g. the DNS interceptor),
  * which pass a `null` controller when erroring before a request reaches the socket.
  */
-function failDispatch(handler: FailableDispatchHandler, error: Error): void {
+export function failDispatch(handler: FailableDispatchHandler, error: Error): void {
 	if (handler.onResponseError) {
 		handler.onResponseError(null, error);
 	} else {

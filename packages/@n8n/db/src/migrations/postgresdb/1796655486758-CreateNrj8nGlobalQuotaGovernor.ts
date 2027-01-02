@@ -2,16 +2,20 @@ import type { MigrationContext, ReversibleMigration } from '../migration-types';
 
 export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMigration {
 	async up({ escape, runQuery }: MigrationContext) {
-		const mode=escape.tableName('nrj8n_f58_runtime_mode');
+		const mode = escape.tableName('nrj8n_f58_runtime_mode');
 		const groups = escape.tableName('nrj8n_upstream_quota_groups_f58'),
 			requests = escape.tableName('nrj8n_distributed_rate_governor_f58');
-		await runQuery(`CREATE TABLE ${mode}(singleton INTEGER PRIMARY KEY CHECK(singleton=1),mode TEXT NOT NULL CHECK(mode IN('postgres','redis')),redis_marker CHAR(64),CHECK (((mode='postgres' AND redis_marker IS NULL) OR (mode='redis' AND redis_marker IS NOT NULL AND redis_marker~'^[a-f0-9]{64}$')) IS TRUE))`);
+		await runQuery(
+			`CREATE TABLE ${mode}(singleton INTEGER PRIMARY KEY CHECK(singleton=1),mode TEXT NOT NULL CHECK(mode IN('postgres','redis')),redis_marker CHAR(64),CHECK (((mode='postgres' AND redis_marker IS NULL) OR (mode='redis' AND redis_marker IS NOT NULL AND redis_marker~'^[a-f0-9]{64}$')) IS TRUE))`,
+		);
 		await runQuery(`INSERT INTO ${mode}(singleton,mode) VALUES(1,'postgres')`);
-		const modeGuard=escape.functionName('nrj8n_f58_mode_guard');
+		const modeGuard = escape.functionName('nrj8n_f58_mode_guard');
 		await runQuery(`CREATE FUNCTION ${modeGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.mode='redis' OR NEW.mode<>'redis' OR NEW.singleton<>1 THEN RAISE EXCEPTION 'Unsafe quota authority transition'; END IF;
 			RETURN NEW; END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_mode_immutable')} BEFORE UPDATE OR DELETE ON ${mode} FOR EACH ROW EXECUTE FUNCTION ${modeGuard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_mode_immutable')} BEFORE UPDATE OR DELETE ON ${mode} FOR EACH ROW EXECUTE FUNCTION ${modeGuard}()`,
+		);
 		await runQuery(`CREATE TABLE ${groups}(
 			group_key CHAR(64) PRIMARY KEY CHECK(group_key~'^[a-f0-9]{64}$'),policy_revision INTEGER NOT NULL CHECK(policy_revision>0),
 			policy_json JSONB NOT NULL,last_observed_ms BIGINT NOT NULL CHECK(last_observed_ms>=0),cooldown_until_ms BIGINT NOT NULL CHECK(cooldown_until_ms>=0),
@@ -40,6 +44,26 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 		await runQuery(
 			`CREATE INDEX ${escape.indexName('nrj8n_f58_inflight')} ON ${requests}(group_key) WHERE status='started'`,
 		);
+		const receipts=escape.tableName('nrj8n_f58_runtime_receipts');
+		await runQuery(`CREATE TABLE ${receipts}(
+			mode_marker CHAR(64) NOT NULL CHECK(mode_marker~'^[a-f0-9]{64}$'),
+			stream_id TEXT NOT NULL CHECK(stream_id~'^[0-9]{1,16}-[0-9]{1,16}$'),
+			receipt_json JSONB NOT NULL,checksum CHAR(64) NOT NULL CHECK(checksum~'^[a-f0-9]{64}$'),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY(mode_marker,stream_id),
+			CHECK((jsonb_typeof(receipt_json)='object' AND receipt_json ?& ARRAY['streamId','groupDigest','permitId','kind','revision','observedAtMs','status','cooldownUntilMs']
+				AND receipt_json-ARRAY['streamId','groupDigest','permitId','kind','revision','observedAtMs','status','cooldownUntilMs']='{}'::jsonb
+				AND receipt_json->>'streamId'=stream_id AND receipt_json->>'groupDigest'~'^[a-f0-9]{64}$'
+				AND receipt_json->>'kind' IN ('consumed','headers429','unknown','completed')) IS TRUE)
+		)`);
+		const receiptGuard=escape.functionName('nrj8n_f58_runtime_receipt_guard');
+		await runQuery(`CREATE FUNCTION ${receiptGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Runtime quota receipts are immutable'; END IF;
+			IF NOT EXISTS(SELECT 1 FROM ${mode} WHERE singleton=1 AND mode='redis' AND redis_marker=NEW.mode_marker FOR SHARE)
+			THEN RAISE EXCEPTION 'Runtime quota receipt authority mismatch'; END IF;
+			RETURN NEW; END; $$`);
+		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f58_runtime_receipt_immutable')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipts} FOR EACH ROW EXECUTE FUNCTION ${receiptGuard}()`);
+
 		const guard = escape.functionName('nrj8n_f58_request_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -64,14 +88,16 @@ export class CreateNrj8nGlobalQuotaGovernor1796655486758 implements ReversibleMi
 		);
 	}
 	async down({ escape, runQuery }: MigrationContext) {
-		const mode=escape.tableName('nrj8n_f58_runtime_mode');
+		const mode = escape.tableName('nrj8n_f58_runtime_mode');
 		const groups = escape.tableName('nrj8n_upstream_quota_groups_f58'),
 			requests = escape.tableName('nrj8n_distributed_rate_governor_f58');
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
-			`SELECT EXISTS(SELECT 1 FROM ${groups}) OR EXISTS(SELECT 1 FROM ${requests}) OR EXISTS(SELECT 1 FROM ${mode} WHERE mode='redis') AS has_data`,
+			`SELECT EXISTS(SELECT 1 FROM ${groups}) OR EXISTS(SELECT 1 FROM ${requests}) OR EXISTS(SELECT 1 FROM ${mode} WHERE mode='redis') OR EXISTS(SELECT 1 FROM ${escape.tableName('nrj8n_f58_runtime_receipts')}) AS has_data`,
 		);
 		if (!Object.is(rows[0]?.has_data, false))
 			throw new Error('Quota governor rollback blocked: preserve upstream request history.');
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f58_runtime_receipts')}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f58_runtime_receipt_guard')}()`);
 		await runQuery(`DROP TABLE ${requests}`);
 		await runQuery(`DROP TABLE ${groups}`);
 		await runQuery(`DROP TABLE ${mode}`);

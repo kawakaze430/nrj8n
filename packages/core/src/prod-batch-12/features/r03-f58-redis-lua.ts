@@ -1,4 +1,4 @@
-/** All ten keys share an operator namespace Redis Cluster hash tag. Redis TIME and a single atomic script are the admission authority.
+/** All thirteen keys share an operator namespace Redis Cluster hash tag. Redis TIME and a single atomic script are the admission authority.
  * Never expire consumed/unknown permits; only unsent reservations can reap. */
 export const F58_REDIS_QUOTA_LUA = `
 local state,starts,entries,active=KEYS[1],KEYS[2],KEYS[3],KEYS[4]
@@ -6,6 +6,10 @@ local op,id,revision,signature=ARGV[1],ARGV[2],tonumber(ARGV[3]),ARGV[4]
 local rps,concurrency,maxQueued,slack,age,maxWait=tonumber(ARGV[5]),tonumber(ARGV[6]),tonumber(ARGV[7]),tonumber(ARGV[8]),tonumber(ARGV[9]),tonumber(ARGV[10])
 local rank=tonumber(ARGV[11])
 if redis.call('GET',KEYS[9])~=ARGV[16] then return {'epoch_mismatch',0} end
+if redis.call('GET',KEYS[11])~=ARGV[18] then return {'config_mismatch',0} end
+local pending=tonumber(redis.call('GET',KEYS[13]) or '-1')
+local streamLength=redis.pcall('XLEN',KEYS[12])
+if not pending or pending<0 or pending~=math.floor(pending) or type(streamLength)~='number' or pending~=streamLength then return {'audit_state_lost',0} end
 local registered=redis.call('HEXISTS',KEYS[10],ARGV[17])
 if registered==1 and redis.call('EXISTS',state)==0 then return {'state_lost',0} end
 if registered==0 then
@@ -20,6 +24,10 @@ local server=redis.call('TIME')
 local now=tonumber(server[1])*1000+math.floor(tonumber(server[2])/1000)
 local prior=tonumber(redis.call('HGET',state,'revision') or '0')
 local last=tonumber(redis.call('HGET',state,'last') or '0')
+local function emitReceipt(kind,x,status)
+  redis.call('XADD',KEYS[12],'*','group',ARGV[17],'permit',id,'kind',kind,'revision',string.format('%.0f',x.revision),'observedAt',string.format('%.0f',math.max(now,last)),'status',string.format('%.0f',status),'cooldownUntil',string.format('%.0f',tonumber(redis.call('HGET',state,'cooldown') or '0')))
+  redis.call('INCR',KEYS[13])
+end
 local function entry(k)
   local x=redis.call('HGET',entries,k)
   if x then return cjson.decode(x) else return nil end
@@ -79,21 +87,32 @@ if op=='finish' or op=='unknown' or op=='headers429' or op=='cancel' then
     return {'held_unknown',0}
   end
   if x.phase~='consumed' and x.phase~='unknown' then return {'not_consumed',0} end
-  if op=='headers429' then observe429(x);save(id,x);return {'observed',0} end
+  if op=='headers429' then
+    local already=x.seen429
+    observe429(x);save(id,x)
+    if not already then emitReceipt('headers429',x,429) end
+    return {'observed',0}
+  end
   if op=='unknown' then
-    if x.phase~='unknown' then redis.call('HINCRBY',state,'unknownCount',1) end
-    x.phase='unknown';save(id,x);return {'held_unknown',0}
+    if x.phase~='unknown' then
+      redis.call('HINCRBY',state,'unknownCount',1)
+      x.phase='unknown';save(id,x);emitReceipt('unknown',x,0)
+    end
+    return {'held_unknown',0}
   end
   local status=tonumber(ARGV[15])
   if not status or status<100 or status>599 then return {'invalid_receipt',0} end
   if status==429 then observe429(x)
   elseif not x.seen429 and now>=tonumber(redis.call('HGET',state,'cooldown') or '0') then redis.call('HSET',state,'consecutive429',0) end
+  emitReceipt('completed',x,status)
   if x.phase=='unknown' then redis.call('HINCRBY',state,'unknownCount',-1) end
   redis.call('ZREM',active,id);redis.call('HDEL',entries,id);redis.call('HSET',state,'activeCount',redis.call('ZCARD',active))
   redis.call('HSET',state,'last',math.max(now,last))
   redis.call('HINCRBY',state,'completed',1)
   return {'completed',0}
 end
+-- Do not start new provider work if durable evidence is not being drained.
+if pending>=100000 then return {'audit_backlog',0} end
 if now<last then return {'clock_regression',math.min(last-now,60000)} end
 if revision<prior or (revision==prior and redis.call('HGET',state,'signature')~=signature) then return {'stale_policy',0} end
 if revision>prior then redis.call('HSET',state,'revision',revision,'signature',signature) end
@@ -108,6 +127,7 @@ if op=='consume' then
   end
   x.phase='consumed';save(id,x)
   redis.call('ZADD',active,9007199254740991,id)
+  emitReceipt('consumed',x,0)
   return {'consumed',x.startBy-now}
 end
 if op~='poll' then return {'invalid_operation',0} end
