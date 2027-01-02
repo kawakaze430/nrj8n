@@ -152,7 +152,8 @@ export const setupTestServer = ({
 	const testServer: TestServer = {
 		app,
 		httpServer,
-		authAgentFor: (user: User) => createAgent(target, { auth: true, user }),
+		authAgentFor: (user: User, options?: { noRest?: boolean }) =>
+			createAgent(target, { auth: true, user, ...options }),
 		authlessAgent: createAgent(target),
 		restlessAgent: createAgent(target, { auth: false, noRest: true }),
 		publicApiAgentFor: (user) => publicApiAgent(target, { user }),
@@ -383,6 +384,7 @@ export const setupTestServer = ({
 						break;
 					case 'nrj8n-foundation':
 						await import('@/controllers/nrj8n-foundation.controller.js');
+						await import('@/controllers/nrj8n-durable-journal.controller.js');
 						break;
 
 					case 'role':

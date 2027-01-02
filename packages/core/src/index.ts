@@ -54,3 +54,5 @@ export {
 	type JournalEvent,
 	type StepReceipt,
 } from './prod-batch-9/features/r03-f41-journal';
+
+export * from './prod-batch-9/features/r03-f41-configured-authority';

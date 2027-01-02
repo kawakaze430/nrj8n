@@ -29,7 +29,7 @@ export const DURABLE_EXECUTION_EVENT_TYPE =
 const Ref = z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),
 	Hex = z.string().regex(/^[a-f0-9]{64}$/);
 export const CreateDurableExecutionSchema = z
-	.object({ workflowId: Ref, executionId: Ref })
+	.object({ workflowId: Ref, executionId: Ref, revision: Hex.optional(), expectedPlanDigest: Hex.optional() })
 	.strict();
 export const UpdateDurableExecutionSchema = z.object({ runId: Hex }).strict();
 export type CreateDurableExecutionInput = z.infer<typeof CreateDurableExecutionSchema>;
@@ -153,6 +153,8 @@ function dto(row: Run, stepRows: readonly StepRow[]) {
 		workflowId: row.workflow_id,
 		executionId: row.execution_id,
 		revision: row.plan_json.revision,
+		planDigest: row.plan_digest,
+		completedStepIds: order.filter(id => stepRows.some(s => s.step_id === id && s.state === 'completed')),
 		status: row.status,
 		sequence: row.sequence,
 		tailHash: row.tail_hash,
@@ -276,12 +278,14 @@ export class DurableExecutionService {
 			!source ||
 			source.tenantId !== p.tenantId ||
 			source.workflowId !== input.workflowId ||
-			source.executionId !== input.executionId
+			source.executionId !== input.executionId ||
+			(input.revision !== undefined && source.revision !== input.revision)
 		)
 			throw fail('DURABLE_PLAN_UNVERIFIED', 'Execution revision unavailable.', 403);
 		const plan = normalizeDurablePlan(source),
 			digest = journalHash(plan),
 			id = journalHash(['f41-run', p.tenantId, input.workflowId, input.executionId]);
+		if (input.expectedPlanDigest !== undefined && digest !== input.expectedPlanDigest) throw fail('DURABLE_PLAN_CONFLICT','Pinned execution plan digest mismatch.');
 		await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
@@ -362,6 +366,44 @@ export class DurableExecutionService {
 			throw fail('DURABLE_JOURNAL_CHANGED', 'Journal head changed; retry a consistent snapshot.');
 		return { events: evidence, ...verified };
 	}
+
+	/** Canonical F01 projection receipt. Verify the real immutable journal and
+	 * its step inventory rather than signing a client-provided completion count. */
+	async projection(p: Principal, id: string) {
+		const row = await this.required(p, id, 'read');
+		if (journalHash(normalizeDurablePlan(row.plan_json)) !== row.plan_digest) throw fail('DURABLE_PLAN_CONFLICT','Persisted plan digest changed.');
+		const chain = await this.journal(p, id);
+		const first = chain.events[0];
+		if (!first || first.kind !== 'execution_created' || typeof first.data !== 'object' || first.data === null || Array.isArray(first.data) || first.data.planDigest !== row.plan_digest || first.data.revision !== row.plan_json.revision) throw fail('DURABLE_JOURNAL_CHANGED','Journal genesis does not bind the immutable plan.');
+		const stepRows = await readSteps(this.db, p, id);
+		const latest = await read(this.db, p, id);
+		if (!latest || row.sequence !== latest.sequence || row.tail_hash !== latest.tail_hash ||
+			chain.sequence !== row.sequence || chain.tailHash !== row.tail_hash)
+			throw fail('DURABLE_JOURNAL_CHANGED', 'Journal changed; retry a consistent snapshot.');
+		const order = validateStepDagOrder(row.plan_json.steps).topologicalOrder;
+		const completed = chain.events.filter(e=>e.kind==='step_completed').map(e=>e.stepId);
+		if (completed.some((step,i)=>step!==order[i]) ||
+			stepRows.filter(s=>s.state==='completed').length!==completed.length ||
+			completed.some(step=>!stepRows.some(s=>s.step_id===step&&s.state==='completed')) ||
+			(row.status==='completed' && completed.length!==order.length))
+			throw fail('DURABLE_JOURNAL_CHANGED', 'Journal completion inventory mismatch.');
+		// The chain and immutable receipt rows must agree, including every
+		// materialized output and receipt identity. Provider signatures were
+		// checked before append; verify stored receipt digests again here.
+		for (const event of chain.events) {
+			if (event.kind !== 'step_completed' && event.kind !== 'step_failed') continue;
+			const step = stepRows.find(s=>s.step_id===event.stepId);
+			const data = event.data;
+			if (!step?.receipt_json || typeof data!=='object' || data===null || Array.isArray(data) ||
+				data.receiptDigest!==journalHash(step.receipt_json) || data.operationId!==step.operation_id ||
+				data.inputDigest!==step.input_digest || data.outputRef!==step.output_ref ||
+				data.outputDigest!==step.output_digest || data.outcome!==step.receipt_json.outcome ||
+				(event.kind==='step_completed' ? step.state!=='completed' : step.state!=='failed'))
+				throw fail('DURABLE_JOURNAL_CHANGED', 'Journal step receipt inventory mismatch.');
+		}
+		return {runId:row.id,planDigest:row.plan_digest,revision:row.plan_json.revision,sequence:row.sequence,tailHash:row.tail_hash,status:row.status,completedStepIds:order.slice(0,completed.length)};
+	}
+
 	/** Advances exactly one next step. A crash after a provider effect but before
 	 * checkpoint completion leaves a reserved stable operation; resume retrieves
 	 * that receipt, never recomputes the already reserved input or a prior step. */
