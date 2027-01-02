@@ -1,5 +1,5 @@
 import {DatabaseConfig} from '@n8n/config';
-import {DataSource,SharedWorkflowRepository,UserRepository,type AuthenticatedRequest} from '@n8n/db';
+import {DataSource,Person,SharedWorkflow,SharedWorkflowRepository,UserRepository,type AuthenticatedRequest,type EntityManager} from '@n8n/db';
 import {Get,Post,Param,ProjectScope,RootLevelController} from '@n8n/decorators';
 import {BadRequestError,ConflictError,ForbiddenError,NotFoundError,ServiceUnavailableError,TooManyRequestsError} from '@n8n/errors';
 import type {Request,Response} from 'express';
@@ -15,18 +15,22 @@ function bridgeToken(req:Request){const m=req.get('Authorization')?.match(/^Bear
 @RootLevelController('/api/v2/nrj8n/gitops-workflow-versioning')
 export class Nrj8nGitOpsVersioningController{
 	constructor(private readonly dataSource:DataSource,private readonly databaseConfig:DatabaseConfig,private readonly sharedWorkflowRepository:SharedWorkflowRepository,private readonly userRepository:UserRepository){}
-	private async actualAcl(p:GitOpsPrincipal,s:F05BridgeScope,action:F05NativeAction,environment?:GitOpsEnvironment){
-		if(p.tenantId!==s.workspaceId||!await this.sharedWorkflowRepository.existsBy({projectId:s.workspaceId,workflowId:s.workflowId}))return false;
-		const user=await this.userRepository.findByIdWithRole(p.actorId);if(!user)return false;
+	private async actualAcl(p:GitOpsPrincipal,s:F05BridgeScope,action:F05NativeAction,environment?:GitOpsEnvironment,manager?:EntityManager){
+		if(p.tenantId!==s.workspaceId)return false;
+		const relationship={projectId:s.workspaceId,workflowId:s.workflowId};
+		const exists=manager?await manager.existsBy(SharedWorkflow,relationship):await this.sharedWorkflowRepository.existsBy(relationship);
+		if(!exists)return false;
+		const user=manager?await manager.findOne(Person,{where:{id:p.actorId,disabled:false},relations:{role:true,authIdentities:true}}):await this.userRepository.findByIdWithRole(p.actorId);if(!user||user.isPending)return false;
 		try{
 			const scope=action==='read'||action==='export'?'workflow:read':(action==='review'||action==='deploy'&&environment==='production'||action==='promote'&&environment==='production'||action==='rollback'&&environment==='production')?'workflow:publish':'workflow:update';
-			return await userHasScopes(user,[scope],false,{workflowId:s.workflowId});
+			return await userHasScopes(user,[scope],false,{workflowId:s.workflowId},manager);
 		}catch{return false;}
 	}
 	private async service(res:Response,work:(svc:NativeF05BridgeService,authority:ConfiguredF05NativeAuthority,db:ReturnType<typeof createNrj8nQueryExecutor>)=>Promise<unknown>){
 		if(!this.dataSource.isInitialized||this.dataSource.options.type!=='postgres')throw new ServiceUnavailableError('Native GitOps revision evidence requires PostgreSQL.');
+		let txRunner:ReturnType<DataSource['createQueryRunner']>|undefined;
 		let authority:ConfiguredF05NativeAuthority;
-		try{authority=new ConfiguredF05NativeAuthority(process.env.NRJ8N_F05_AUTHORITY??'',name=>process.env[name],async(p,s,a,e)=>await this.actualAcl(p,s,a,e));}catch{throw new ServiceUnavailableError('Native GitOps revision authority is not configured.');}
+		try{authority=new ConfiguredF05NativeAuthority(process.env.NRJ8N_F05_AUTHORITY??'',name=>process.env[name],async(p,s,a,e)=>await this.actualAcl(p,s,a,e,txRunner?.isTransactionActive?txRunner.manager:undefined));}catch{throw new ServiceUnavailableError('Native GitOps revision authority is not configured.');}
 		const dataSource=this.dataSource;
 		// Read and release before starting the separate canonical transaction.
 		const db=createNrj8nQueryExecutor({async query(sql, params){
@@ -35,7 +39,7 @@ export class Nrj8nGitOpsVersioningController{
 		}},this.databaseConfig.tablePrefix);
 		try{
 			res.setHeader('Cache-Control','no-store');
-			return await work(new NativeF05BridgeService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>this.dataSource.createQueryRunner(),tablePrefix:this.databaseConfig.tablePrefix}),authority.encryptionKey,authority.revisionKey,authority.bridgeKey,authority),authority,db);
+			return await work(new NativeF05BridgeService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>{txRunner=this.dataSource.createQueryRunner();return txRunner;},tablePrefix:this.databaseConfig.tablePrefix}),authority.encryptionKey,authority.revisionKey,authority.bridgeKey,authority),authority,db);
 		}catch(error){
 			if(error instanceof GitOpsVersioningError){if(error.statusCode===404)throw new NotFoundError(error.message);if(error.statusCode===403)throw new ForbiddenError(error.message);if(error.statusCode===503)throw new ServiceUnavailableError(error.message);if(error.statusCode===400)throw new BadRequestError(error.message);throw new ConflictError(error.message);}
 			if(error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);if(error instanceof z.ZodError)throw new BadRequestError('Invalid canonical GitOps request.');throw error;
