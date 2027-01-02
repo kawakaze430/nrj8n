@@ -92,7 +92,7 @@ function literalFieldMatch(prompt: string, folded: string, key: string) {
 		if (index < 0) return null;
 		offset = index + 1;
 		const start = index > 0 && /["']/.test(prompt[index - 1]) ? index - 1 : index;
-		if (start !== 0 && !/[\s,{;(\[]/.test(prompt[start - 1])) continue;
+		if (start !== 0 && !/[\s,{;([]/.test(prompt[start - 1])) continue;
 		suffix.lastIndex = index + key.length;
 		const match = suffix.exec(prompt);
 		if (match) return match;
