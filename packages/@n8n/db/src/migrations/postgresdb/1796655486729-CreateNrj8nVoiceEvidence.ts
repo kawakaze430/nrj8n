@@ -1,7 +1,7 @@
 import type { MigrationContext, ReversibleMigration } from '../migration-types';
-export class CreateNrj8nVoiceEvidence1796655486729 implements ReversibleMigration{
-	async up({escape,runQuery}:MigrationContext){
-		const sessions=escape.tableName('nrj8n_audio_media_sessions_f29');
+export class CreateNrj8nVoiceEvidence1796655486729 implements ReversibleMigration {
+	async up({ escape, runQuery }: MigrationContext) {
+		const sessions = escape.tableName('nrj8n_audio_media_sessions_f29');
 		await runQuery(`CREATE TABLE ${sessions}(
 			tenant_id TEXT NOT NULL,id UUID NOT NULL,actor_id TEXT NOT NULL,workspace_id TEXT NOT NULL,profile_json JSONB NOT NULL,profile_digest CHAR(64) NOT NULL CHECK(profile_digest~'^[a-f0-9]{64}$'),
 			allow_fallback BOOLEAN NOT NULL,vad_threshold DOUBLE PRECISION NOT NULL CHECK(vad_threshold BETWEEN 0.1 AND 0.95),
@@ -16,16 +16,23 @@ export class CreateNrj8nVoiceEvidence1796655486729 implements ReversibleMigratio
 			 ((profile_json->>'mode'='synthesize' AND ttfa_ms IS NOT NULL AND command_json IS NULL AND (effective_codec=profile_json->>'requestedCodec' OR allow_fallback AND profile_json->>'requestedCodec'='opus' AND effective_codec='pcm16'))
 			 OR (profile_json->>'mode'='voice-command' AND effective_codec='pcm16' AND ttfa_ms IS NULL AND (command_json->>'requiresConfirmation'='true' AND command_json->>'executed'='false') IS TRUE))))
 		)`);
-		const guard=escape.functionName('nrj8n_f29_voice_guard');
+		const guard = escape.functionName('nrj8n_f29_voice_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' OR OLD.state IN('completed','interrupted') OR ROW(NEW.tenant_id,NEW.id,NEW.actor_id,NEW.workspace_id,NEW.profile_json,NEW.profile_digest,NEW.allow_fallback,NEW.vad_threshold) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.id,OLD.actor_id,OLD.workspace_id,OLD.profile_json,OLD.profile_digest,OLD.allow_fallback,OLD.vad_threshold)
 			OR NOT ((OLD.state='queued' AND NEW.state IN('processing','interrupted')) OR (OLD.state='processing' AND NEW.state IN('completed','interrupted'))) THEN RAISE EXCEPTION 'Voice session evidence is immutable or transition invalid'; END IF;RETURN NEW;
 		END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f29_voice_transition')} BEFORE UPDATE OR DELETE ON ${sessions} FOR EACH ROW EXECUTE FUNCTION ${guard}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f29_voice_transition')} BEFORE UPDATE OR DELETE ON ${sessions} FOR EACH ROW EXECUTE FUNCTION ${guard}()`,
+		);
 	}
-	async down({escape,runQuery}:MigrationContext){
-		const sessions=escape.tableName('nrj8n_audio_media_sessions_f29');const rows=await runQuery<Array<{has_data:boolean}>>(`SELECT EXISTS(SELECT 1 FROM ${sessions}) AS has_data`);
-		if(!Object.is(rows[0]?.has_data,false))throw new Error('Voice rollback blocked: preserve session evidence.');
-		await runQuery(`DROP TABLE ${sessions}`);await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f29_voice_guard')}()`);
+	async down({ escape, runQuery }: MigrationContext) {
+		const sessions = escape.tableName('nrj8n_audio_media_sessions_f29');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${sessions}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('Voice rollback blocked: preserve session evidence.');
+		await runQuery(`DROP TABLE ${sessions}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f29_voice_guard')}()`);
 	}
 }
