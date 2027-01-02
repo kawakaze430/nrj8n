@@ -53,3 +53,24 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	TamperEvidentAuditService,
+	GENESIS_AUDIT_HASH,
+	auditSigningBytes,
+	chainAuditEntry,
+	verifyAuditChain,
+	auditMerkleRoot,
+	auditRetentionUntil,
+	buildAuditManifest,
+	packetSigningBytes,
+	verifyAuditPacket,
+	verifySourceAudit,
+	type AuditAuthority,
+	type AuditExporter,
+	type AuditEvent,
+	type SignedAuditEvent,
+	type ChainedAuditEntry,
+	type SignedAuditPacket,
+	type AuditPacketManifest,
+} from './prod-batch-14/features/r03-f70-tamper-evident-audit';
