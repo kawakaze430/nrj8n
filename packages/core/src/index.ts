@@ -59,3 +59,7 @@ export {
 	type FrozenSdkContractPayload,
 } from './prod-batch-4/features/r03-f16-frozen-sdk';
 export { PostgresBatch4FeatureRepository } from './prod-batch-4/db/batch4-postgres-repository';
+
+export { CreateFrozenSdkContractSchema, UpdateFrozenSdkContractSchema, FrozenSdkError } from './prod-batch-4/features/r03-f16-frozen-sdk';
+export { NativeFrozenSdkRegistry, validateNativeContract, type FrozenSdkAuthority } from './prod-batch-4/features/r03-f16-native-registry';
+export { generateFrozenTypescriptSdk } from './prod-batch-4/features/r03-f16-typescript-sdk';

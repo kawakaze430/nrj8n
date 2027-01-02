@@ -39,6 +39,11 @@ export class CreateNrj8nFrozenSdkContracts1796655486716 implements ReversibleMig
 				IF TG_OP = 'DELETE' THEN
 					RAISE EXCEPTION 'Frozen SDK contracts cannot be deleted';
 				END IF;
+				IF NEW.version <> OLD.version + 1 OR
+					(OLD.status = 'superseded' AND NEW.status <> OLD.status) OR
+					(OLD.status = 'deprecated' AND NEW.status = 'frozen') THEN
+					RAISE EXCEPTION 'Frozen SDK lifecycle is forward-only';
+				END IF;
 				IF NEW.id IS DISTINCT FROM OLD.id OR
 					NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR
 					NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key OR
