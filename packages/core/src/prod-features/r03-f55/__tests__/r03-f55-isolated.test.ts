@@ -187,7 +187,9 @@ describe('F55 real scoped Ed25519 capability and configured OAuth transport', ()
 			stored = 0,
 			badBinding = false;
 		const nativeFetch: typeof fetch = async (input, init) => {
-			const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+			const url = new URL(
+				typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+			);
 			expect(init?.redirect).toBe('error');
 			if (url.href === provider.tokenUrl) {
 				providerRequests++;
