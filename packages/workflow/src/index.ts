@@ -155,4 +155,15 @@ declare module 'http' {
 	}
 }
 
-export { canonicalLocale, resolveTextDirection, validIcuKey, parseIcuMessage, messageSignature, renderIcuMessage, validateCompiledLocale, renderCompiledLocale, type IcuNode, type CompiledLocale } from './nrj8n-icu';
+export {
+	canonicalLocale,
+	resolveTextDirection,
+	validIcuKey,
+	parseIcuMessage,
+	messageSignature,
+	renderIcuMessage,
+	validateCompiledLocale,
+	renderCompiledLocale,
+	type IcuNode,
+	type CompiledLocale,
+} from './nrj8n-icu';
