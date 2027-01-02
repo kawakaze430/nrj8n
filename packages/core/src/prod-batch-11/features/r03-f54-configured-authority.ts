@@ -2,7 +2,7 @@ import {createHash,createHmac,createPublicKey,verify,type KeyObject} from 'node:
 import {z} from 'zod';
 import {canonicalNrj8nJson} from '../../prod-batch-1/db/nrj8n-mutation';
 import type {SqlQueryExecutor} from '../../prod-batch-1/db/postgres-repository';
-import {CardPlanSchema,CreateHitlApprovalCardSchema,UpdateHitlApprovalCardSchema,HitlApprovalCardError,type HitlCardAuthority,type CardDecisionReceipt,type CardDeliveryAuthority,type CardDeliveryProof,type CreateHitlApprovalCardInput} from './r03-f54-hitl-approval-cards';
+import {CardPlanSchema,CreateHitlApprovalCardSchema,UpdateHitlApprovalCardSchema,HitlApprovalCardError,type HitlCardAuthority,type CardDecisionReceipt,type CardDeliveryAuthority,type CardDeliveryLookup,type CardDeliveryProof,type CreateHitlApprovalCardInput} from './r03-f54-hitl-approval-cards';
 import {HITL_CHANNELS,HITL_PREVIEW_KINDS,type CardChannel,type CardBinding,type CardAction} from './r03-f54-card-protocol';
 const Ref=z.string().regex(/^[A-Za-z0-9_.:/-]{1,160}$/),Digest=z.string().regex(/^[a-f0-9]{64}$/),Env=z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/),Sig=z.string().regex(/^[a-f0-9]{128}$/);
 const Principal=z.object({tenantId:Ref,actorId:Ref}).strict();
@@ -72,9 +72,9 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority{
 			const response=await this.transport(config.base.replace(/\/$/,'')+'/'+purpose,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret},redirect:'error',signal:ctrl.signal,body:JSON.stringify({principal:p,request})});
 			if(response.status===403)throw denied();if(!response.ok)throw unavailable();
 			const wire=Wire.parse(await bounded(response)),body=wire.body,key=config.keys.some(k=>k.keyId===body.keyId&&k.expiresAtMs>Date.now())?this.keys.get(body.keyId):undefined;
-			if(!key||digest(body.principal)!==digest(p)||body.purpose!==purpose||body.requestDigest!==digest(request)||body.expiresAtMs<=Date.now()||body.expiresAtMs>Date.now()+60000||
+			if(!Object.hasOwn(body,'result')||!key||digest(body.principal)!==digest(p)||body.purpose!==purpose||body.requestDigest!==digest(request)||body.expiresAtMs<=Date.now()||body.expiresAtMs>Date.now()+60000||
 				!verify(null,Buffer.from(canonicalNrj8nJson([service==='policy'?'nrj8n-r22-card-v1':'nrj8n-f54-delivery-v1',body])),key,Buffer.from(wire.signature,'hex')))throw denied();
-			return wire;
+			return {body:{...body,result:body.result},signature:wire.signature};
 		}catch(e){if(e instanceof HitlApprovalCardError)throw e;throw unavailable();}finally{clearTimeout(timer);}
 	}
 	async resolvePlan(p:Principal,request:CreateHitlApprovalCardInput,phase:CardAccess){
@@ -117,7 +117,7 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority{
 	private async deliveryBinding(p:Principal,card:CardBinding){
 		const b=this.binding(p,card);if(!b||card.destinationRef!==b.destinationRef||!await this.access(p,b,'deliver'))throw denied();return b;
 	}
-	private async lookupDelivery(p:Principal,card:CardBinding,key:string){
+	private async lookupDelivery(p:Principal,card:CardBinding,key:string):Promise<CardDeliveryLookup>{
 		const b=await this.deliveryBinding(p,card),wire=await this.request('delivery',p,b,'delivery/lookup',{deliveryKey:key,cardId:card.id,channel:card.channel,destinationRef:card.destinationRef});
 		const value=DeliveryLookup.parse(wire.body.result);
 		return value.state==='found'?{state:'found' as const,proof:{receipt:value.receipt,body:wire.body,signature:wire.signature}}:{state:value.state};
