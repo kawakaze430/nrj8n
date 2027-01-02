@@ -64,8 +64,12 @@ export {
 	cancelAgentRunTransaction,
 	dispatchAgentRunBatch,
 	readAgentExtraction,
+	assertAgentRunIntegrity,
+	listOwnAgentRuns,
 	type AgentRunAuthorizer,
 	type AgentOrchestrationPayload,
 	type McpReadOnlyToolAdapter,
 	type R38InferenceFn,
 } from './prod-batch-1/features/r03-f04-langchain-mcp';
+
+export { ConfiguredF04Authority } from './prod-batch-1/features/r03-f04-configured-authority';
