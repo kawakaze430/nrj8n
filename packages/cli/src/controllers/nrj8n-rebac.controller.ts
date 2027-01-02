@@ -146,7 +146,9 @@ export class Nrj8nRebacController {
 		try{
 			const {p,service}=await this.access(req,res,projectId,true);
 			await this.readPolicy(service,p,id);
-			const release=reserve(projectId,p.actorId),abort=new AbortController(),self=this;
+			const release=reserve(projectId,p.actorId),abort=new AbortController();
+			const authorized = async () => await this.host.authorizeUser(p,true);
+			const readCurrent = async () => await this.readPolicy(service,p,id);
 			const close=()=>{abort.abort();release();};
 			res.setHeader('Content-Type','text/event-stream; charset=utf-8');res.setHeader('X-Accel-Buffering','no');
 			res.once('close',close);
@@ -155,8 +157,8 @@ export class Nrj8nRebacController {
 				let version=0;
 				try{
 					while(!abort.signal.aborted&&Date.now()<deadline){
-						if(!(await self.host.authorizeUser(p,true)))return;
-						const row=await self.readPolicy(service,p,id);
+						if(!(await authorized()))return;
+						const row=await readCurrent();
 						if(version!==row.version){
 							version=row.version;
 							yield 'id: '+version+'\nevent: policy\ndata: '+JSON.stringify({schemaVersion:1,...row})+'\n\n';

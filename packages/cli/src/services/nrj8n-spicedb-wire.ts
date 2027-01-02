@@ -1,4 +1,4 @@
-import { Client, credentials, Metadata, type ServiceError, type ClientUnaryCall } from '@grpc/grpc-js';
+import { Client, credentials, Metadata, type ServiceError } from '@grpc/grpc-js';
 import type { RemoteRebacCheckFn, RemoteRebacCheckInput, RemoteRebacReceipt } from 'n8n-core';
 
 const CHECK = '/authzed.api.v1.PermissionsService/CheckPermission';
@@ -96,7 +96,7 @@ export function deserializeSpiceDbCheck(data:Buffer): Reply {
 	const token = nested(readFields(zed),1);
 	if (!token || !token.length || token.length>4096) throw new Error('Invalid SpiceDB revision.');
 	const zedToken = text.decode(token);
-	if (!zedToken.trim() || /[\u0000-\u001f\u007f]/.test(zedToken)) throw new Error('Invalid SpiceDB revision.');
+	if (!zedToken.trim() || Array.from(zedToken).some(ch=>ch.charCodeAt(0)<=31||ch.charCodeAt(0)===127)) throw new Error('Invalid SpiceDB revision.');
 	const expiry = nested(fields,5);
 	if (expiry) {
 		const timestamp = readFields(expiry), seconds=unique(timestamp,1), nanos=unique(timestamp,2);
@@ -133,9 +133,8 @@ export class Nrj8nSpiceDbClient {
 		const wire = serializeSpiceDbCheck(input), metadata = new Metadata();
 		metadata.set('authorization','Bearer '+this.token);
 		return await new Promise<RemoteRebacReceipt>((resolve,reject) => {
-			let call: ClientUnaryCall | undefined;
-			const abort = () => {call?.cancel();reject(new Error('SpiceDB check aborted.'));};
-			const callback = (error:ServiceError|null,reply?:Reply) => {
+			const abort = () => {call.cancel();reject(new Error('SpiceDB check aborted.'));};
+			const receiveReply = (error:ServiceError|null,reply?:Reply) => {
 				signal.removeEventListener('abort',abort);
 				if (error || !reply || signal.aborted) {
 					reject(new Error('SpiceDB authoritative check unavailable.'));
@@ -143,8 +142,8 @@ export class Nrj8nSpiceDbClient {
 				}
 				resolve({request:{...input},...reply});
 			};
-			call = this.client.makeUnaryRequest<Buffer,Reply>(CHECK, value=>value,deserializeSpiceDbCheck,
-				wire,metadata,{deadline:Date.now()+350},callback);
+			const call = this.client.makeUnaryRequest<Buffer,Reply>(CHECK, value=>value,deserializeSpiceDbCheck,
+				wire,metadata,{deadline:Date.now()+350},receiveReply);
 			signal.addEventListener('abort',abort,{once:true});
 			if(signal.aborted) abort();
 		});

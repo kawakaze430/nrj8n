@@ -132,8 +132,8 @@ export class Nrj8nRebacHost {
 	context(tenant:string) {
 		if(!this.ready)throw new RebacPolicyError('Native ReBAC requires PostgreSQL.',503,'REBAC_UNAVAILABLE');
 		const source=this.source;
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
-			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		const db=createNrj8nQueryExecutor({async query(sql, params){
+			const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}
 		}},this.config.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.config.tablePrefix,
