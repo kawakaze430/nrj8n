@@ -57,17 +57,17 @@ describe('F29 real PostgreSQL voice session and verified PCM/VAD draft', () => {
 			classifications = 0,
 			scoreCalls = 0;
 		const authority: VoiceTtsAuthority = {
-			authorize: (principal, w, ref) =>
-				Promise.resolve(
+			authorize: async (principal, w, ref) =>
+				await Promise.resolve(
 					principal.tenantId === tenantId &&
 						principal.actorId === 'owner' &&
 						w === 'workspace' &&
 						ref === 'profile',
 				),
-			authorizeWorker: (principal) =>
-				Promise.resolve(principal.tenantId === tenantId && principal.actorId === 'worker'),
-			prepare: (principal, i) =>
-				Promise.resolve<VerifiedVoiceProfile>({
+			authorizeWorker: async (principal) =>
+				await Promise.resolve(principal.tenantId === tenantId && principal.actorId === 'worker'),
+			prepare: async (principal, i) =>
+				await Promise.resolve<VerifiedVoiceProfile>({
 					tenantId: foreign ? other.tenantId : principal.tenantId,
 					actorId: principal.actorId,
 					workspaceId: i.workspaceId,
@@ -85,11 +85,11 @@ describe('F29 real PostgreSQL voice session and verified PCM/VAD draft', () => {
 					sileroModel: i.mode === 'voice-command' ? 'silero-vad' : null,
 					commandPolicyRevision: i.mode === 'voice-command' ? 'r10-v1' : null,
 				}),
-			openTts: (principal, profile, binding, codec, signal) => {
+			openTts: async (principal, profile, binding, codec, signal) => {
 				opens++;
-				if (unknown) return Promise.resolve({ state: 'unknown' as const });
+				if (unknown) return await Promise.resolve({ state: 'unknown' as const });
 				if (codec === 'opus')
-					return Promise.resolve({ state: 'unavailable-before-start' as const });
+					return await Promise.resolve({ state: 'unavailable-before-start' as const });
 				const packets = async function* (): AsyncGenerator<NativeVoicePacket> {
 					for (let i = 1; i <= 3; i++) {
 						await delay(2, undefined, { signal });
@@ -102,7 +102,7 @@ describe('F29 real PostgreSQL voice session and verified PCM/VAD draft', () => {
 						};
 					}
 				};
-				return Promise.resolve({ state: 'ready' as const, packets: packets() });
+				return await Promise.resolve({ state: 'ready' as const, packets: packets() });
 			},
 			async *readVoiceInput(
 				principal,
@@ -117,18 +117,18 @@ describe('F29 real PostgreSQL voice session and verified PCM/VAD draft', () => {
 					yield { binding, sequence: i + 1, codec: 'pcm16', sampleRateHz: 16000, bytes };
 				}
 			},
-			sileroScore: (principal, profile, binding, frame) => {
+			sileroScore: async (principal, profile, binding, frame) => {
 				scoreCalls++;
-				return Promise.resolve({
+				return await Promise.resolve({
 					binding,
 					frameDigest: voiceDigest(frame),
 					model: 'silero-vad' as const,
 					score: frame[0] >= 2 && frame[0] <= 4 ? 0.95 : 0.05,
 				});
 			},
-			classifyCommand: (principal, profile, binding, speech) => {
+			classifyCommand: async (principal, profile, binding, speech) => {
 				classifications++;
-				return Promise.resolve({
+				return await Promise.resolve({
 					binding,
 					speechDigest: voiceDigest(speech),
 					action: 'approve-hitl' as const,
