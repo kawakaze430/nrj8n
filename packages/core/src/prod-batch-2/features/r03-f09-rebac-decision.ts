@@ -57,7 +57,7 @@ export function buildScopedRebacRequest(
 	const tenant = identifier(principal.tenantId);
 	const objectId = (local: string) =>
 		Buffer.from(tenant, 'utf8').toString('base64url') +
-		'.' +
+		'/' +
 		Buffer.from(identifier(local), 'utf8').toString('base64url');
 	if (
 		!/^[a-z][a-z0-9_]{0,63}$/.test(target.resourceType) ||

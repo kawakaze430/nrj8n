@@ -1,0 +1,21 @@
+definition user {}
+definition workflow {
+	relation reader: user
+	relation editor: user
+	relation executor: user
+	permission read = reader + editor + executor
+	permission update = editor
+	permission execute = executor + editor
+}
+definition credential {
+	relation reader: user
+	relation editor: user
+	permission read = reader + editor
+	permission update = editor
+}
+definition project {
+	relation reader: user
+	relation editor: user
+	permission read = reader + editor
+	permission update = editor
+}

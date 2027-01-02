@@ -57,6 +57,7 @@ interface PolicyRow extends Record<string, unknown> {
 	status: string;
 	version: number;
 	payload_json: RebacPolicyPayload;
+	audit_checksum: string;
 }
 export class RebacPolicyError extends Error {
 	constructor(
@@ -72,24 +73,39 @@ const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_reliability
 const checksum = (value: unknown) =>
 	createHash('sha256').update(canonicalNrj8nJson(value)).digest('hex');
 
+function assertPolicyIntegrity(row: PolicyRow) {
+	const policy = CreateRebacPolicySchema.parse(row.payload_json);
+	const state = policy.effect === 'deny' ? 'DENIED' : 'REMOTE_REQUIRED';
+	const expected = checksum({
+		tenantId: row.tenant_id, id: row.id, version: row.version,
+		...(row.version === 1 ? {input:policy} : {payload:policy}), state,
+	});
+	if (row.status !== state || row.audit_checksum !== expected)
+		throw new RebacPolicyError('Policy evidence inconsistent.',409,'REBAC_INTEGRITY_FAILED');
+}
 function dto(row: PolicyRow) {
+	assertPolicyIntegrity(row);
 	return { id: row.id, version: row.version, status: row.status, policy: { ...row.payload_json } };
 }
 async function byId(db: SqlQueryExecutor, tenantId: string, id: string, lock = false) {
 	const result = await db.query<PolicyRow>(
-		`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)}
+		`SELECT id,tenant_id,status,version,payload_json,audit_checksum FROM ${table(db)}
 		WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
 		[tenantId, id],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0] ?? null;
+	if (row) assertPolicyIntegrity(row);
+	return row;
 }
 async function byTarget(db: SqlQueryExecutor, p: RebacPrincipal, target: RebacTarget) {
 	const result = await db.query<PolicyRow>(
-		`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)}
+		`SELECT id,tenant_id,status,version,payload_json,audit_checksum FROM ${table(db)}
 		WHERE tenant_id=$1 AND resource_type=$2 AND resource_id=$3 AND relation=$4 AND subject_id=$5`,
 		[p.tenantId, target.resourceType, target.resourceId, target.relation, p.actorId],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0] ?? null;
+	if (row) assertPolicyIntegrity(row);
+	return row;
 }
 async function recordMutation(
 	db: SqlQueryExecutor,
@@ -129,6 +145,7 @@ export class AuthzedRebacService {
 		private readonly coordinator: Nrj8nMutationCoordinator,
 		private readonly canManage: RebacPolicyAuthorizer,
 		private readonly remote: RemoteRebacCheckFn | null,
+		private readonly canCheck?: (principal: RebacPrincipal, target: RebacTarget) => Promise<boolean>,
 	) {}
 
 	private async requireManagement(
@@ -147,12 +164,13 @@ export class AuthzedRebacService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f09.create', idempotencyKey, request: { ...input } },
 			async (db) => {
+				await this.requireManagement(p,input,'create');
 				const id = randomUUID();
 				const state = input.effect === 'deny' ? 'DENIED' : 'REMOTE_REQUIRED';
 				const result = await db.query<PolicyRow>(
 					`INSERT INTO ${table(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
 				 VALUES($1,$2,$3,$4,$5::jsonb,$6) ON CONFLICT(tenant_id,resource_type,resource_id,relation,subject_id) DO NOTHING
-				 RETURNING id,tenant_id,status,version,payload_json`,
+				 RETURNING id,tenant_id,status,version,payload_json,audit_checksum`,
 					[
 						id,
 						p.tenantId,
@@ -174,6 +192,23 @@ export class AuthzedRebacService {
 		);
 	}
 
+	async list(p: RebacPrincipal, limit = 25, offset = 0) {
+		if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+			!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+			throw new RebacPolicyError('Invalid policy pagination.');
+		const rows = await this.db.query<PolicyRow>(
+			`SELECT id,tenant_id,status,version,payload_json,audit_checksum FROM ${table(this.db)}
+			WHERE tenant_id=$1 ORDER BY updated_at DESC,id DESC LIMIT $2 OFFSET $3`,
+			[p.tenantId,limit,offset],
+		);
+		const result: Array<ReturnType<typeof dto>> = [];
+		for (const row of rows.rows) {
+			if (await this.canManage(p,row.payload_json,row.payload_json.subjectId,'read'))
+				result.push(dto(row));
+		}
+		return result;
+	}
+
 	async getById(p: RebacPrincipal, id: string) {
 		const row = await byId(this.db, p.tenantId, id);
 		if (!row) return null;
@@ -193,10 +228,11 @@ export class AuthzedRebacService {
 				if (!row || row.version !== input.version)
 					throw new RebacPolicyError('Policy version changed.', 409, 'VERSION_CONFLICT');
 				const payload = { ...row.payload_json, effect: input.effect };
+				await this.requireManagement(p,payload,'update');
 				const state = input.effect === 'deny' ? 'DENIED' : 'REMOTE_REQUIRED';
 				const result = await db.query<PolicyRow>(
 					`UPDATE ${table(db)} SET status=$3,payload_json=$4::jsonb,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
-				 WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json`,
+				 WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json,audit_checksum`,
 					[
 						p.tenantId,
 						id,
@@ -223,7 +259,10 @@ export class AuthzedRebacService {
 		const target = RebacTargetSchema.parse(raw);
 		buildScopedRebacRequest(p, target);
 		const before = await byTarget(this.db, p, target);
-		let decision = await evaluateRebac(p, target, before?.payload_json.effect ?? null, this.remote);
+		const nativeAllowed = async () => !this.canCheck || await this.canCheck(p,target);
+		let decision = (await nativeAllowed())
+			? await evaluateRebac(p, target, before?.payload_json.effect ?? null, this.remote)
+			: denyRebac('local_denied');
 		if (decision.decision === 'ALLOW') {
 			const after = await byTarget(this.db, p, target);
 			if (
@@ -231,7 +270,7 @@ export class AuthzedRebacService {
 				!after ||
 				before.id !== after.id ||
 				before.version !== after.version ||
-				after.payload_json.effect !== 'allow'
+				after.payload_json.effect !== 'allow' || !(await nativeAllowed())
 			) {
 				decision = denyRebac('policy_changed');
 			}
@@ -252,9 +291,14 @@ export class AuthzedRebacService {
 				!latest ||
 				latest.version !== before.version ||
 				latest.id !== before.id ||
-				latest.payload_json.effect !== 'allow'
-			)
+				latest.payload_json.effect !== 'allow' || !(await nativeAllowed())
+			) {
+				await new PostgresUsageLedgerRepository(this.db).append({
+					...p, featureId:'R03-F09', entityId:before?.id ?? checksum({tenantId:p.tenantId,target}),
+					action:'rebac_denied_after_recheck', latencyMs:0,
+				});
 				return denyRebac('policy_changed');
+			}
 		}
 		return decision;
 	}
@@ -270,4 +314,6 @@ export type {
 	RebacTarget,
 	RemoteRebacCheckFn,
 	RemoteRebacReceipt,
+	RemoteRebacCheckInput,
+	RebacDecision,
 } from './r03-f09-rebac-decision';

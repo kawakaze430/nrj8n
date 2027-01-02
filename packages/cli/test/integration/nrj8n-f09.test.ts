@@ -128,5 +128,8 @@ describe('F09 tenant ReBAC policy restrictions and fail-closed remote check', ()
 		await expect(
 			db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`, [tenantId, id]),
 		).rejects.toThrow('ReBAC restriction deletion prohibited');
+		await db.query(`UPDATE ${table} SET version=version+1,audit_checksum=$3 WHERE tenant_id=$1 AND id=$2`,[tenantId,id,'0'.repeat(64)]);
+		await expect(service.getById(admin,id)).rejects.toMatchObject({code:'REBAC_INTEGRITY_FAILED'});
+		await expect(service.check(actor,target)).rejects.toMatchObject({code:'REBAC_INTEGRITY_FAILED'});
 	});
 });

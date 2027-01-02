@@ -48,6 +48,9 @@ describe('F09 fail-closed tenant permission checks', () => {
 		);
 		expect(request.resourceId).not.toBe(other.resourceId);
 		expect(request.subjectId).not.toBe(other.subjectId);
+		expect(request.resourceId).toBe('dGVuYW50LWE/d29ya2Zsb3ctYQ');
+		expect(request.subjectId).toBe('dGVuYW50LWE/YWN0b3I');
+		expect(request.resourceId).toMatch(/^[A-Za-z0-9_/-]+$/);
 		expect(
 			FeatureModule.RebacTargetSchema.safeParse({ ...target, subjectId: 'other' }).success,
 		).toBe(false);
