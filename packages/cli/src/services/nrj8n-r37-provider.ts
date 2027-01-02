@@ -17,7 +17,7 @@ const identifier = z
 	.string()
 	.min(1)
 	.max(256)
-	.refine((v) => !!v.trim() && !/[\u0000-\u001f\u007f]/.test(v));
+	.refine((v) => !!v.trim() && ![...v].some((char) => char.charCodeAt(0) <= 31 || char.charCodeAt(0) === 127));
 const Origin = z
 	.string()
 	.url()
