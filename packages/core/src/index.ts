@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -56,6 +57,9 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 
 export {
 	StripeBillingService,
+	StripeBillingError,
+	CreateBillingMeterSchema,
+	UpdateBillingMeterSchema,
 	verifyStripeWebhookSignature,
 	parseStripeInvoiceEvidence,
 	projectInvoice,

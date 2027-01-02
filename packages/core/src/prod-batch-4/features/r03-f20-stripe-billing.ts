@@ -7,6 +7,7 @@ import {
 } from '../../prod-batch-1/db/nrj8n-mutation';
 import {
 	qualifyNrj8nTable,
+	PostgresUsageLedgerRepository,
 	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import {
@@ -217,6 +218,7 @@ export class StripeBillingService {
 		private readonly gateway: StripeMeterGateway | null,
 	) {}
 	async create(p: Principal, key: string, raw: unknown) {
+		const started=Date.now();
 		validateScope(p);
 		const input = CreateBillingMeterSchema.parse(raw);
 		if (!(await this.authority.authorize(p, input.subscriptionId, 'meter'))) throw denied();
@@ -253,6 +255,7 @@ export class StripeBillingService {
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f20.meter', idempotencyKey: key, request: { id, intentDigest } },
 			async (db) => {
+				if(!await this.authority.authorize(p,input.subscriptionId,'meter'))throw denied();
 				const t = table(db, 'nrj8n_stripe_billing_metering_f20');
 				const added = await db.query(
 					`INSERT INTO ${t}(id,tenant_id,usage_source,usage_event_id,intent_json,intent_digest,status) VALUES($1,$2,$3,$4,$5::jsonb,$6,'pending') ON CONFLICT(tenant_id,usage_source,usage_event_id) DO NOTHING RETURNING id`,
@@ -265,13 +268,14 @@ export class StripeBillingService {
 						409,
 						'METER_EVENT_CONFLICT',
 					);
-				if (added.rowCount === 1)
+				if (added.rowCount === 1){
+					await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F20',entityId:id,action:'meter_intent',latencyMs:Math.max(0,Date.now()-started)});
 					await new PostgresNrj8nOutbox(db).enqueue({
 						tenantId: p.tenantId,
 						eventKey: 'stripe-meter:' + id,
 						topic: METER_TOPIC,
 						payload: { intentId: id },
-					});
+					});}
 				return {
 					id,
 					status: existing.status,
@@ -303,12 +307,29 @@ export class StripeBillingService {
 			return null;
 		return row.projection_json;
 	}
+	/** Read only verified invoice evidence; a meter receipt or portal session is
+	 * never a payment or entitlement grant. Mixed/contradictory evidence holds. */
+	async subscriptionEvidence(p:Principal,subscriptionId:string,accountKey:string,livemode:boolean,nowSeconds=Math.floor(Date.now()/1000)){
+		validateScope(p);sub.parse(subscriptionId);ref.parse(accountKey);
+		if(!await this.authority.authorize(p,subscriptionId,'read'))throw denied();
+		const rows=(await this.db.query<InvoiceRow>(`SELECT tenant_id,projection_json FROM ${table(this.db,'nrj8n_stripe_invoices_f20')}
+			WHERE tenant_id=$1 AND account_key=$2 AND livemode=$3 AND projection_json->'invoice'->>'subscriptionId'=$4
+			ORDER BY updated_at DESC,invoice_id LIMIT 101`,[p.tenantId,accountKey,livemode,subscriptionId])).rows;
+		const invoices=rows.slice(0,100).map(r=>r.projection_json);
+		const current=invoices.filter(x=>x.invoice.periodStart<=nowSeconds&&nowSeconds<x.invoice.periodEnd);
+		const evidence=rows.length>100||current.some(x=>x.reviewRequired)||current.some(x=>x.invoice.state==='paid')&&current.some(x=>x.invoice.state!=='paid')?'review_required':
+			current.length===0?'no_verified_current_period':current.every(x=>x.invoice.state==='paid')?'verified_paid_period':'payment_not_verified';
+		if(!await this.authority.authorize(p,subscriptionId,'read'))throw denied();
+		return {subscriptionId,accountKey,livemode,evidence,invoices,truncated:rows.length>100};
+	}
+
 	async processWebhook(
 		endpointId: string,
 		raw: Buffer,
 		header: string,
 		nowSeconds = Math.floor(Date.now() / 1000),
 	) {
+		const started=Date.now();
 		ref.parse(endpointId);
 		const profile = await this.authority.endpoint(endpointId);
 		if (
@@ -362,10 +383,20 @@ export class StripeBillingService {
 				}),
 				request: { eventDigest },
 			},
-			async (db) => await storeInvoice(db, binding.tenantId, evidence, eventDigest),
+			async (db) => {
+				const current=PriceBinding.parse(await this.authority.subscription(evidence.accountKey,evidence.livemode,evidence.customerId,evidence.subscriptionId));
+				if(current.tenantId!==binding.tenantId||current.accountKey!==evidence.accountKey||current.livemode!==evidence.livemode||current.customerId!==evidence.customerId||current.subscriptionId!==evidence.subscriptionId||current.currency!==evidence.currency)throw denied();
+				const result=await storeInvoice(db,binding.tenantId,evidence,eventDigest);
+				if(!result.eventDeduplicated){
+					await new PostgresUsageLedgerRepository(db).append({tenantId:binding.tenantId,actorId:'stripe-webhook',featureId:'R03-F20',entityId:evidence.invoiceId,action:'invoice_event',latencyMs:Math.max(0,Date.now()-started)});
+					await new PostgresNrj8nOutbox(db).enqueue({tenantId:binding.tenantId,eventKey:'stripe-invoice:'+hash([evidence.accountKey,evidence.livemode,evidence.eventId]),topic:STRIPE_BILLING_EVENT_TYPE,payload:{eventId:evidence.eventId,invoiceId:evidence.invoiceId,eventDigest}});
+				}
+				return result;
+			},
 		);
 	}
 	async dispatch(p: Principal) {
+		const started=Date.now();
 		validateScope(p);
 		if (!this.gateway) return { status: 'pending' };
 		const outbox = new PostgresNrj8nOutbox(this.db),
@@ -400,9 +431,10 @@ export class StripeBillingService {
 				receipt.livemode !== price.livemode
 			)
 				throw new Error('Receipt scope mismatch.');
-		} catch {
-			await outbox.retry(p.tenantId, claim.id, claim.leaseId, 5);
-			return { status: 'pending_retry' };
+		} catch(error) {
+			const hold=error instanceof StripeBillingError&&['STRIPE_RECONCILIATION_REQUIRED','STRIPE_SUBMISSION_CONFLICT'].includes(error.code);
+			await outbox.retry(p.tenantId, claim.id, claim.leaseId, hold?3600:5);
+			return { status: hold?'reconciliation_required':'pending_retry' };
 		}
 		return await this.coordinator.execute(
 			{
@@ -412,6 +444,7 @@ export class StripeBillingService {
 				request: { id, receiptId: receipt.receiptId },
 			},
 			async (db) => {
+				if(!await this.authority.authorize(p,price.subscriptionId,'dispatch'))throw denied();
 				const current = await findMeter(db, p.tenantId, id, true);
 				if (!current || (current.receipt_id && current.receipt_id !== receipt.receiptId))
 					throw new StripeBillingError('Meter receipt conflict.', 409, 'METER_RECEIPT_CONFLICT');
@@ -421,6 +454,7 @@ export class StripeBillingService {
 					`UPDATE ${table(db, 'nrj8n_stripe_billing_metering_f20')} SET status='submitted',receipt_id=$3,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`,
 					[p.tenantId, id, receipt.receiptId],
 				);
+				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F20',entityId:id,action:'meter_submitted',latencyMs:Math.max(0,Date.now()-started)});
 				return { status: 'submitted', id, receiptId: receipt.receiptId };
 			},
 		);
