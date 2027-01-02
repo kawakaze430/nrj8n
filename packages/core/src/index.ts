@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -71,3 +72,5 @@ export {
 	PureWasmtimeProvider,
 	type NativeWasmArtifacts,
 } from './prod-batch-9/features/r03-f45-wasmtime-provider';
+
+export { ConfiguredSandboxAuthority } from './prod-batch-9/features/r03-f45-configured-authority';
