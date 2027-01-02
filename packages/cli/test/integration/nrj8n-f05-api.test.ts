@@ -18,7 +18,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire',(
 		expect((await server.restlessAgent.post(path+'/revisions').set('Idempotency-Key','one').send(input)).status).toBe(401);
 		expect((await server.authAgentFor(stranger,{noRest:true}).get(path)).status).toBe(403);
 		expect((await agent.get(path).set('x-actor-id','spoof')).status).toBe(403);
-		expect((await agent.get(root+project.id+'/'+otherWorkflow.id)).status).toBe(404);
+		expect((await agent.get(root+project.id+'/'+otherWorkflow.id)).status).toBe(403);
 		expect((await agent.post(path+'/revisions').send(input)).status).toBe(400);
 		expect((await agent.post(path+'/revisions').set('Idempotency-Key','one').send(input)).status).toBe(503);
 		if(Container.get(DataSource).options.type!=='postgres')return;

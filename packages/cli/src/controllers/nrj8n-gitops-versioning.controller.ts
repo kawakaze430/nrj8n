@@ -86,25 +86,25 @@ export class Nrj8nGitOpsVersioningController{
 	@Post('/bridge/revision/import',{skipAuth:true,ipRateLimit:true})
 	async bridgeImport(req:Request,res:Response):Promise<void>{const i=F05BridgeImportSchema.safeParse(req.body);if(!i.success)throw new BadRequestError('Invalid canonical import request.');await this.bridge(req,res,i.data.principal,i.data.scope,async svc=>await svc.revisionImport(i.data));}
 	@Get('/:projectId/:workflowId')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async list(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.list(p,s));}
 	@Post('/:projectId/:workflowId/revisions')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async create(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{
 		const i=CreateGitOpsVersionSchema.safeParse(req.body);if(!i.success||i.data.workflowId!==workflowId)throw new BadRequestError('Invalid canonical workflow revision.');
 		const key=requestKey(req);return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.createRevision(p,s,key,i.data));
 	}
 	@Get('/:projectId/:workflowId/revisions/:digest')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async revision(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('digest')digest:string):Promise<unknown>{return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.readMetadata(p,s,digest));}
 	@Post('/:projectId/:workflowId/revisions/:id/promotions')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async stage(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const i=UpdateGitOpsVersionSchema.safeParse(req.body);if(!i.success||i.data.targetEnvironment!=='staging')throw new BadRequestError('Production activation requires the canonical reviewed F53 bridge.');
 		const key=requestKey(req);return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.stage(p,s,id,key,i.data));
 	}
 	@Post('/:projectId/:workflowId/revisions/:id/rollback')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async reviewedRollback(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const input=F05BridgePromotionSchema.shape.request.omit({operationRef:true,revisionId:true}).safeParse(req.body);
 		if(!input.success)throw new BadRequestError('Independent reviewed rollback evidence is required.');
@@ -114,10 +114,10 @@ export class Nrj8nGitOpsVersioningController{
 		});
 	}
 	@Get('/:projectId/:workflowId/promotions/:id')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async promotion(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{return await this.native(req,res,projectId,workflowId,async(svc,p,s)=>await svc.promotionMetadata(p,s,id));}
 	@Get('/:projectId/:workflowId/promotions/:id/events')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async events(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<void>{
 		await this.native(req,res,projectId,workflowId,async(svc,p,s)=>{
 			let state=await svc.promotionMetadata(p,s,id),last='';
