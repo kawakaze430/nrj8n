@@ -615,7 +615,7 @@ export class ShadowEvalService {
 			}
 			const promotionDigest=hash(receipt);
 			return (await this.coordinator.execute({...worker,operation:'f46.canonical.applied-result',idempotencyKey:hash([claim.id,claim.leaseId]),request:{id,promotionDigest}},async db=>{
-				const current=await readRun(db,worker,id,true);
+				const started=Date.now(),current=await readRun(db,worker,id,true);
 				if(current.status!=='promotion_queued'||current.canonical_promotion_id!==receipt.promotionId||current.promotion_evidence_digest!==request.shadow.evidenceDigest)throw fail('SHADOW_PROMOTION_CONFLICT','Canonical queue changed.');
 				if(!await new PostgresNrj8nOutbox(db).complete(worker.tenantId,claim.id,claim.leaseId))throw fail('SHADOW_PROMOTION_LEASE_LOST','Canonical promotion lease lost.');
 				await db.query(`UPDATE ${runTable(db)} SET status='promoted',version=version+1,promotion_digest=$3,canonical_receipt_json=$4::jsonb WHERE tenant_id=$1 AND id=$2 AND status='promotion_queued'`,[worker.tenantId,id,promotionDigest,canonicalNrj8nJson(receipt)]);
