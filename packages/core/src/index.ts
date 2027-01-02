@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -53,3 +54,34 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	ALLOWED_CDC_SOURCES,
+	CdcIngestorError,
+	CdcIngestorService,
+	CreateCdcBatchSchema,
+	TrustedCdcPageSchema,
+	UpdateCdcBatchSchema,
+	captureCdcBatchTransaction,
+	readCdcStreamCursor,
+	setCdcStreamPauseTransaction,
+	dispatchCdcIndex,
+	type CdcIngestorPayload,
+	type CdcAuthority,
+	type CdcPrincipal,
+	type CdcSourceType,
+	type CdcSourceLoader,
+	type CdcContentLoader,
+	type CdcDlpAdapter,
+	type CdcIndexAdapter,
+} from './prod-batch-11/features/r03-f52-cdc-ingestor';
+export {
+	cdcTextDigest,
+	validateCdcCursorPair,
+} from './prod-batch-11/features/r03-f52-cdc-integrity';
+export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';
+
+export {
+	ConfiguredCdcGateway,
+	cdcWireDigest,
+} from './prod-batch-11/features/r03-f52-configured-gateway';
