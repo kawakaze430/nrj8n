@@ -1,0 +1,64 @@
+import {DatabaseConfig} from '@n8n/config';
+import {DataSource,ProjectRepository,type AuthenticatedRequest} from '@n8n/db';
+import {Get,Post,Param,ProjectScope,RootLevelController} from '@n8n/decorators';
+import {BadRequestError,ConflictError,ForbiddenError,NotFoundError,ServiceUnavailableError,TooManyRequestsError} from '@n8n/errors';
+import type {Response} from 'express';
+import {z} from 'zod';
+import {ConfiguredConnectorAuthority,Tier1ConnectorService,Tier1ConnectorError,ConnectorProtocolError,CreateTier1ConnectorSchema,UpdateTier1ConnectorSchema,SignedConnectorObservationSchema,ReserveConnectorRateSchema,Nrj8nMutationCoordinator,Nrj8nIdempotencyConflict,PostgresTenantRateLimiter,createNrj8nQueryExecutor,SPOOFABLE_IDENTITY_HEADERS} from 'n8n-core';
+import {userHasScopes} from '@/permissions.ee/check-access';
+const Key=z.string().min(1).max(255);
+const Body=z.discriminatedUnion('action',[
+	z.object({action:z.literal('register'),idempotencyKey:Key,input:CreateTier1ConnectorSchema}).strict(),
+	z.object({action:z.literal('observe'),idempotencyKey:Key,input:SignedConnectorObservationSchema}).strict(),
+	z.object({action:z.literal('reserve'),idempotencyKey:Key,input:ReserveConnectorRateSchema}).strict(),
+	z.object({action:z.literal('deprecate'),idempotencyKey:Key,input:UpdateTier1ConnectorSchema}).strict(),
+]);
+@RootLevelController('/api/v2/nrj8n/tier1-certified-connector-matrix')
+export class Nrj8nTier1ConnectorController{
+	constructor(private readonly dataSource:DataSource,private readonly databaseConfig:DatabaseConfig,private readonly projectRepository:ProjectRepository){}
+	private async service(req:AuthenticatedRequest,res:Response,projectId:string,work:(svc:Tier1ConnectorService)=>Promise<unknown>){
+		for(const [key,value] of Object.entries(req.headers)){if(value!==undefined&&SPOOFABLE_IDENTITY_HEADERS.some(h=>h===key.toLowerCase()))throw new ForbiddenError('Spoofed identity headers are forbidden.');}
+		if(!await this.projectRepository.existsBy({id:projectId}))throw new NotFoundError('Project not found.');
+		if(!this.dataSource.isInitialized||this.dataSource.options.type!=='postgres')throw new ServiceUnavailableError('Native connector evidence requires PostgreSQL.');
+		let authority:ConfiguredConnectorAuthority;
+		try{authority=new ConfiguredConnectorAuthority(process.env.NRJ8N_CONNECTOR_AUTHORITY??'',async(person,contract)=>{
+			if(person.actorId!==req.user.id||person.tenantId!==projectId||contract.workspaceId!==projectId)return false;
+			try{return await userHasScopes(req.user,['credential:read'],false,{credentialId:contract.credentialRef});}catch{return false;}
+		});}catch{throw new ServiceUnavailableError('Native connector certifier is not configured.');}
+		const runner=this.dataSource.createQueryRunner();try{
+			await runner.connect();const db=createNrj8nQueryExecutor(runner,this.databaseConfig.tablePrefix);
+			const limit=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:2}).consume(projectId,'connector-certification:api');
+			if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('Connector evidence API rate exceeded.');}
+			res.setHeader('Cache-Control','no-store');
+			return await work(new Tier1ConnectorService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>this.dataSource.createQueryRunner(),tablePrefix:this.databaseConfig.tablePrefix}),authority));
+		}catch(error){
+			if(error instanceof Tier1ConnectorError){if(error.statusCode===404)throw new NotFoundError('Connector connection unavailable.');if(error.statusCode===503)throw new ServiceUnavailableError(error.message);if(error.statusCode===429)throw new TooManyRequestsError(error.message);throw new ConflictError(error.message);}
+			if(error instanceof ConnectorProtocolError||error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);
+			if(error instanceof z.ZodError)throw new BadRequestError('Invalid connector evidence schema.');throw error;
+		}finally{await runner.release();}
+	}
+	@Get('/:projectId/:connectionRef')
+	@ProjectScope('project:read')
+	async health(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('connectionRef')connectionRef:string):Promise<unknown>{
+		return await this.service(req,res,projectId,async svc=>await svc.health({tenantId:projectId,actorId:req.user.id},{workspaceId:projectId,connectionRef}));
+	}
+	@Get('/:projectId/nightly/:runId')
+	@ProjectScope('project:read')
+	async nightly(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('runId')runId:string):Promise<unknown>{
+		return await this.service(req,res,projectId,async svc=>await svc.nightly({tenantId:projectId,actorId:req.user.id},projectId,runId));
+	}
+	@Post('/:projectId/:connectionRef')
+	@ProjectScope('project:update')
+	async post(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('connectionRef')connectionRef:string):Promise<unknown>{
+		const parsed=Body.safeParse(req.body as unknown);if(!parsed.success)throw new BadRequestError('Invalid connector evidence schema.');
+		const i=parsed.data,p={tenantId:projectId,actorId:req.user.id},s={workspaceId:projectId,connectionRef};
+		return await this.service(req,res,projectId,async svc=>{
+			switch(i.action){
+				case 'register':if(i.input.workspaceId!==projectId||i.input.connectionRef!==connectionRef)throw new NotFoundError('Connector connection unavailable.');return await svc.create(p,i.idempotencyKey,i.input);
+				case 'observe':return await svc.recordObservation(p,i.idempotencyKey,s,i.input);
+				case 'reserve':return await svc.reserve(p,i.idempotencyKey,s,i.input);
+				case 'deprecate':return await svc.update(p,i.idempotencyKey,s,i.input);
+			}
+		});
+	}
+}
