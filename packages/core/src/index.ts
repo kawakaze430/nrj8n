@@ -33,6 +33,7 @@ export {
 export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
+	canonicalNrj8nJson,
 	Nrj8nMutationCoordinator,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
@@ -41,6 +42,7 @@ export {
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
+	ALLOWED_CDC_SOURCES,
 	CdcIngestorError,
 	CdcIngestorService,
 	CreateCdcBatchSchema,
@@ -52,10 +54,14 @@ export {
 	dispatchCdcIndex,
 	type CdcIngestorPayload,
 	type CdcAuthority,
+	type CdcPrincipal,
+	type CdcSourceType,
 	type CdcSourceLoader,
 	type CdcContentLoader,
 	type CdcDlpAdapter,
 	type CdcIndexAdapter,
 } from './prod-batch-11/features/r03-f52-cdc-ingestor';
-export { cdcTextDigest } from './prod-batch-11/features/r03-f52-cdc-integrity';
+export { cdcTextDigest, validateCdcCursorPair } from './prod-batch-11/features/r03-f52-cdc-integrity';
 export { PostgresBatch11FeatureRepository } from './prod-batch-11/db/batch11-postgres-repository';
+
+export { ConfiguredCdcGateway, cdcWireDigest } from './prod-batch-11/features/r03-f52-configured-gateway';
