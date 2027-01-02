@@ -146,6 +146,10 @@ export class Server extends AbstractServer {
 			void this.loadNodesAndCredentials.setupHotReload();
 		}
 
+		if (process.env.NRJ8N_F02_BUS_CONFIG) {
+			const { Nrj8nCloudEventsWorker } = await import('@/events/nrj8n-cloudevents-worker.js');
+			Container.get(Nrj8nCloudEventsWorker).start();
+		}
 		this.markAsReady();
 
 		this.eventService.emit('server-started');

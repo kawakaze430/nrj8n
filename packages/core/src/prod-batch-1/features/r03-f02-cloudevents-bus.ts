@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { constantTimeEqualUtf8 } from '../../security/nrj8n-auth-guard';
 import {
 	canonicalNrj8nJson,
 	type Nrj8nMutationCoordinator,
+	type Nrj8nJson,
 	PostgresNrj8nOutbox,
 } from '../db/nrj8n-mutation';
 import {
@@ -78,7 +80,7 @@ type BusTransport = (
 		targetChannel: CloudEventsBusPayload['targetChannel'];
 		attempt: number;
 	},
-) => Promise<void>;
+) => Promise<void | string>;
 
 function requireSecret(secret: string): void {
 	if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
@@ -345,13 +347,48 @@ export async function claimCloudEventsDeliveryBatch(
 	tenantId: string,
 	limit = 10,
 	leaseSeconds = 30,
+	channels?: readonly CloudEventsBusPayload['targetChannel'][],
 ) {
-	return await new PostgresNrj8nOutbox(db).claim(
-		tenantId,
-		limit,
-		leaseSeconds,
-		CLOUD_EVENTS_DELIVERY_TOPIC,
+	if (!channels)
+		return await new PostgresNrj8nOutbox(db).claim(
+			tenantId,
+			limit,
+			leaseSeconds,
+			CLOUD_EVENTS_DELIVERY_TOPIC,
+		);
+	// A delivery worker must not lease work for a transport it does not implement.
+	// Unsupported/temporarily unconfigured channels remain durable and untouched.
+	if (
+		!tenantId || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+		!Number.isSafeInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 300 ||
+		!channels.length || channels.some((channel) => !['internal-bus','webhook','grpc-stream'].includes(channel))
+	)
+		throw new RangeError('Invalid native CloudEvents lease bounds.');
+	const outbox = qualifyNrj8nTable(db, 'nrj8n_mutation_outbox');
+	const events = qualifyNrj8nTable(db, 'nrj8n_core_f02_state_f02');
+	const leaseId = randomUUID();
+	const result = await db.query<{
+		id: string; event_key: string; tenant_id: string; topic: string;
+		payload_text: string; attempts: number; lease_id: string;
+	}>(
+		`WITH next AS (
+			SELECT o.id FROM ${outbox} o JOIN ${events} e
+			ON e.id=o.payload_json->>'jobId' AND e.tenant_id=o.tenant_id
+			WHERE o.tenant_id=$1 AND o.topic=$5 AND o.delivered_at IS NULL
+			AND o.available_at<=clock_timestamp() AND (o.lease_until IS NULL OR o.lease_until<=clock_timestamp())
+			AND e.status IN ('queued','retrying') AND e.payload_json->>'targetChannel'=ANY($6::text[])
+			ORDER BY o.created_at,o.id LIMIT $2 FOR UPDATE OF o SKIP LOCKED
+		)
+		UPDATE ${outbox} o SET lease_id=$3,lease_until=clock_timestamp()+($4::integer*interval '1 second'),attempts=attempts+1
+		FROM next WHERE o.id=next.id
+		RETURNING o.id,o.event_key,o.tenant_id,o.topic,o.payload_json::text AS payload_text,o.attempts,o.lease_id`,
+		[tenantId, limit, leaseId, leaseSeconds, CLOUD_EVENTS_DELIVERY_TOPIC, [...channels]],
 	);
+	return result.rows.map((row) => ({
+		id: row.id, eventKey: row.event_key, tenantId: row.tenant_id, topic: row.topic,
+		payload: JSON.parse(row.payload_text) as Nrj8nJson,
+		attempts: row.attempts, leaseId: row.lease_id,
+	}));
 }
 
 type DeliveryLease = { outboxId: string; jobId: string; leaseId: string };
@@ -364,12 +401,14 @@ export async function recordCloudEventDelivery(
 	lease: DeliveryLease,
 	outcome: DeliveryOutcome,
 	retryDelaySeconds = 1,
+	transportReceipt?: string,
 ) {
 	if (
 		(outcome !== 'delivered' && outcome !== 'retry') ||
 		!Number.isSafeInteger(retryDelaySeconds) ||
 		retryDelaySeconds < 1 ||
-		retryDelaySeconds > 3600
+		retryDelaySeconds > 3600 ||
+		(transportReceipt !== undefined && !/^[a-f0-9]{64}$/.test(transportReceipt))
 	) {
 		throw new CloudEventsBusError(400, 'INVALID_DELIVERY_OUTCOME', 'Invalid delivery outcome.');
 	}
@@ -380,7 +419,7 @@ export async function recordCloudEventDelivery(
 			actorId: principal.actorId,
 			operation: 'nrj8n.cloudevents.delivery',
 			idempotencyKey: key,
-			request: { ...lease, outcome, retryDelaySeconds },
+			request: { ...lease, outcome, retryDelaySeconds, transportReceipt: transportReceipt ?? null },
 		},
 		async (db) => {
 			const startedAt = Date.now();
@@ -428,6 +467,20 @@ export async function recordCloudEventDelivery(
 					: claim.attempts >= record.payload.maxDeliveryAttempts
 						? 'dead_lettered'
 						: 'retrying';
+			if (status === 'delivered') {
+				if (record.payload.targetChannel === 'internal-bus') {
+					await persistInternalCloudEvent(db, record);
+				} else {
+					if (!transportReceipt)
+						throw new CloudEventsBusError(409,'TRANSPORT_RECEIPT_REQUIRED','External delivery receipt required.');
+					const receiptTable = qualifyNrj8nTable(db,'nrj8n_f02_external_receipts');
+					await db.query(
+						`INSERT INTO ${receiptTable}(tenant_id,job_id,event_id,delivery_attempt,signature)
+						VALUES($1,$2,$3,$4,$5)`,
+						[principal.tenantId,record.id,record.payload.envelope.id,claim.attempts,transportReceipt],
+					);
+				}
+			}
 			const outbox = new PostgresNrj8nOutbox(db);
 			const leaseUpdated =
 				status === 'retrying'
@@ -479,9 +532,10 @@ export async function dispatchCloudEventsBatch(
 	transport: BusTransport,
 	limit = 10,
 	leaseSeconds = 30,
+	channels?: readonly CloudEventsBusPayload['targetChannel'][],
 ) {
 	requireSecret(signingSecret);
-	const claims = await claimCloudEventsDeliveryBatch(db, principal.tenantId, limit, leaseSeconds);
+	const claims = await claimCloudEventsDeliveryBatch(db, principal.tenantId, limit, leaseSeconds, channels);
 	const repo = new PostgresFeatureStateRepository<CloudEventsBusPayload>(
 		db,
 		'nrj8n_core_f02_state_f02',
@@ -522,14 +576,20 @@ export async function dispatchCloudEventsBatch(
 			);
 		}
 		let outcome: DeliveryOutcome = 'retry';
+		let receipt: string | undefined;
 		if (claim.attempts <= record.payload.maxDeliveryAttempts) {
 			try {
-				await transport(record.payload.envelope, record.payload.hmacSignatureHex, {
+				const proof = await transport(record.payload.envelope, record.payload.hmacSignatureHex, {
 					tenantId: principal.tenantId,
 					jobId: record.id,
 					targetChannel: record.payload.targetChannel,
 					attempt: claim.attempts,
 				});
+				if (record.payload.targetChannel !== 'internal-bus') {
+					if (typeof proof !== 'string' || !/^[a-f0-9]{64}$/.test(proof))
+						throw new Error('External CloudEvent receipt unavailable.');
+					receipt = proof;
+				}
 				outcome = 'delivered';
 			} catch {
 				// Delivery is retried through the durable lease, never marked successful here.
@@ -542,8 +602,61 @@ export async function dispatchCloudEventsBatch(
 				{ outboxId: claim.id, jobId: record.id, leaseId: claim.leaseId },
 				outcome,
 				Math.min(3600, 2 ** Math.min(claim.attempts, 10)),
+				receipt,
 			),
 		);
 	}
 	return outcomes;
+}
+
+/** Internal-bus delivery is an actual immutable inbox insertion in the same
+ * transaction as the outbox completion and state transition. A tenant-local
+ * advisory lock serializes sequence assignment so cursor readers never skip
+ * a still-uncommitted earlier event. The event content is not duplicated
+ * outside the authorized tenant's database. */
+async function persistInternalCloudEvent(db: SqlQueryExecutor, record: BusRow) {
+	const inbox = qualifyNrj8nTable(db, 'nrj8n_f02_internal_inbox');
+	await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 202702))', [record.tenantId]);
+	const envelope = record.payload.envelope;
+	const signature = record.payload.hmacSignatureHex;
+	const checksum = sha256Canonical({ tenantId: record.tenantId, jobId: record.id, envelope, signature });
+	await db.query(
+		`INSERT INTO ${inbox}(tenant_id,job_id,event_id,envelope_json,signature,checksum)
+		 VALUES($1,$2,$3,$4::jsonb,$5,$6) ON CONFLICT(tenant_id,job_id) DO NOTHING`,
+		[record.tenantId,record.id,envelope.id,canonicalNrj8nJson(envelope),signature,checksum],
+	);
+	const stored = await db.query<{checksum:string}>(
+		`SELECT checksum FROM ${inbox} WHERE tenant_id=$1 AND job_id=$2`,
+		[record.tenantId,record.id],
+	);
+	if (stored.rows[0]?.checksum !== checksum)
+		throw new CloudEventsBusError(409,'INBOX_CONFLICT','Internal CloudEvent receipt conflict.');
+}
+
+export async function readCloudEventInbox(
+	db: SqlQueryExecutor,
+	tenantId: string,
+	signingSecret: string,
+	after = '0',
+	limit = 10,
+) {
+	requireSecret(signingSecret);
+	if (!tenantId || !/^(0|[1-9]\d{0,18})$/.test(after) || BigInt(after)>9223372036854775807n ||
+		!Number.isSafeInteger(limit) || limit<1 || limit>10)
+		throw new CloudEventsBusError(400,'INVALID_INBOX_CURSOR','Invalid inbox cursor.');
+	const inbox=qualifyNrj8nTable(db,'nrj8n_f02_internal_inbox');
+	const result=await db.query<{
+		cursor:string;job_id:string;event_id:string;envelope_json:CloudEventEnvelope<Record<string,unknown>>;
+		signature:string;checksum:string;
+	}>(`SELECT cursor::text,job_id,event_id,envelope_json,signature,checksum FROM ${inbox}
+		WHERE tenant_id=$1 AND cursor>$2::bigint ORDER BY cursor LIMIT $3`,[tenantId,after,limit]);
+	const items=result.rows.map(row=>{
+		const envelope=row.envelope_json;
+		if(envelope.tenantid!==tenantId||envelope.id!==row.event_id||
+			!constantTimeEqualUtf8(hmacSha256Hex(canonicalNrj8nJson(envelope),signingSecret),row.signature)||
+			sha256Canonical({tenantId,jobId:row.job_id,envelope,signature:row.signature})!==row.checksum)
+			throw new CloudEventsBusError(409,'INBOX_INTEGRITY','Internal CloudEvent integrity failed.');
+		return {cursor:row.cursor,jobId:row.job_id,envelope};
+	});
+	return {items,nextCursor:items.at(-1)?.cursor??after};
 }

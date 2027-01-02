@@ -21,6 +21,7 @@ import {
 	PostgresFeatureStateRepository,
 	PostgresTenantRateLimiter,
 	publishCloudEventTransaction,
+	readCloudEventInbox,
 	SPOOFABLE_IDENTITY_HEADERS,
 	type SqlQueryExecutor,
 } from 'n8n-core';
@@ -168,6 +169,20 @@ export class Nrj8nCloudEventsBusController {
 			);
 			return { entries: (await repo.listByTenant(projectId, 50)).map(publicEvent), limit: 50 };
 		});
+	}
+
+	@Get('/projects/:projectId/cloudevents-cross-platform-bus/inbox')
+	@ProjectScope('project:update')
+	async inbox(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
+		await this.requireProject(req, projectId);
+		await this.admit(projectId, 'f02:read', res);
+		const cursor = req.query.after ?? '0';
+		if (typeof cursor !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(cursor) || BigInt(cursor)>9223372036854775807n)
+			throw new BadRequestError('Invalid CloudEvents inbox cursor.');
+		res.setHeader('Cache-Control','no-store');
+		const secret=createHmac('sha256',this.instanceSettings.encryptionKey)
+			.update('nrj8n-cloudevents-signing-v1').digest('hex');
+		return await this.withExecutor(async db=>await readCloudEventInbox(db,projectId,secret,cursor));
 	}
 
 	@Get('/projects/:projectId/cloudevents-cross-platform-bus/:jobId')

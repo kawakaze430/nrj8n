@@ -62,5 +62,6 @@ export {
 	claimCloudEventsDeliveryBatch,
 	recordCloudEventDelivery,
 	dispatchCloudEventsBatch,
+	readCloudEventInbox,
 	type CloudEventsBusPayload,
 } from './prod-batch-1/features/r03-f02-cloudevents-bus';

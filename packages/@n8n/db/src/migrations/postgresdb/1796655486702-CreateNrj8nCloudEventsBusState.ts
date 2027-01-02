@@ -36,6 +36,29 @@ export class CreateNrj8nCloudEventsBusState1796655486702 implements ReversibleMi
 		)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f02_tenant_updated')}
 			ON ${table} (tenant_id, updated_at DESC)`);
+		const inbox = escape.tableName('nrj8n_f02_internal_inbox');
+		await runQuery(`CREATE TABLE ${inbox} (
+			cursor BIGSERIAL PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, event_id TEXT NOT NULL,
+			envelope_json JSONB NOT NULL, signature CHAR(64) NOT NULL CHECK(signature~'^[a-f0-9]{64}$'),
+			checksum CHAR(64) NOT NULL CHECK(checksum~'^[a-f0-9]{64}$'),
+			UNIQUE(tenant_id,job_id), UNIQUE(tenant_id,event_id),
+			CHECK((jsonb_typeof(envelope_json)='object' AND envelope_json->>'tenantid'=tenant_id
+				AND envelope_json->>'id'=event_id) IS TRUE)
+		)`);
+		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f02_inbox_cursor')} ON ${inbox}(tenant_id,cursor)`);
+		const receipts = escape.tableName('nrj8n_f02_external_receipts');
+		await runQuery(`CREATE TABLE ${receipts} (
+			tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, event_id TEXT NOT NULL, delivery_attempt INTEGER NOT NULL CHECK(delivery_attempt>0),
+			signature CHAR(64) NOT NULL CHECK(signature~'^[a-f0-9]{64}$'), received_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY(tenant_id,job_id), UNIQUE(tenant_id,event_id)
+		)`);
+		const inboxGuard = escape.functionName('nrj8n_f02_inbox_guard');
+		await runQuery(`CREATE FUNCTION ${inboxGuard}() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'CloudEvent inbox and external receipts are immutable'; END; $$`);
+		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f02_inbox_immutable')} BEFORE UPDATE OR DELETE ON ${inbox}
+			FOR EACH ROW EXECUTE FUNCTION ${inboxGuard}()`);
+		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f02_receipt_immutable')} BEFORE UPDATE OR DELETE ON ${receipts}
+			FOR EACH ROW EXECUTE FUNCTION ${inboxGuard}()`);
 		const guard = escape.functionName('nrj8n_f02_event_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -71,12 +94,15 @@ export class CreateNrj8nCloudEventsBusState1796655486702 implements ReversibleMi
 	async down({ escape, runQuery }: MigrationContext) {
 		const table = escape.tableName('nrj8n_core_f02_state_f02');
 		const rows = await runQuery<Array<{ has_data: boolean }>>(
-			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+			`SELECT EXISTS(SELECT 1 FROM ${table}) OR EXISTS(SELECT 1 FROM ${escape.tableName('nrj8n_f02_internal_inbox')}) OR EXISTS(SELECT 1 FROM ${escape.tableName('nrj8n_f02_external_receipts')}) AS has_data`,
 		);
 		const hasData: unknown = rows[0]?.has_data;
 		if (typeof hasData !== 'boolean' || hasData) {
 			throw new Error('CloudEvents rollback blocked: preserve signed event state first.');
 		}
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f02_external_receipts')}`);
+		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f02_internal_inbox')}`);
+		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f02_inbox_guard')}()`);
 		await runQuery(`DROP TABLE ${table}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f02_event_guard')}()`);
 	}

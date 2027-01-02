@@ -15,8 +15,10 @@ import {
 	PostgresUsageLedgerRepository,
 	recordCloudEventDelivery,
 } from 'n8n-core';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+import { parseCloudEventsWorkerConfig, sendCloudEventWebhook } from '@/events/nrj8n-cloudevents-worker';
 
 import { createMember, createOwner } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
@@ -171,10 +173,74 @@ describe('F02 native transactional CloudEvents bus', () => {
 		);
 		expect(unrelated).toHaveLength(1);
 
+		const inbox = await agent.get(`${route(project.id)}/inbox`);
+		expect(inbox.status).toBe(200);
+		expect(inbox.body.data.items).toHaveLength(1);
+		expect(inbox.body.data.items[0]).toMatchObject({jobId,envelope:{tenantid:project.id,data:{count:1}}});
+		expect((await agent.get(`${route(other.id)}/inbox`)).body.data.items).toEqual([]);
+		expect((await agent.get(`${route(project.id)}/inbox?after=${inbox.body.data.nextCursor}`)).body.data.items).toEqual([]);
+		expect((await agent.get(`${route(project.id)}/inbox?after=9223372036854775808`)).status).toBe(400);
+
 		const progress = await agent.get(`${route(project.id)}/${jobId}/progress`);
 		expect(progress.status).toBe(200);
 		expect(progress.headers['content-type']).toContain('text/event-stream');
 		expect(progress.text).toContain('event: progress');
 		expect(progress.text).toContain('"status":"delivered"');
+
+		const staged = await agent.post(route(project.id)).set('Idempotency-Key','webhook').send({
+			...input,targetChannel:'webhook',
+		});
+		const grpc = await agent.post(route(project.id)).set('Idempotency-Key','grpc').send({
+			...input,targetChannel:'grpc-stream',
+		});
+		expect(staged.status).toBe(201);
+		expect(grpc.status).toBe(201);
+		const externalJob=String(staged.body.data.jobId);
+		const externalEvent=String(staged.body.data.eventId);
+		const grpcJob=String(grpc.body.data.jobId);
+		const endpoint='https://receiver.example.test/cloudevents';
+		const webhookKey='1'.repeat(64);
+		const workerRoute=parseCloudEventsWorkerConfig(JSON.stringify({
+			schemaVersion:1,tenants:[{tenantId:project.id,webhook:{url:endpoint,secretEnv:'NRJ8N_F02_WEBHOOK_SECRET_FIXTURE'}}],
+		}))[0];
+		let sent=0;
+		const failed=await dispatchCloudEventsBatch(db,coordinator,worker,secret,
+			async (envelope,_signature,context)=>await sendCloudEventWebhook(
+				async () => new Response(null,{status:200,headers:{'x-nrj8n-receipt':'0'.repeat(64)}}),
+				workerRoute,webhookKey,envelope,context,
+			),1,30,['webhook']);
+		expect(failed[0].result).toMatchObject({jobId:externalJob,status:'retrying'});
+		await sleep(2100);
+		const verified=await dispatchCloudEventsBatch(db,coordinator,worker,secret,
+			async (envelope,_signature,context)=>await sendCloudEventWebhook(
+				async (url,request)=>{
+					sent++;
+					expect(url).toBe(endpoint);
+					expect(request?.redirect).toBe('error');
+					expect(request?.method).toBe('POST');
+					const headers=new Headers(request?.headers);
+					expect(headers.get('idempotency-key')).toBe(externalEvent);
+					const body=String(request?.body);
+					expect(JSON.parse(body)).toMatchObject({id:externalEvent,tenantid:project.id,data:{count:1}});
+					const identity=[project.id,externalJob,externalEvent,2,createHash('sha256').update(body).digest('hex')];
+					const sign=(domain:string)=>createHmac('sha256',Buffer.from(webhookKey,'hex'))
+						.update(JSON.stringify([domain,...identity])).digest('hex');
+					expect(headers.get('x-nrj8n-signature')).toBe(sign('nrj8n.cloudevents.webhook.v1'));
+					return new Response(null,{status:200,headers:{'x-nrj8n-receipt':sign('nrj8n.cloudevents.receipt.v1')}});
+				},
+				workerRoute,webhookKey,envelope,context,
+			),1,30,['webhook']);
+		expect(sent).toBe(1);
+		expect(verified[0].result).toMatchObject({jobId:externalJob,status:'delivered',deliveryAttempts:2});
+		expect((await agent.get(`${route(project.id)}/${grpcJob}`)).body.data).toMatchObject({
+			status:'queued',deliveryAttempts:0,
+		});
+		const receiptTable='"'+(prefix+'nrj8n_f02_external_receipts').replaceAll('"','""')+'"';
+		const stored=await db.query(`SELECT job_id,delivery_attempt,signature FROM ${receiptTable} WHERE tenant_id=$1`,[project.id]);
+		expect(stored.rows).toHaveLength(1);
+		expect(stored.rows[0]).toMatchObject({job_id:externalJob,delivery_attempt:2});
+		expect(JSON.stringify(stored.rows)).not.toContain(webhookKey);
+		await expect(db.query(`DELETE FROM ${receiptTable} WHERE tenant_id=$1`,[project.id])).rejects.toThrow('immutable');
+
 	});
 });
