@@ -48,3 +48,5 @@ export {
 	type GlobalQuotaPolicy,
 	type GovernorReceipt,
 } from './prod-batch-12/features/r03-f58-rate-governor';
+
+export { RedisRuntimeQuotaGovernor, redisQuotaEpochKey, redisQuotaEpochValue, type RedisQuotaEval } from './prod-batch-12/features/r03-f58-redis-governor';

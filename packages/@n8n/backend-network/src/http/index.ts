@@ -31,3 +31,5 @@ export {
 	markHttpRequestError,
 } from './client-request-error';
 export type { HttpConnectionPoolOptions, HttpRequestClientOptions } from './client-options';
+
+export * from './outbound-quota';

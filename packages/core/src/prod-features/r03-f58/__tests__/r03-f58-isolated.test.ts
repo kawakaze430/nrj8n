@@ -85,5 +85,7 @@ describe('F58 global quota policy checks', () => {
 		).toBe(base + 5000);
 		expect(FeatureModule.retryAfterCooldown('99999999999999', now, 1, 0).manualHold).toBe(true);
 		expect(FeatureModule.effectivePriority('low', now - 3000, now, 1000)).toBe(0);
+		const receipt=FeatureModule.verifyGovernorReceipt({tenantId:'tenant',requestId:'request',permitId:'permit',target:'stripe',admittedAtMs:base},{tenantId:'tenant',requestId:'request',permitId:'permit',target:'stripe',receiptId:'receipt',httpStatus:429,finishedAtMs:base,retryAfter:new Date(base+5000).toUTCString()},base);
+		expect(FeatureModule.retryAfterCooldown(receipt.retryAfter,base,1,0).cooldownUntilMs).toBe(base+5000);
 	});
 });

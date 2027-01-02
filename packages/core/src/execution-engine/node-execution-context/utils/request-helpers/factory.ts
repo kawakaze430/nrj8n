@@ -1,4 +1,4 @@
-import { OutboundHttp } from '@n8n/backend-network';
+import { OutboundHttp, withOutboundQuotaCredential } from '@n8n/backend-network';
 import { Container } from '@n8n/di';
 import type {
 	IAllExecuteFunctions,
@@ -70,6 +70,7 @@ export const getRequestHelperFunctions = (
 
 	// Eval LLM mock handler: extract once for use in direct helpers below
 	const evalLlmMock = additionalData.evalLlmMockHandler;
+	const quotaRef=(type:unknown,override?:unknown)=>typeof type==='string'&&!override?node.credentials?.[type]?.id:undefined;
 
 	return {
 		getTraceHeaders: () => getTraceHeaders(additionalData, node),
@@ -100,7 +101,7 @@ export const getRequestHelperFunctions = (
 			sanitizedRequest,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any[]> {
-			return await requestWithAuthenticationPaginated.call(
+			return await withOutboundQuotaCredential(quotaRef(credentialsType,additionalCredentialOptions?.credentialsDecrypted),async()=>await requestWithAuthenticationPaginated.call(
 				this,
 				toLegacyRequestOptions(requestOptions),
 				itemIndex,
@@ -110,7 +111,7 @@ export const getRequestHelperFunctions = (
 				credentialsType,
 				additionalCredentialOptions,
 				sanitizedRequest,
-			);
+			));
 		},
 		async httpRequestWithAuthentication(
 			this,
@@ -119,7 +120,7 @@ export const getRequestHelperFunctions = (
 			additionalCredentialOptions,
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any> {
-			return await httpRequestWithAuthentication.call(
+			return await withOutboundQuotaCredential(quotaRef(credentialsType,additionalCredentialOptions?.credentialsDecrypted),async()=>await httpRequestWithAuthentication.call(
 				this,
 				credentialsType,
 				requestOptions,
@@ -127,20 +128,20 @@ export const getRequestHelperFunctions = (
 				node,
 				additionalData,
 				additionalCredentialOptions,
-			);
+			));
 		},
 		async refreshOAuth2Token(
 			this: IAllExecuteFunctions,
 			credentialsType: string,
 			oAuth2Options?: IOAuth2Options,
 		) {
-			return await refreshOAuth2Token.call(
+			return await withOutboundQuotaCredential(quotaRef(credentialsType),async()=>await refreshOAuth2Token.call(
 				this,
 				credentialsType,
 				node,
 				additionalData,
 				oAuth2Options,
-			);
+			));
 		},
 
 		// oxlint-disable-next-line typescript/no-deprecated -- Keep this helper for existing node implementations.
@@ -175,7 +176,7 @@ export const getRequestHelperFunctions = (
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		): Promise<any> {
 			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestWithAuthentication.call(
+			return await withOutboundQuotaCredential(quotaRef(credentialsType,additionalCredentialOptions?.credentialsDecrypted),async()=>await requestWithAuthentication.call(
 				this,
 				credentialsType,
 				requestOptions,
@@ -184,7 +185,7 @@ export const getRequestHelperFunctions = (
 				additionalData,
 				additionalCredentialOptions,
 				itemIndex,
-			);
+			));
 		},
 
 		// oxlint-disable-next-line typescript/no-deprecated -- Keep this helper for existing node implementations.
@@ -206,7 +207,7 @@ export const getRequestHelperFunctions = (
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
 			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestOAuth1.call(this, credentialsType, requestOptions);
+			return await withOutboundQuotaCredential(quotaRef(credentialsType),async()=>await requestOAuth1.call(this, credentialsType, requestOptions));
 		},
 
 		// oxlint-disable-next-line typescript/no-deprecated -- Keep this helper for existing node implementations.
@@ -229,14 +230,14 @@ export const getRequestHelperFunctions = (
 				if (evalMockResponse !== undefined) return evalMockResponse;
 			}
 			// oxlint-disable-next-line typescript/no-deprecated
-			return await requestOAuth2.call(
+			return await withOutboundQuotaCredential(quotaRef(credentialsType),async()=>await requestOAuth2.call(
 				this,
 				credentialsType,
 				requestOptions,
 				node,
 				additionalData,
 				oAuth2Options,
-			);
+			));
 		},
 	};
 };
