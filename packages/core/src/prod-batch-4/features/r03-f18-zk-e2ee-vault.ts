@@ -174,7 +174,7 @@ export class ZkE2eeVaultService {
 			featureId: FEATURE_ID,
 			entityId: row.vault_id,
 			action,
-			latencyMs: Math.max(0,Date.now()-started),
+			latencyMs: Math.max(0, Date.now() - started),
 		});
 		await new PostgresNrj8nOutbox(db).enqueue({
 			tenantId: p.tenantId,
@@ -186,14 +186,14 @@ export class ZkE2eeVaultService {
 	}
 
 	async create(p: ZkVaultPrincipal, idempotencyKey: string, rawInput: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		const input = CreateZkVaultItemSchema.parse(rawInput);
 		await this.authorize(p, input.vaultId, 'create');
 		const digest = checksum({ tenantId: p.tenantId, version: 1, ...input });
 		const ciphertextSha256 = createHash('sha256')
 			.update(Buffer.from(input.ciphertextHex, 'hex'))
 			.digest('hex');
-		const result=await this.coordinator.execute(
+		const result = await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -213,33 +213,39 @@ export class ZkE2eeVaultService {
 				const row = result.rows[0];
 				if (!row) throw new ZkVaultError(409, 'VAULT_EXISTS', 'Vault identifier already reserved.');
 				await this.reserveNonce(db, p, input.vaultId, 1, input.nonceHex);
-				return await this.evidence(db, p, row, 'create',started);
+				return await this.evidence(db, p, row, 'create', started);
 			},
 		);
-		await this.authorize(p,input.vaultId,'create');
+		await this.authorize(p, input.vaultId, 'create');
 		return result;
 	}
 
 	async getById(p: ZkVaultPrincipal, id: string) {
-		const started=Date.now();
+		const started = Date.now();
 		vaultId(id);
 		await this.authorize(p, id, 'read');
 		const row = await this.row(this.db, p, id);
-		if(!row.ciphertext_hex||!row.nonce_hex||createHash('sha256').update(Buffer.from(row.ciphertext_hex,'hex')).digest('hex')!==row.ciphertext_sha256)throw new ZkVaultError(503,'VAULT_INTEGRITY','Stored ciphertext unavailable.');
+		if (
+			!row.ciphertext_hex ||
+			!row.nonce_hex ||
+			createHash('sha256').update(Buffer.from(row.ciphertext_hex, 'hex')).digest('hex') !==
+				row.ciphertext_sha256
+		)
+			throw new ZkVaultError(503, 'VAULT_INTEGRITY', 'Stored ciphertext unavailable.');
 		await new PostgresUsageLedgerRepository(this.db).append({
 			tenantId: p.tenantId,
 			actorId: p.actorId,
 			featureId: FEATURE_ID,
 			entityId: id,
 			action: 'read',
-			latencyMs: Math.max(0,Date.now()-started),
+			latencyMs: Math.max(0, Date.now() - started),
 		});
-		await this.authorize(p,id,'read');
+		await this.authorize(p, id, 'read');
 		return { ...metadata(row), nonceHex: row.nonce_hex, ciphertextHex: row.ciphertext_hex };
 	}
 
 	async update(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		vaultId(id);
 		const input = UpdateZkVaultItemSchema.parse(rawInput);
 		await this.authorize(p, id, 'write');
@@ -247,7 +253,7 @@ export class ZkE2eeVaultService {
 		const ciphertextSha256 = createHash('sha256')
 			.update(Buffer.from(input.ciphertextHex, 'hex'))
 			.digest('hex');
-		const result=await this.coordinator.execute(
+		const result = await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -287,19 +293,19 @@ export class ZkE2eeVaultService {
 				);
 				const row = result.rows[0];
 				if (!row) throw new ZkVaultError(409, 'VAULT_VERSION_CONFLICT', 'Vault revision conflict.');
-				return await this.evidence(db, p, row, 'write',started);
+				return await this.evidence(db, p, row, 'write', started);
 			},
 		);
-		await this.authorize(p,id,'write');
+		await this.authorize(p, id, 'write');
 		return result;
 	}
 
 	async remove(p: ZkVaultPrincipal, id: string, idempotencyKey: string, rawInput: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		vaultId(id);
 		const input = revokeSchema.parse(rawInput);
 		await this.authorize(p, id, 'revoke');
-		const result=await this.coordinator.execute(
+		const result = await this.coordinator.execute(
 			{
 				tenantId: p.tenantId,
 				actorId: p.actorId,
@@ -323,10 +329,10 @@ export class ZkE2eeVaultService {
 						'VAULT_VERSION_CONFLICT',
 						'Vault missing or revision conflict.',
 					);
-				return await this.evidence(db, p, row, 'revoke',started);
+				return await this.evidence(db, p, row, 'revoke', started);
 			},
 		);
-		await this.authorize(p,id,'revoke');
+		await this.authorize(p, id, 'revoke');
 		return result;
 	}
 }

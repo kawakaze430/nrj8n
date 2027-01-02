@@ -115,64 +115,161 @@ export async function openVaultSecret(
 	}
 }
 
-
-export interface VaultRecoveryScope {tenantId:string;vaultId:string;keyVersion:number}
+export interface VaultRecoveryScope {
+	tenantId: string;
+	vaultId: string;
+	keyVersion: number;
+}
 export interface VaultRecoveryPackage extends VaultRecoveryScope {
-	schemaVersion:1;
-	kdf:'pbkdf2-sha256';
-	iterations:600000;
-	saltHex:string;
-	nonceHex:string;
-	wrappedKeyHex:string;
+	schemaVersion: 1;
+	kdf: 'pbkdf2-sha256';
+	iterations: 600000;
+	saltHex: string;
+	nonceHex: string;
+	wrappedKeyHex: string;
 }
-const recoveryIterations=600000 as const;
-function recoveryScope(scope:VaultRecoveryScope){
-	if(typeof scope.tenantId!=='string'||scope.tenantId.length>160||!scope.tenantId.trim()||!/^[-a-zA-Z0-9_.:/]+$/.test(scope.tenantId)||
-		typeof scope.vaultId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(scope.vaultId)||
-		!Number.isSafeInteger(scope.keyVersion)||scope.keyVersion<1||scope.keyVersion>2147483646)throw new Error('Invalid recovery scope.');
-	return {tenantId:scope.tenantId,vaultId:scope.vaultId,keyVersion:scope.keyVersion};
+const recoveryIterations = 600000 as const;
+function recoveryScope(scope: VaultRecoveryScope) {
+	if (
+		typeof scope.tenantId !== 'string' ||
+		scope.tenantId.length > 160 ||
+		!scope.tenantId.trim() ||
+		!/^[-a-zA-Z0-9_.:/]+$/.test(scope.tenantId) ||
+		typeof scope.vaultId !== 'string' ||
+		!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(scope.vaultId) ||
+		!Number.isSafeInteger(scope.keyVersion) ||
+		scope.keyVersion < 1 ||
+		scope.keyVersion > 2147483646
+	)
+		throw new Error('Invalid recovery scope.');
+	return { tenantId: scope.tenantId, vaultId: scope.vaultId, keyVersion: scope.keyVersion };
 }
-function recoveryAad(scope:VaultRecoveryScope,saltHex:string){
-	const s=recoveryScope(scope);
-	return new TextEncoder().encode(JSON.stringify(['nrj8n-vault-recovery-v1',s.tenantId,s.vaultId,s.keyVersion,'pbkdf2-sha256',recoveryIterations,saltHex]));
+function recoveryAad(scope: VaultRecoveryScope, saltHex: string) {
+	const s = recoveryScope(scope);
+	return new TextEncoder().encode(
+		JSON.stringify([
+			'nrj8n-vault-recovery-v1',
+			s.tenantId,
+			s.vaultId,
+			s.keyVersion,
+			'pbkdf2-sha256',
+			recoveryIterations,
+			saltHex,
+		]),
+	);
 }
-async function recoveryWrappingKey(passphrase:string,salt:Uint8Array<ArrayBuffer>){
-	if(typeof passphrase!=='string'||passphrase.trim().length<16||passphrase.length>256)throw new Error('Use a long, unique recovery passphrase (at least 16 characters).');
-	const bytes=new TextEncoder().encode(passphrase);
-	try{
-		const material=await crypto.subtle.importKey('raw',bytes,'PBKDF2',false,['deriveKey']);
-		return await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:recoveryIterations},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-	}finally{bytes.fill(0);}
+async function recoveryWrappingKey(passphrase: string, salt: Uint8Array<ArrayBuffer>) {
+	if (typeof passphrase !== 'string' || passphrase.trim().length < 16 || passphrase.length > 256)
+		throw new Error('Use a long, unique recovery passphrase (at least 16 characters).');
+	const bytes = new TextEncoder().encode(passphrase);
+	try {
+		const material = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveKey']);
+		return await crypto.subtle.deriveKey(
+			{ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: recoveryIterations },
+			material,
+			{ name: 'AES-GCM', length: 256 },
+			false,
+			['encrypt', 'decrypt'],
+		);
+	} finally {
+		bytes.fill(0);
+	}
 }
-export function parseVaultRecoveryPackage(value:unknown):VaultRecoveryPackage{
-	if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='iterations,kdf,keyVersion,nonceHex,saltHex,schemaVersion,tenantId,vaultId,wrappedKeyHex')throw new Error('Invalid recovery file.');
-	const v=value as VaultRecoveryPackage;recoveryScope(v);
-	if(v.schemaVersion!==1||v.kdf!=='pbkdf2-sha256'||v.iterations!==recoveryIterations||
-		typeof v.saltHex!=='string'||!/^[a-f0-9]{64}$/.test(v.saltHex)||typeof v.nonceHex!=='string'||!/^[a-f0-9]{24}$/.test(v.nonceHex)||
-		typeof v.wrappedKeyHex!=='string'||!/^[a-f0-9]{96}$/.test(v.wrappedKeyHex))throw new Error('Invalid recovery file.');
-	return {...v};
+export function parseVaultRecoveryPackage(value: unknown): VaultRecoveryPackage {
+	if (
+		!value ||
+		typeof value !== 'object' ||
+		Array.isArray(value) ||
+		Object.keys(value).sort().join(',') !==
+			'iterations,kdf,keyVersion,nonceHex,saltHex,schemaVersion,tenantId,vaultId,wrappedKeyHex'
+	)
+		throw new Error('Invalid recovery file.');
+	const v = value as VaultRecoveryPackage;
+	recoveryScope(v);
+	if (
+		v.schemaVersion !== 1 ||
+		v.kdf !== 'pbkdf2-sha256' ||
+		v.iterations !== recoveryIterations ||
+		typeof v.saltHex !== 'string' ||
+		!/^[a-f0-9]{64}$/.test(v.saltHex) ||
+		typeof v.nonceHex !== 'string' ||
+		!/^[a-f0-9]{24}$/.test(v.nonceHex) ||
+		typeof v.wrappedKeyHex !== 'string' ||
+		!/^[a-f0-9]{96}$/.test(v.wrappedKeyHex)
+	)
+		throw new Error('Invalid recovery file.');
+	return { ...v };
 }
 /** Random key material exists only transiently in browser memory. The portable
  * recovery package holds encrypted key bytes, not plaintext, and is never uploaded. */
-export async function generateRecoverableVaultKey(scope:VaultRecoveryScope,passphrase:string):Promise<{key:CryptoKey;recovery:VaultRecoveryPackage}>{
-	const s=recoveryScope(scope),salt=crypto.getRandomValues(new Uint8Array(32)),nonce=crypto.getRandomValues(new Uint8Array(12));
-	const saltHex=hex(salt),wrapping=await recoveryWrappingKey(passphrase,salt);
-	const raw=crypto.getRandomValues(new Uint8Array(32));
-	try{
-		const wrapped=await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,additionalData:recoveryAad(s,saltHex),tagLength:128},wrapping,raw);
-		const key=await crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt']);
-		return {key,recovery:{...s,schemaVersion:1,kdf:'pbkdf2-sha256',iterations:recoveryIterations,saltHex,nonceHex:hex(nonce),wrappedKeyHex:hex(new Uint8Array(wrapped))}};
-	}finally{raw.fill(0);}
+export async function generateRecoverableVaultKey(
+	scope: VaultRecoveryScope,
+	passphrase: string,
+): Promise<{ key: CryptoKey; recovery: VaultRecoveryPackage }> {
+	const s = recoveryScope(scope),
+		salt = crypto.getRandomValues(new Uint8Array(32)),
+		nonce = crypto.getRandomValues(new Uint8Array(12));
+	const saltHex = hex(salt),
+		wrapping = await recoveryWrappingKey(passphrase, salt);
+	const raw = crypto.getRandomValues(new Uint8Array(32));
+	try {
+		const wrapped = await crypto.subtle.encrypt(
+			{ name: 'AES-GCM', iv: nonce, additionalData: recoveryAad(s, saltHex), tagLength: 128 },
+			wrapping,
+			raw,
+		);
+		const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [
+			'encrypt',
+			'decrypt',
+		]);
+		return {
+			key,
+			recovery: {
+				...s,
+				schemaVersion: 1,
+				kdf: 'pbkdf2-sha256',
+				iterations: recoveryIterations,
+				saltHex,
+				nonceHex: hex(nonce),
+				wrappedKeyHex: hex(new Uint8Array(wrapped)),
+			},
+		};
+	} finally {
+		raw.fill(0);
+	}
 }
-export async function recoverVaultKey(scope:VaultRecoveryScope,value:unknown,passphrase:string):Promise<CryptoKey>{
-	const s=recoveryScope(scope),v=parseVaultRecoveryPackage(value);
-	if(v.tenantId!==s.tenantId||v.vaultId!==s.vaultId||v.keyVersion!==s.keyVersion)throw new Error('Recovery file belongs to a different vault or key generation.');
-	const wrapping=await recoveryWrappingKey(passphrase,unhex(v.saltHex));
-	let raw:Uint8Array<ArrayBuffer>|undefined;
-	try{
-		raw=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:unhex(v.nonceHex),additionalData:recoveryAad(s,v.saltHex),tagLength:128},wrapping,unhex(v.wrappedKeyHex)));
-		if(raw.byteLength!==32)throw new Error('Invalid key size.');
-		return await crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt']);
-	}catch{throw new Error('Recovery file or passphrase could not be authenticated.');}
-	finally{raw?.fill(0);}
+export async function recoverVaultKey(
+	scope: VaultRecoveryScope,
+	value: unknown,
+	passphrase: string,
+): Promise<CryptoKey> {
+	const s = recoveryScope(scope),
+		v = parseVaultRecoveryPackage(value);
+	if (v.tenantId !== s.tenantId || v.vaultId !== s.vaultId || v.keyVersion !== s.keyVersion)
+		throw new Error('Recovery file belongs to a different vault or key generation.');
+	const wrapping = await recoveryWrappingKey(passphrase, unhex(v.saltHex));
+	let raw: Uint8Array<ArrayBuffer> | undefined;
+	try {
+		raw = new Uint8Array(
+			await crypto.subtle.decrypt(
+				{
+					name: 'AES-GCM',
+					iv: unhex(v.nonceHex),
+					additionalData: recoveryAad(s, v.saltHex),
+					tagLength: 128,
+				},
+				wrapping,
+				unhex(v.wrappedKeyHex),
+			),
+		);
+		if (raw.byteLength !== 32) throw new Error('Invalid key size.');
+		return await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [
+			'encrypt',
+			'decrypt',
+		]);
+	} catch {
+		throw new Error('Recovery file or passphrase could not be authenticated.');
+	} finally {
+		raw?.fill(0);
+	}
 }

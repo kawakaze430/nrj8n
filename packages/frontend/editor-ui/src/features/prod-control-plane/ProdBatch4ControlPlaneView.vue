@@ -71,7 +71,11 @@ function clearBanners(): void {
 }
 
 async function refreshRecords(): Promise<void> {
-	if (activeFeature.value === 'f18') { records.value=[]; totalRecords.value=0; return; }
+	if (activeFeature.value === 'f18') {
+		records.value = [];
+		totalRecords.value = 0;
+		return;
+	}
 	isLoading.value = true;
 	errorBanner.value = null;
 	try {
@@ -228,7 +232,11 @@ onMounted(async () => {
 				<span class="tab-label">{{ feature.label }}</span>
 			</button>
 		</nav>
-		<p v-if="activeFeature === 'f18'">For sensitive material, use the <RouterLink :to="{ name: 'Nrj8nSealedVault' }">native client-side sealed vault</RouterLink>. The generic configuration form cannot safely handle vault secrets.</p>
+		<p v-if="activeFeature === 'f18'">
+			For sensitive material, use the
+			<RouterLink :to="{ name: 'Nrj8nSealedVault' }">native client-side sealed vault</RouterLink>.
+			The generic configuration form cannot safely handle vault secrets.
+		</p>
 
 		<div
 			v-if="isLoading"
@@ -253,7 +261,12 @@ onMounted(async () => {
 			{{ statusBanner }}
 		</div>
 
-		<form v-if="activeFeature !== 'f18'" class="create-form" data-test-id="create-record-form" @submit.prevent="handleCreate">
+		<form
+			v-if="activeFeature !== 'f18'"
+			class="create-form"
+			data-test-id="create-record-form"
+			@submit.prevent="handleCreate"
+		>
 			<h2>Create {{ currentFeatureDefinition.code }} Record</h2>
 			<div class="form-grid">
 				<label class="form-field">
