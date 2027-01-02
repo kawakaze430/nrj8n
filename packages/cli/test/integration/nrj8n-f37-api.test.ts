@@ -1,7 +1,9 @@
 import { createTeamProject, testDb } from '@n8n/backend-test-utils';
 import { DataSource } from '@n8n/db';
 import { Container } from '@n8n/di';
+import { vi } from 'vitest';
 import {
+	ErrorReporter,
 	federationDigest,
 	signFederationListing,
 	signFederationAcceptance,
@@ -163,37 +165,36 @@ describe('F37 native cross-org federation API', () => {
 			],
 			access: [],
 		});
-		const made = await pub
-			.post(pubPath)
-			.send({
-				action: 'publish',
-				idempotencyKey: 'publish',
-				input: {
-					listing: {
-						body: listing,
-						signature: signFederationListing(listing, ownerKey.privateKey),
-					},
-					approval: publication,
+		const reported = vi.spyOn(Container.get(ErrorReporter), 'error');
+		const made = await pub.post(pubPath).send({
+			action: 'publish',
+			idempotencyKey: 'publish',
+			input: {
+				listing: {
+					body: listing,
+					signature: signFederationListing(listing, ownerKey.privateKey),
 				},
-			});
-		expect(made.status).toBe(200);
+				approval: publication,
+			},
+		});
+		const diagnostic = reported.mock.calls.map(([error]) => error instanceof Error ? error.stack ?? error.message : 'Unknown fixture error');
+		reported.mockRestore();
+		expect(made.status, JSON.stringify({body:made.body,diagnostic})).toBe(200);
 		const catalog = await consumer.get(partPath);
 		expect(catalog.status).toBe(200);
 		expect(catalog.body.data.title).toBe(listing.title);
 		expect(catalog.body.data).not.toHaveProperty('resourceRef');
-		const accepted = await consumer
-			.post(partPath)
-			.send({
-				action: 'accept',
-				idempotencyKey: 'accept',
-				input: {
-					acceptance: {
-						body: acceptance,
-						signature: signFederationAcceptance(acceptance, partnerKey.privateKey),
-					},
-					approval: consent,
+		const accepted = await consumer.post(partPath).send({
+			action: 'accept',
+			idempotencyKey: 'accept',
+			input: {
+				acceptance: {
+					body: acceptance,
+					signature: signFederationAcceptance(acceptance, partnerKey.privateKey),
 				},
-			});
+				approval: consent,
+			},
+		});
 		expect(accepted.status).toBe(200);
 		const linkId = accepted.body.data.result.id;
 		expect(accepted.body.data.result.capabilities).toEqual([

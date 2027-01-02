@@ -75,7 +75,13 @@ const exact = (v: unknown, keys: string) =>
 const integer = (v: unknown, min: number, max: number): v is number =>
 	typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 const text = (v: unknown, max: number): v is string =>
-	typeof v === 'string' && v.length >= 1 && v.length <= max && Array.from(v).every((c) => { const code = c.charCodeAt(0); return code >= 32 && code !== 127; });
+	typeof v === 'string' &&
+	v.length >= 1 &&
+	v.length <= max &&
+	Array.from(v).every((c) => {
+		const code = c.charCodeAt(0);
+		return code >= 32 && code !== 127;
+	});
 const cap = (v: unknown): v is FederationCapability =>
 	typeof v === 'string' && FEDERATION_CAPABILITIES.includes(v as FederationCapability);
 export const federationDigest = (v: unknown) =>
