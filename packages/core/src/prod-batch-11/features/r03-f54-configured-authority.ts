@@ -17,7 +17,6 @@ import {
 import {
 	HITL_CHANNELS,
 	HITL_PREVIEW_KINDS,
-	type CardChannel,
 	type CardBinding,
 	type CardAction,
 } from './r03-f54-card-protocol';
@@ -485,8 +484,8 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority {
 		return await this.canonical.commit(db, p, card, action, editSummary);
 	}
 	authenticateCallback(raw: Callback) {
-		const callback = HitlCardCallbackSchema.parse(raw),
-			body = callback.body,
+		const providerCallback = HitlCardCallbackSchema.parse(raw),
+			body = providerCallback.body,
 			request = {
 				approvalId: body.approvalId,
 				recipientActorId: body.principal.actorId,
@@ -507,14 +506,14 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority {
 			body.channel === 'web' ||
 			b.providerActorRef !== body.providerActorRef ||
 			!key ||
-			body.requestDigest !== digest(callback.input) ||
+			body.requestDigest !== digest(providerCallback.input) ||
 			body.expiresAtMs <= Date.now() ||
 			body.expiresAtMs > Date.now() + 60000 ||
 			!verify(
 				null,
 				Buffer.from(canonicalNrj8nJson(['nrj8n-f54-provider-callback-v1', body])),
 				key,
-				Buffer.from(callback.signature, 'hex'),
+				Buffer.from(providerCallback.signature, 'hex'),
 			)
 		)
 			throw denied();
@@ -522,13 +521,13 @@ export class ConfiguredHitlCardAuthority implements HitlCardAuthority {
 			principal: body.principal,
 			approvalId: body.approvalId,
 			channel: body.channel,
-			input: callback.input,
+			input: providerCallback.input,
 			idempotencyKey: digest([
 				'f54-callback',
 				body.principal.tenantId,
 				body.channel,
 				body.eventId,
-				callback.input.token.slice(0, 36),
+				providerCallback.input.token.slice(0, 36),
 			]),
 		};
 	}

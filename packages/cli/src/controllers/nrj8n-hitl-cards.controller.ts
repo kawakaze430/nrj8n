@@ -296,7 +296,7 @@ export class Nrj8nHitlCardsController {
 		);
 	}
 	@Post('/bridge/provider-callback', { skipAuth: true, ipRateLimit: true })
-	async callback(req: Request, res: Response): Promise<void> {
+	async receiveProviderCallback(req: Request, res: Response): Promise<void> {
 		const raw = HitlCardCallbackSchema.safeParse(req.body);
 		if (!raw.success) throw new BadRequestError('Invalid signed channel callback.');
 		const p = raw.data.body.principal;
