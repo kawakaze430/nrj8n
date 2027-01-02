@@ -109,9 +109,12 @@ const fail = (code: string, message: string, status = 409) =>
 	new EdgeCachingError(status, code, message);
 const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_f21_policies'),
 	runs = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_perf_benchmark_runs_f21');
-async function read(db: SqlQueryExecutor, p: P, id: string,lock=false) {
+async function read(db: SqlQueryExecutor, p: P, id: string, lock = false) {
 	const r = (
-		await db.query<Row>(`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock?' FOR SHARE':''}`, [p.tenantId, id])
+		await db.query<Row>(
+			`SELECT * FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR SHARE' : ''}`,
+			[p.tenantId, id],
+		)
 	).rows[0];
 	if (!r) throw fail('EDGE_NOT_FOUND', 'Edge policy unavailable.', 404);
 	return r;
@@ -161,9 +164,9 @@ export class EdgeCachingService {
 	private async scope(p: P, r: Row, ref: string, action: Action) {
 		await this.allow(p, r.workspace_id, r.route_ref, action);
 		if (r.status === 'archived') throw fail('EDGE_ARCHIVED', 'Edge route is archived.');
-		const resolved=await this.authority.resolve(p,r.workspace_id,r.route_ref,ref);
-		if(!resolved)throw fail('EDGE_SCOPE_MISMATCH','Native resource unavailable.',403);
-		const s=Scope.parse(resolved);
+		const resolved = await this.authority.resolve(p, r.workspace_id, r.route_ref, ref);
+		if (!resolved) throw fail('EDGE_SCOPE_MISMATCH', 'Native resource unavailable.', 403);
+		const s = Scope.parse(resolved);
 		if (
 			s.tenantId !== p.tenantId ||
 			s.actorId !== p.actorId ||
@@ -179,7 +182,8 @@ export class EdgeCachingService {
 	private async stillAllowed(p: P, r: Row, s: VerifiedEdgeRequest, action: Action) {
 		const current = await read(this.db, p, r.id);
 		if (
-			s.expiresAtMs<=Date.now()||current.version !== r.version ||
+			s.expiresAtMs <= Date.now() ||
+			current.version !== r.version ||
 			edgeRequestBinding(await this.scope(p, current, s.requestRef, action)) !==
 				edgeRequestBinding(s)
 		)
@@ -194,13 +198,13 @@ export class EdgeCachingService {
 		};
 	}
 	async create(p: P, key: string, raw: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		const i = CreateEdgeCachePolicySchema.parse(raw);
 		await this.allow(p, i.workspaceId, i.routeRef, 'create');
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f21.create', idempotencyKey: key, request: i },
 			async (db) => {
-				await this.allow(p,i.workspaceId,i.routeRef,'create');
+				await this.allow(p, i.workspaceId, i.routeRef, 'create');
 				const id = randomUUID();
 				await db.query(
 					`INSERT INTO ${table(db)}(tenant_id,id,workspace_id,route_ref,cache_backend,ttl_seconds,streaming_enabled,status,version) VALUES($1,$2,$3,$4,$5,$6,$7,'active',1)`,
@@ -214,14 +218,26 @@ export class EdgeCachingService {
 						i.streamingEnabled,
 					],
 				);
-				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F21',entityId:id,action:'policy_create',latencyMs:Math.max(0,Date.now()-started)});
-				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f21-policy:'+id+':1',topic:EDGE_CACHING_EVENT_TYPE,payload:{action:'policy_created',id,version:1}});
+				await new PostgresUsageLedgerRepository(db).append({
+					tenantId: p.tenantId,
+					actorId: p.actorId,
+					featureId: 'R03-F21',
+					entityId: id,
+					action: 'policy_create',
+					latencyMs: Math.max(0, Date.now() - started),
+				});
+				await new PostgresNrj8nOutbox(db).enqueue({
+					tenantId: p.tenantId,
+					eventKey: 'f21-policy:' + id + ':1',
+					topic: EDGE_CACHING_EVENT_TYPE,
+					payload: { action: 'policy_created', id, version: 1 },
+				});
 				return { id, status: 'active', version: 1 };
 			},
 		);
 	}
 	async update(p: P, id: string, key: string, raw: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		Id.parse(id);
 		const i = UpdateEdgeCachePolicySchema.parse(raw),
 			r = await read(this.db, p, id);
@@ -234,15 +250,27 @@ export class EdgeCachingService {
 				request: { id, version: i.version, status: i.status, ttlSeconds: i.ttlSeconds ?? null },
 			},
 			async (db) => {
-				await this.allow(p,r.workspace_id,r.route_ref,'policy');
+				await this.allow(p, r.workspace_id, r.route_ref, 'policy');
 				const changed = await db.query(
 					`UPDATE ${table(db)} SET status=$3,ttl_seconds=COALESCE($4,ttl_seconds),version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$5 AND status<>'archived' RETURNING version`,
 					[p.tenantId, id, i.status, i.ttlSeconds ?? null, i.version],
 				);
 				if (changed.rowCount !== 1)
 					throw fail('EDGE_VERSION_CONFLICT', 'Edge policy changed or is archived.');
-				await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F21',entityId:id,action:'policy_update',latencyMs:Math.max(0,Date.now()-started)});
-				await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f21-policy:'+id+':'+(i.version+1),topic:EDGE_CACHING_EVENT_TYPE,payload:{action:'policy_updated',id,version:i.version+1,status:i.status}});
+				await new PostgresUsageLedgerRepository(db).append({
+					tenantId: p.tenantId,
+					actorId: p.actorId,
+					featureId: 'R03-F21',
+					entityId: id,
+					action: 'policy_update',
+					latencyMs: Math.max(0, Date.now() - started),
+				});
+				await new PostgresNrj8nOutbox(db).enqueue({
+					tenantId: p.tenantId,
+					eventKey: 'f21-policy:' + id + ':' + (i.version + 1),
+					topic: EDGE_CACHING_EVENT_TYPE,
+					payload: { action: 'policy_updated', id, version: i.version + 1, status: i.status },
+				});
 				return { id, status: i.status, version: i.version + 1 };
 			},
 		);
@@ -292,8 +320,10 @@ export class EdgeCachingService {
 			yield frame;
 		}
 	}
-	async benchmark(p: P, id: string, key: string, raw: unknown,signal?:AbortSignal) {
-		const commenced=Date.now();const deadline=AbortSignal.timeout(20000),cancel=signal?AbortSignal.any([signal,deadline]):deadline;
+	async benchmark(p: P, id: string, key: string, raw: unknown, signal?: AbortSignal) {
+		const commenced = Date.now();
+		const deadline = AbortSignal.timeout(20000),
+			cancel = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		Id.parse(id);
 		const input = Benchmark.parse(raw),
 			r = await read(this.db, p, id),
@@ -310,15 +340,15 @@ export class EdgeCachingService {
 			k = edgeDigest(['f21-benchmark', randomUUID(), r.id, r.version, edgeRequestBinding(s)]);
 		const samples = async (a: number[], cacheable: boolean) => {
 			for (let i = 0; i < input.samples; i++) {
-				if(cancel.aborted)throw fail('EDGE_CANCELLED','Benchmark cancelled or timed out.',408);
-				await this.stillAllowed(p,r,s,'benchmark');
+				if (cancel.aborted) throw fail('EDGE_CANCELLED', 'Benchmark cancelled or timed out.', 408);
+				await this.stillAllowed(p, r, s, 'benchmark');
 				const started = performance.now();
 				await this.runtime.read(k, loader, {
 					ttlMs: r.ttl_seconds * 1000,
 					authExpiresAt: s.expiresAtMs,
 					cacheable,
 					useRemote: r.cache_backend !== 'adaptive-lru',
-					signal:cancel,
+					signal: cancel,
 				});
 				a.push(Math.max(0.001, performance.now() - started));
 			}
@@ -344,9 +374,10 @@ export class EdgeCachingService {
 				},
 			},
 			async (db) => {
-				await this.allow(p,r.workspace_id,r.route_ref,'benchmark');
-				const current=await read(db,p,id,true);
-				if(current.version!==r.version||current.status!=='active')throw fail('EDGE_SCOPE_CHANGED','Policy changed during benchmark.');
+				await this.allow(p, r.workspace_id, r.route_ref, 'benchmark');
+				const current = await read(db, p, id, true);
+				if (current.version !== r.version || current.status !== 'active')
+					throw fail('EDGE_SCOPE_CHANGED', 'Policy changed during benchmark.');
 				const runId = randomUUID();
 				await db.query(
 					`INSERT INTO ${runs(db)}(tenant_id,id,policy_id,policy_version,request_digest,scope_binding,route_revision,sample_count,baseline_json,optimized_json,baseline_p95_ms,optimized_p95_ms,reduction_percent,sla_target_met,measurement_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,'authorized_fixture')`,
@@ -373,7 +404,7 @@ export class EdgeCachingService {
 					featureId: 'R03-F21',
 					entityId: runId,
 					action: 'benchmark',
-					latencyMs:Math.max(0,Date.now()-commenced),
+					latencyMs: Math.max(0, Date.now() - commenced),
 				});
 				await new PostgresNrj8nOutbox(db).enqueue({
 					tenantId: p.tenantId,
@@ -401,11 +432,28 @@ export class EdgeCachingService {
 			},
 		);
 	}
-	async list(p:P,w:string,limit=50,offset=0){
-		Ref.parse(w);Ref.parse(p.tenantId);Ref.parse(p.actorId);
-		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail('EDGE_PAGE_INVALID','Invalid policy page.',400);
-		const rows=(await this.db.query<Row>(`SELECT * FROM ${table(this.db)} WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY id LIMIT $3 OFFSET $4`,[p.tenantId,w,limit,offset])).rows;
-		const result=[];for(const r of rows)if(await this.authority.authorize(p,w,r.route_ref,'read'))result.push(policyView(r));return result;
+	async list(p: P, w: string, limit = 50, offset = 0) {
+		Ref.parse(w);
+		Ref.parse(p.tenantId);
+		Ref.parse(p.actorId);
+		if (
+			!Number.isSafeInteger(limit) ||
+			limit < 1 ||
+			limit > 100 ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			offset > 1000000
+		)
+			throw fail('EDGE_PAGE_INVALID', 'Invalid policy page.', 400);
+		const rows = (
+			await this.db.query<Row>(
+				`SELECT * FROM ${table(this.db)} WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY id LIMIT $3 OFFSET $4`,
+				[p.tenantId, w, limit, offset],
+			)
+		).rows;
+		const result = [];
+		for (const r of rows)
+			if (await this.authority.authorize(p, w, r.route_ref, 'read')) result.push(policyView(r));
+		return result;
 	}
-
 }
