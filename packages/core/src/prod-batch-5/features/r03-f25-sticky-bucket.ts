@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { murmurFlagBucket } from 'n8n-workflow';
 
-export type FlagBucketAlgorithm='sha256-v1'|'murmur3-x86-32-v1';
+export type FlagBucketAlgorithm = 'sha256-v1' | 'murmur3-x86-32-v1';
 
 export interface FlagVariant {
 	key: string;
@@ -59,7 +59,7 @@ export function evaluateStickyBucket(
 	rolloutPercent: number,
 	killSwitch: boolean,
 	variants: readonly FlagVariant[],
-	algorithm:FlagBucketAlgorithm='sha256-v1',
+	algorithm: FlagBucketAlgorithm = 'sha256-v1',
 ): StickyBucketEvaluation {
 	const started = performance.now();
 	for (const part of [tenantId, flagKey, subjectId, salt]) validateId(part);
@@ -67,12 +67,16 @@ export function evaluateStickyBucket(
 		!Number.isSafeInteger(rolloutPercent) ||
 		rolloutPercent < 0 ||
 		rolloutPercent > 100 ||
-		typeof killSwitch !== 'boolean' || !['sha256-v1','murmur3-x86-32-v1'].includes(algorithm)
+		typeof killSwitch !== 'boolean' ||
+		!['sha256-v1', 'murmur3-x86-32-v1'].includes(algorithm)
 	)
 		throw new RangeError('Invalid rollout percentage or kill switch.');
 	validateFlagVariants(variants);
 	const parts = [tenantId, flagKey, subjectId, salt],
-		bucketBps = algorithm==='murmur3-x86-32-v1'?murmurFlagBucket(parts,'rollout'):bucket(parts, 'rollout');
+		bucketBps =
+			algorithm === 'murmur3-x86-32-v1'
+				? murmurFlagBucket(parts, 'rollout')
+				: bucket(parts, 'rollout');
 	if (killSwitch || bucketBps >= rolloutPercent * 100)
 		return {
 			bucketBps,
@@ -80,7 +84,10 @@ export function evaluateStickyBucket(
 			assignedVariant: null,
 			evalLatencyMs: performance.now() - started,
 		};
-	const variantBucket = algorithm==='murmur3-x86-32-v1'?murmurFlagBucket(parts,'variant'):bucket(parts, 'variant');
+	const variantBucket =
+		algorithm === 'murmur3-x86-32-v1'
+			? murmurFlagBucket(parts, 'variant')
+			: bucket(parts, 'variant');
 	let cumulative = 0;
 	for (const variant of variants) {
 		cumulative += variant.weightPercent * 100;
