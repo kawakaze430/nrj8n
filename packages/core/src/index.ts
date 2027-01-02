@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -50,4 +51,6 @@ export {
 	type HitlApprovalPayload,
 	type HitlWorkflowAuthorizer,
 } from './prod-batch-1/features/r03-f03-hitl-approvals';
-export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repository';
+export { PostgresFeatureStateRepository, qualifyNrj8nTable } from './prod-batch-1/db/postgres-repository';
+
+export {ConfiguredHitlRuntimeAuthority,HitlRuntimeEnvelopeSchema,HITL_RUNTIME_KEY_PREFIX,HITL_RUNTIME_METADATA,hitlRuntimeIdempotencyKey,type HitlRuntimeStep} from './prod-batch-1/features/r03-f03-runtime-bridge';

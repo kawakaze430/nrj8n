@@ -31,7 +31,7 @@ export const CreateHitlApprovalSchema = z
 		title: z.string().trim().min(1).max(512),
 		requiredQuorum: z.number().int().min(1).max(20).default(1),
 		approvers: z.array(z.string().trim().min(1).max(255)).min(1).max(100),
-		expiresInSeconds: z.number().int().min(60).max(604800).default(3600),
+		expiresInSeconds: z.number().int().min(60).max(2592000).default(3600),
 		metadata: z.record(z.string(), z.unknown()).optional(),
 	})
 	.strict();
