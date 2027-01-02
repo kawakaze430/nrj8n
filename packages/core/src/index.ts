@@ -53,3 +53,26 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	NeuralOcrService,
+	NeuralOcrError,
+	CreateNeuralOcrSchema,
+	UpdateNeuralOcrSchema,
+	type NeuralOcrAuthority,
+	type VerifiedOcrAttachment,
+} from './prod-batch-6/features/r03-f30-neural-ocr';
+export {
+	inspectNormalizedPng,
+	ocrDigest,
+	ocrScopeDigest,
+	normalizeOcrWords,
+	meanOcrConfidence,
+	selectConfidenceRoutedEngine,
+	parseTesseractTsv,
+	formatMarkdownTable,
+	routeVerifiedOcrPage,
+	type WordBBox,
+	type NeuralOcrEngine,
+} from './prod-batch-6/features/r03-f30-ocr-protocol';
+export { TesseractCpuAdapter } from './prod-batch-6/features/r03-f30-tesseract';
