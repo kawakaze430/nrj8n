@@ -181,7 +181,9 @@ export class Server extends AbstractServer {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
 			await import('@/controllers/nrj8n-storage-partition.controller.js');
-			const { Nrj8nStoragePartitionHost } = await import('@/services/nrj8n-storage-partition-host.js');
+			const { Nrj8nStoragePartitionHost } = await import(
+				'@/services/nrj8n-storage-partition-host.js'
+			);
 			Container.get(Nrj8nStoragePartitionHost).start();
 		}
 
