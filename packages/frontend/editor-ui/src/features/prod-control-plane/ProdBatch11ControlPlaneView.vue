@@ -280,7 +280,9 @@ onBeforeUnmount(() => {
 				</p>
 			</div>
 			<div class="header-actions">
-				<RouterLink to="/prod-control-plane/gitops">GitOps workflow previews and PR diffs</RouterLink>
+				<RouterLink to="/prod-control-plane/gitops"
+					>GitOps workflow previews and PR diffs</RouterLink
+				>
 				<button
 					type="button"
 					class="btn btn-secondary"
