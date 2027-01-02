@@ -416,8 +416,9 @@ export async function captureCdcBatchTransaction(
 			});
 			const docs = normalizedAcls(
 				normalized,
-				await boundedSourceRead(async () =>
-					await authority.resolveAcls(principal, range.sourceType, range.streamName, normalized),
+				await boundedSourceRead(
+					async () =>
+						await authority.resolveAcls(principal, range.sourceType, range.streamName, normalized),
 				),
 			);
 			const batchDigest = sha256Canonical({ range, flushReason: page.flushReason, docs });
