@@ -4,6 +4,8 @@ import { DataSource } from '@n8n/db';
 import { Container } from '@n8n/di';
 import { createNrj8nQueryExecutor, PostgresUsageLedgerRepository } from 'n8n-core';
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createMember } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
 
@@ -100,6 +102,8 @@ describe('F15 hermetic authenticated API contract and scoped load regression', (
 		expect(samples).toHaveLength(50);
 		expect(Number.isFinite(p95)).toBe(true);
 		expect(p95).toBeLessThan(5000);
+		const evidenceDir=process.env.NRJ8N_F15_EVIDENCE_DIR;
+		if(evidenceDir)writeFileSync(join(evidenceDir,'host-load.json'),JSON.stringify({schemaVersion:1,denials,samples}),{flag:'wx'});
 		console.log(
 			'F15 hermetic API load fixture: 50 requests, concurrency 10, p95=' +
 				p95.toFixed(2) +

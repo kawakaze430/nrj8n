@@ -39,6 +39,9 @@ type Input = z.infer<typeof CreateCiSuiteRunSchema>;
 type Evaluation = ReturnType<typeof evaluateCiGate>;
 type Row = Record<string, unknown> & {
 	id: string;
+	tenant_id:string;
+	evidence_json:CiRunEvidence;
+	evidence_signature:string;
 	repository_ref: string;
 	head_sha: string;
 	run_id: string;
@@ -76,7 +79,7 @@ const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_ci_evidence
 async function read(db: SqlQueryExecutor, p: Principal, id: string, lock = false) {
 	const row = (
 		await db.query<Row>(
-			`SELECT id,repository_ref,head_sha,run_id,attempt,policy_json,eval_json,evidence_digest,archived,version FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
+			`SELECT id,tenant_id,repository_ref,head_sha,run_id,attempt,policy_json,eval_json,evidence_json,evidence_signature,evidence_digest,archived,version FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
 			[p.tenantId, id],
 		)
 	).rows[0];
@@ -110,6 +113,28 @@ export class CiRegressionService {
 		if (!Object.is(await this.authority.authorize(p, repo, action), true))
 			throw fail('CI_ACCESS_DENIED', 'CI repository access denied.', 403);
 	}
+	private async verifyStored(p:Principal,row:Row){
+		const signer=await this.authority.resolveSigner(p,row.evidence_json.keyId);
+		if(!signer||row.tenant_id!==p.tenantId||row.attempt!==row.evidence_json.attempt)
+			throw fail('CI_EVIDENCE_INTEGRITY_FAILED','Historical CI evidence inconsistent.');
+		verifyCiEvidence(row.evidence_json,{tenantId:p.tenantId,repositoryRef:row.repository_ref,headSha:row.head_sha,runId:row.run_id},row.evidence_signature,signer);
+		if((row.evidence_json.policyDigest!==undefined&&row.evidence_json.policyDigest!==ciDigest(row.policy_json))||
+			(row.evidence_json.workflowPinDigest!==undefined&&row.evidence_json.workflowPinDigest!==row.policy_json.revision))
+			throw fail('CI_EVIDENCE_INTEGRITY_FAILED','Historical CI policy evidence inconsistent.');
+		const digest=ciDigest({evidence:row.evidence_json,signature:row.evidence_signature,policy:row.policy_json});
+		if(digest!==row.evidence_digest||ciDigest(evaluateCiGate(row.policy_json,row.evidence_json))!==ciDigest(row.eval_json))
+			throw fail('CI_EVIDENCE_INTEGRITY_FAILED','Historical CI evaluation inconsistent.');
+	}
+	async list(p:Principal,repo:string,limit=25,offset=0){
+		await this.authorize(p,repo,'read');
+		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)
+			throw fail('INVALID_PAGE','Invalid CI evidence page.',400);
+		const ids=await this.db.query<{id:string}>(`SELECT id FROM ${table(this.db)} WHERE tenant_id=$1 AND repository_ref=$2
+			ORDER BY (evidence_json->>'startedAtMs')::bigint DESC,attempt DESC,id LIMIT $3 OFFSET $4`,[p.tenantId,repo,limit,offset]);
+		const result:Array<ReturnType<typeof dto>>=[];
+		for(const {id} of ids.rows){const row=await read(this.db,p,id);await this.verifyStored(p,row);result.push(dto(row));}
+		await this.authorize(p,repo,'read');return result;
+	}
 	async create(p: Principal, key: string, raw: unknown) {
 		const i = CreateCiSuiteRunSchema.parse(raw);
 		await this.authorize(p, i.repositoryRef, 'capture');
@@ -127,11 +152,19 @@ export class CiRegressionService {
 			signed.signature,
 			signer,
 		);
+		if((signed.evidence.policyDigest!==undefined&&signed.evidence.policyDigest!==ciDigest(policy))||
+			(signed.evidence.workflowPinDigest!==undefined&&signed.evidence.workflowPinDigest!==policy.revision))
+			throw fail('CI_POLICY_MISMATCH','Exact hosted CI policy changed.');
 		const evaluation = evaluateCiGate(policy, signed.evidence),
 			evidenceDigest = ciDigest({ evidence: signed.evidence, signature: signed.signature, policy });
-		return await this.coordinator.execute(
+		const result=await this.coordinator.execute(
 			{ ...p, operation: 'f15.capture', idempotencyKey: key, request: { ...i, evidenceDigest } },
 			async (db) => {
+				await this.authorize(p,i.repositoryRef,'capture');
+				// Equal immutable snapshots from different keys/actors converge without deleting historical observations.
+				await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[p.tenantId+':f15:'+evidenceDigest]);
+				const prior=await db.query<{id:string}>(`SELECT id FROM ${table(db)} WHERE tenant_id=$1 AND evidence_digest=$2 ORDER BY id LIMIT 1`,[p.tenantId,evidenceDigest]);
+				if(prior.rows[0]){const row=await read(db,p,prior.rows[0].id);await this.verifyStored(p,row);return dto(row);}
 				const id = randomUUID(),
 					inserted = await db.query<Row>(
 						`INSERT INTO ${table(db)}(id,tenant_id,repository_ref,head_sha,run_id,attempt,policy_json,eval_json,evidence_json,evidence_signature,evidence_digest)
@@ -176,22 +209,26 @@ export class CiRegressionService {
 				return dto(r);
 			},
 		);
+		const persisted=await read(this.db,p,result.result.id);
+		await this.authorize(p,persisted.repository_ref,'capture');await this.verifyStored(p,persisted);
+		return result;
 	}
 	async getById(p: Principal, id: string) {
 		Id.parse(id);
 		const r = await read(this.db, p, id);
-		await this.authorize(p, r.repository_ref, 'read');
+		await this.authorize(p,r.repository_ref,'read');await this.verifyStored(p,r);
 		return dto(r);
 	}
 	async update(p: Principal, id: string, key: string, raw: unknown) {
 		Id.parse(id);
 		const i = UpdateCiSuiteRunSchema.parse(raw),
 			visible = await read(this.db, p, id);
-		await this.authorize(p, visible.repository_ref, 'archive');
+		await this.authorize(p,visible.repository_ref,'archive');await this.verifyStored(p,visible);
 		return await this.coordinator.execute(
 			{ ...p, operation: 'f15.archive', idempotencyKey: key, request: { id, ...i } },
 			async (db) => {
 				const r = await read(db, p, id, true);
+				await this.authorize(p,r.repository_ref,'archive');await this.verifyStored(p,r);
 				if (r.archived || r.version !== i.version)
 					throw fail('CI_EVIDENCE_IMMUTABLE', 'Snapshot already archived or changed.');
 				const saved = (

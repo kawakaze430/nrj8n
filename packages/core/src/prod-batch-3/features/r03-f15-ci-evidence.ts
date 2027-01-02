@@ -1,10 +1,11 @@
 import { createHash, sign, verify, type KeyObject } from 'node:crypto';
 import { canonicalNrj8nJson } from '../../prod-batch-1/db/nrj8n-mutation';
+export type CiConclusion = 'success'|'failure'|'skipped'|'cancelled'|'timed_out'|'neutral'|'action_required'|'startup_failure'|'stale'|'runner_failure';
 export interface CiJobEvidence {
 	name: string;
 	jobId: string;
 	status: 'queued' | 'in_progress' | 'completed';
-	conclusion: 'success' | 'failure' | 'skipped' | 'cancelled' | 'timed_out' | 'neutral' | null;
+	conclusion: CiConclusion | null;
 }
 export interface CiTestEvidence {
 	reportId: string;
@@ -25,6 +26,10 @@ export interface CiRunEvidence {
 	workflowRef: string;
 	startedAtMs: number;
 	completedAtMs: number | null;
+	workflowConclusion?: CiConclusion | null;
+	workflowPinDigest?: string;
+	policyDigest?: string;
+	artifactBundleDigest?: string;
 	jobs: CiJobEvidence[];
 	reports: CiTestEvidence[];
 	keyId: string;
@@ -49,6 +54,7 @@ const int = (n: unknown, max = 10000000) =>
 	typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
 export const ciDigest = (v: unknown) =>
 	createHash('sha256').update(canonicalNrj8nJson(v), 'utf8').digest('hex');
+const conclusions:CiConclusion[]=['success','failure','skipped','cancelled','timed_out','neutral','action_required','startup_failure','stale','runner_failure'];
 function validated(r: CiRunEvidence) {
 	if (
 		Object.keys(r).sort().join(',') !==
@@ -64,6 +70,10 @@ function validated(r: CiRunEvidence) {
 				'jobs',
 				'reports',
 				'keyId',
+				...(Object.hasOwn(r,'workflowConclusion')?['workflowConclusion']:[]),
+				...(Object.hasOwn(r,'workflowPinDigest')?['workflowPinDigest']:[]),
+				...(Object.hasOwn(r,'policyDigest')?['policyDigest']:[]),
+				...(Object.hasOwn(r,'artifactBundleDigest')?['artifactBundleDigest']:[]),
 			]
 				.sort()
 				.join(',') ||
@@ -75,6 +85,11 @@ function validated(r: CiRunEvidence) {
 		r.startedAtMs < 1 ||
 		(r.completedAtMs !== null &&
 			(!int(r.completedAtMs, Number.MAX_SAFE_INTEGER) || r.completedAtMs < r.startedAtMs)) ||
+		(Object.hasOwn(r,'workflowConclusion') && (r.completedAtMs===null ? r.workflowConclusion!==null :
+			!conclusions.includes(r.workflowConclusion as CiConclusion))) ||
+		(Object.hasOwn(r,'workflowPinDigest')&&!hex(r.workflowPinDigest)) ||
+		(Object.hasOwn(r,'policyDigest')&&!hex(r.policyDigest)) ||
+		(Object.hasOwn(r,'artifactBundleDigest')&&!hex(r.artifactBundleDigest)) ||
 		!Array.isArray(r.jobs) ||
 		r.jobs.length > 200 ||
 		!Array.isArray(r.reports) ||
@@ -96,9 +111,7 @@ function validateJobs(jobs: CiJobEvidence[]) {
 			names.has(j.name) ||
 			!['queued', 'in_progress', 'completed'].includes(j.status) ||
 			(j.status === 'completed'
-				? !['success', 'failure', 'skipped', 'cancelled', 'timed_out', 'neutral'].includes(
-						j.conclusion ?? '',
-					)
+				? !conclusions.includes(j.conclusion as CiConclusion)
 				: j.conclusion !== null)
 		)
 			throw Error('Invalid or duplicate CI job.');
@@ -229,6 +242,10 @@ export function evaluateCiGate(policy: CiGatePolicy, r: CiRunEvidence) {
 	const durationMs = r.completedAtMs === null ? null : r.completedAtMs - r.startedAtMs;
 	if (durationMs === null) waiting.push('workflow:running');
 	else if (durationMs > policy.maxRuntimeMs) failures.push('workflow:runtime_budget');
+	if (r.workflowConclusion !== undefined && r.workflowConclusion !== null && r.workflowConclusion !== 'success')
+		failures.push('workflow:conclusion:'+r.workflowConclusion);
+	if (r.workflowConclusion !== undefined && r.completedAtMs!==null && waiting.length)
+		failures.push('workflow:completed_with_missing_evidence');
 	const status = failures.length ? 'failed' : waiting.length ? 'pending' : 'passed';
 	return {
 		status,

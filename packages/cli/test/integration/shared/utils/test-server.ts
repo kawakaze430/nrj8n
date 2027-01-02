@@ -385,6 +385,9 @@ export const setupTestServer = ({
 					case 'nrj8n-foundation':
 						await import('@/controllers/nrj8n-foundation.controller.js');
 						break;
+					case 'nrj8n-ci-regression':
+						await import('@/controllers/nrj8n-ci-regression.controller.js');
+						break;
 					case 'nrj8n-durable-dag':
 						await import('@/controllers/nrj8n-durable-dag.controller.js');
 						break;

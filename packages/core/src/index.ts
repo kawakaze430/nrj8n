@@ -57,12 +57,17 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 export {
 	CiRegressionService,
 	CiRegressionError,
+	CreateCiSuiteRunSchema,
+	UpdateCiSuiteRunSchema,
 	type CiRegressionAuthority,
 } from './prod-batch-3/features/r03-f15-ci-regression';
 export {
 	evaluateCiGate,
 	signCiEvidence,
 	verifyCiEvidence,
+	ciDigest,
+	type CiTestEvidence,
+	type CiJobEvidence,
 	type CiRunEvidence,
 	type CiGatePolicy,
 } from './prod-batch-3/features/r03-f15-ci-evidence';
