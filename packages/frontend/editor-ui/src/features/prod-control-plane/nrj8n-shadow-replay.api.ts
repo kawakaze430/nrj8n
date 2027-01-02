@@ -1,7 +1,7 @@
 export interface ShadowMetrics {latencyMs:number;costMicros:number;tokens:number;jsonValid:boolean;qualityBps:number}
 export interface ShadowCaseDiff {eventId:string;baseline:ShadowMetrics;candidate:ShadowMetrics|null;externalWrites:number|null;blockedWrites:number|null;receiptDigest:string|null}
 export interface ShadowSummary {sampleCount:number;passRateBps:number;baselineP95Ms:number;candidateP95Ms:number;baselineCostMicros:number;candidateCostMicros:number;baselineTokens:number;candidateTokens:number;baselineJsonValidityBps:number;candidateJsonValidityBps:number;baselineQualityBps:number;candidateQualityBps:number;externalWrites:number;blockedWrites:number;promotionEligible:boolean}
-export interface ShadowRun {id:string;workflowId:string;baselineRevision:string;candidateRevision:string;status:'running'|'evaluated'|'promoted'|'rejected';version:number;completed:number;summary:ShadowSummary|null}
+export interface ShadowRun {id:string;workflowId:string;baselineRevision:string;candidateRevision:string;status:'running'|'evaluated'|'promotion_requested'|'promotion_queued'|'promoted'|'rejected';version:number;completed:number;summary:ShadowSummary|null;promotionConfigured?:boolean;promotion?:{operationRef:string;promotionId:string|null;evidenceDigest:string;receiptStatus:'queued'|'applied'|null;currentActiveDigest:string|null}|null}
 const record=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const integer=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const digest=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -12,9 +12,21 @@ function summary(v:unknown):ShadowSummary{
 	if(!record(v)||!summaryFields.every(k=>integer(v[k]))||v.sampleCount!==1000||typeof v.promotionEligible!=='boolean'||(v.promotionEligible&&v.externalWrites!==0))throw Error('Invalid evaluation summary.');
 	return {...Object.fromEntries(summaryFields.map(k=>[k,v[k]])),promotionEligible:v.promotionEligible} as unknown as ShadowSummary;
 }
+function parsePromotion(v:unknown):NonNullable<ShadowRun['promotion']>|null{
+	if(v===null)return null;
+	if(!record(v)||typeof v.operationRef!=='string'||(v.promotionId!==null&&!id(v.promotionId))||!digest(v.evidenceDigest))throw Error('Invalid canonical promotion evidence.');
+	const receipt=v.receipt;
+	if(receipt!==null&&(!record(receipt)||(receipt.status!=='queued'&&receipt.status!=='applied')||(receipt.status==='applied'&&!digest(receipt.receiptDigest))))throw Error('Invalid canonical promotion receipt.');
+	return {operationRef:v.operationRef,promotionId:v.promotionId,evidenceDigest:v.evidenceDigest,receiptStatus:record(receipt)&&(receipt.status==='queued'||receipt.status==='applied')?receipt.status:null,currentActiveDigest:record(receipt)&&digest(receipt.currentActiveDigest)?receipt.currentActiveDigest:null};
+}
 export function parseRun(v:unknown,workflowId:string,runId:string):ShadowRun{
-	if(!record(v)||v.id!==runId||v.workflowId!==workflowId||!digest(v.baselineRevision)||!digest(v.candidateRevision)||!integer(v.version)||!integer(v.completed)||v.completed>1000||!(v.status==='running'||v.status==='evaluated'||v.status==='promoted'||v.status==='rejected'))throw Error('Invalid scoped shadow run.');
-	return {id:runId,workflowId,baselineRevision:v.baselineRevision,candidateRevision:v.candidateRevision,status:v.status,version:v.version,completed:v.completed,summary:v.summary===null?null:summary(v.summary)};
+	if(!record(v)||v.id!==runId||v.workflowId!==workflowId||!digest(v.baselineRevision)||!digest(v.candidateRevision)||!integer(v.version)||!integer(v.completed)||v.completed>1000||!(v.status==='running'||v.status==='evaluated'||v.status==='promotion_requested'||v.status==='promotion_queued'||v.status==='promoted'||v.status==='rejected'))throw Error('Invalid scoped shadow run.');
+	const promotion=Object.hasOwn(v,'promotion')?parsePromotion(v.promotion):undefined;
+	if((v.status==='promotion_requested'&&(!promotion||promotion.promotionId!==null||promotion.receiptStatus!==null))||
+		(v.status==='promotion_queued'&&(!promotion||promotion.promotionId===null||promotion.receiptStatus!=='queued'))||
+		(promotion?.receiptStatus==='applied'&&v.status!=='promoted')||
+		(v.status==='promoted'&&promotion&&promotion.receiptStatus!=='applied'))throw Error('Canonical promotion lifecycle mismatch.');
+	return {id:runId,workflowId,baselineRevision:v.baselineRevision,candidateRevision:v.candidateRevision,status:v.status,version:v.version,completed:v.completed,summary:v.summary===null?null:summary(v.summary),...(typeof v.promotionConfigured==='boolean'?{promotionConfigured:v.promotionConfigured}:{}),...(promotion!==undefined?{promotion}:{})};
 }
 export function parseCases(v:unknown):ShadowCaseDiff[]{
 	if(!Array.isArray(v)||v.length>100)throw Error('Invalid shadow case page.');
@@ -41,3 +53,14 @@ export async function pageCases(project:string,workflow:string,runId:string,afte
 export async function processBatch(project:string,workflow:string,runId:string){const v=await request(endpoint(project,workflow,runId,'process'),post({limit:20}));if(!record(v)||!integer(v.processed)||!integer(v.unresolved))throw Error('Invalid replay progress.');return {processed:v.processed,unresolved:v.unresolved};}
 export async function finalize(project:string,workflow:string,runId:string){await request(endpoint(project,workflow,runId,'finalize'),post({}));}
 export async function reject(project:string,workflow:string,runId:string,version:number,key:string){await request(endpoint(project,workflow,runId,'decision'),post({version,action:'reject'},key));}
+
+export async function promote(project:string,workflow:string,runId:string,version:number,key:string){
+	const result=await request(endpoint(project,workflow,runId,'decision'),post({version,action:'promote'},key));
+	if(!record(result)||!record(result.result)||result.result.id!==runId||result.result.status!=='promotion_requested')throw Error('Canonical promotion request not verified.');
+}
+export async function advancePromotionQueue(project:string){
+	if(!id(project))throw Error('Invalid workspace.');
+	const base=new URL(window.BASE_PATH??'/',window.location.origin);
+	if(base.origin!==window.location.origin)throw Error('Invalid app base path.');
+	await request(new URL(base.pathname.replace(/\/?$/,'/')+'api/v2/nrj8n/shadow-mode-production-replay/workers/'+encodeURIComponent(project)+'/promotion',base.origin),post({}));
+}

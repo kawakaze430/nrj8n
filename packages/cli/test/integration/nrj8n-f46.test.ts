@@ -7,13 +7,26 @@ import {
 	Nrj8nMutationCoordinator,
 	PostgresNrj8nOutbox,
 	ShadowEvalService,
+	ConfiguredShadowCanonicalPromotion,
+	type ShadowPromotionEvidence,
 	type ShadowEvalAuthority,
 	type ShadowReceipt,
 	type ShadowContext,
 	signShadowReceipt,
 	ShadowWriteSink,
 } from 'n8n-core';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, createHash, sign, verify, type KeyObject } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+function canonical(value:unknown):string{
+	if(value===null||typeof value!=='object')return JSON.stringify(value);
+	if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+	const r=value as Record<string,unknown>;
+	return '{'+Object.keys(r).sort().map(k=>JSON.stringify(k)+':'+canonical(r[k])).join(',')+'}';
+}
+const hash=(value:unknown)=>createHash('sha256').update(canonical(value)).digest('hex');
+const publicId=(key:KeyObject)=>createHash('sha256').update(key.export({format:'der',type:'spki'})).digest('hex');
+const record=(key:KeyObject)=>({keyId:publicId(key),pem:key.export({format:'pem',type:'spki'}).toString(),expiresAtMs:Date.now()+3600000});
 
 describe('F46 real PostgreSQL 1,000-case shadow replay evidence and canonical promotion', () => {
 	beforeAll(async () => await testDb.init());
@@ -260,6 +273,69 @@ describe('F46 real PostgreSQL 1,000-case shadow replay evidence and canonical pr
 					run.id,
 				]),
 			).rejects.toThrow('Shadow case evidence is immutable');
+			// Independent canonical integration: no legacy direct CAS is called.
+			const baselineDigest='1'.repeat(64),candidateDigest='2'.repeat(64),reviewKey=generateKeyPairSync('ed25519'),gitopsKey=generateKeyPairSync('ed25519'),evidenceKey=generateKeyPairSync('ed25519');
+			let queueCalls=0,statusCalls=0,applied=false,forgeReview=true;
+			const secrets=new Map([['REVIEW_TOKEN','fixture-review-token-'.repeat(3)],['GITOPS_TOKEN','fixture-gitops-token-'.repeat(3)],['EVIDENCE_KEY',evidenceKey.privateKey.export({format:'pem',type:'pkcs8'}).toString()]]);
+			const transport:typeof fetch=async(url,init)=>{
+				const u=new URL(typeof url==='string'?url:url instanceof URL?url.href:url.url);expect(init?.redirect).toBe('error');if(typeof init?.body!=='string')throw Error('Expected promotion protocol JSON.');
+				const raw=JSON.parse(init.body) as {principal:{tenantId:string;actorId:string};scope:{workspaceId:string;workflowId:string};revisionDigest:string;request:Record<string,unknown>};
+				expect(raw.principal).toEqual(p);expect(raw.scope).toEqual({workspaceId:tenantId,workflowId:'workflow'});
+				const wire=(purpose:string,body:Record<string,unknown>,key:KeyObject)=>new Response(JSON.stringify({body,signature:sign(null,Buffer.from(canonical([purpose,body])),key).toString('hex')}));
+				if(u.pathname.endsWith('/revision/metadata')){
+					expect(raw.revisionDigest).toBe(candidateDigest);
+					return await Promise.resolve(wire('f05-canonical-revision-metadata-v1',{...p,...raw.scope,requestDigest:hash({revisionDigest:candidateDigest}),revisionId:'candidate-revision',revisionDigest:candidateDigest,contentDigest:'3'.repeat(64),expiresAtMs:Date.now()+60000,keyId:publicId(gitopsKey.publicKey)},gitopsKey.privateKey));
+				}
+				if(u.pathname.endsWith('/shadow/review-authorize')){
+					const review={repository:'team/flows',pullNumber:7,baseCommit:'1'.repeat(40),headCommit:'2'.repeat(40),artifactDigest:'3'.repeat(64),approvedReviewerIds:[2,3],requiredChecks:[{name:'NRJ8N Ephemeral Workflow Preview',appId:20,success:true}],approved:true,observedAtMs:Date.now()};
+					const {observedAtMs: _time,...decision}=review;
+					const body={principal:p,scope:raw.scope,purpose:'shadow/review-authorize',requestDigest:hash(raw.request),keyId:publicId(reviewKey.publicKey),expiresAtMs:Date.now()+60000,result:{allowed:true,reviewDigest:hash(decision),review}};
+					return await Promise.resolve(wire('nrj8n-f46-review-v1',body,forgeReview?gitopsKey.privateKey:reviewKey.privateKey));
+				}
+				if(u.pathname.endsWith('/promotion/queue')){
+					queueCalls++;
+					const r=raw.request,{review:_review,...identity}=r;
+					expect(r.expectedActiveDigest).toBe(baselineDigest);expect(r.revisionDigest).toBe(candidateDigest);expect(r.shadow).toMatchObject({baselineRevision:baselineDigest,candidateRevision:candidateDigest});
+					return await Promise.resolve(wire('f53-canonical-promotion-v1',{...p,...raw.scope,operationRef:r.operationRef,requestDigest:hash(identity),promotionId:'canonical-promotion',revisionDigest:candidateDigest,status:'queued',keyId:publicId(gitopsKey.publicKey)},gitopsKey.privateKey));
+				}
+				if(u.pathname.endsWith('/promotion/status')){
+					statusCalls++;
+					const r=raw.request;
+					return await Promise.resolve(wire('f05-canonical-promotion-status-v1',{...p,...raw.scope,requestDigest:hash(r),promotionId:r.promotionId,operationRef:r.operationRef,revisionDigest:candidateDigest,expectedActiveDigest:baselineDigest,environment:'production',action:'promote',status:applied?'applied':'queued',receiptDigest:applied?'4'.repeat(64):null,currentActiveDigest:applied?candidateDigest:baselineDigest,pendingPromotionId:applied?null:'canonical-promotion',shadowEvidenceDigest:r.shadowEvidenceDigest,expiresAtMs:Date.now()+60000,keyId:publicId(gitopsKey.publicKey)},gitopsKey.privateKey));
+				}
+				throw Error('Unexpected promotion protocol call '+u.pathname);
+			};
+			const canonicalPromotion=new ConfiguredShadowCanonicalPromotion({review:{base:'https://review.example.test',tokenEnv:'REVIEW_TOKEN',keys:[record(reviewKey.publicKey)]},gitops:{base:'https://gitops.example.test/bridge',tokenEnv:'GITOPS_TOKEN',keys:[record(gitopsKey.publicKey)]},evidencePrivateKeyEnv:'EVIDENCE_KEY'},name=>secrets.get(name),async(person,w)=>await Promise.resolve(person.tenantId===tenantId&&person.actorId==='owner'&&w==='workflow'),transport,new Set([publicId(keys.publicKey)]));
+			const integrated=new ShadowEvalService(db,coordinator,{
+				...authority,
+				authorize:async(person,w,a)=>person.tenantId===tenantId&&w==='workflow'&&(person.actorId==='owner'||person.actorId==='worker'&&(a==='replay'||a==='promote')),
+				readSnapshot:async(person,w,candidate)=>{const snapshot=await authority.readSnapshot(person,w,candidate);if(!snapshot)throw Error('Missing fixture snapshot.');return {...snapshot,baselineRevision:baselineDigest};},
+				promote:async()=>{throw Error('Legacy CAS must not run for canonical promotion.');},
+				canonicalPromotion,
+			});
+			const canonicalRun=(await integrated.create(p,'canonical-capture',{workflowId:'workflow',candidateRevision:candidateDigest,passThresholdBps:9500})).result;
+			for(let i=0;i<10;i++)expect(await integrated.processBatch(worker,canonicalRun.id,100)).toEqual({processed:100,unresolved:0});
+			const evaluation=await integrated.finalize(worker,canonicalRun.id);
+			const requested=await integrated.update(p,canonicalRun.id,'canonical-decision',{version:2,action:'promote'});
+			expect(requested.result).toMatchObject({status:'promotion_requested',promotionDigest:null});
+			expect((await integrated.update(p,canonicalRun.id,'canonical-decision',{version:2,action:'promote'})).deduplicated).toBe(true);
+			const evidence:ShadowPromotionEvidence={runId:canonicalRun.id,evidenceDigest:requested.result.evidenceDigest,snapshotDigest:canonicalRun.snapshotDigest,baselineRevision:baselineDigest,candidateRevision:candidateDigest,summaryDigest:hash(evaluation.summary)};
+			const measuredEvidence=await integrated.readPromotionEvidence(p,'workflow',evidence);
+			expect(measuredEvidence).toMatchObject({sampleCount:1000,externalWrites:0,passRateBps:9900,passThresholdBps:9500,promotionEligible:true});
+			const signedEvidence=canonicalPromotion.signEvidence(p,{workspaceId:tenantId,workflowId:'workflow'},evidence,measuredEvidence);
+			expect(verify(null,Buffer.from(canonical(['nrj8n-f46-evidence-v1',signedEvidence.body])),evidenceKey.publicKey,Buffer.from(signedEvidence.signature,'hex'))).toBe(true);
+			await expect(integrated.readPromotionEvidence(p,'workflow',{...evidence,evidenceDigest:'0'.repeat(64)})).rejects.toMatchObject({code:'SHADOW_PROMOTION_DENIED'});
+			await expect(integrated.dispatchPromotion(worker)).rejects.toMatchObject({code:'SHADOW_CANONICAL_PROMOTION_DENIED'});expect(queueCalls).toBe(0);
+			await sleep(5200);forgeReview=false;
+			expect(await integrated.dispatchPromotion(worker)).toMatchObject({id:canonicalRun.id,status:'promotion_queued',promotionId:'canonical-promotion'});
+			expect((await integrated.getById(p,canonicalRun.id)).status).toBe('promotion_queued');expect(queueCalls).toBe(1);
+			await sleep(5200);expect(await integrated.dispatchPromotion(worker)).toMatchObject({status:'promotion_queued'});
+			expect((await integrated.getById(p,canonicalRun.id)).promotionDigest).toBeNull();
+			await sleep(5200);applied=true;
+			expect(await integrated.dispatchPromotion(worker)).toMatchObject({status:'promoted',promotionId:'canonical-promotion'});
+			expect(await integrated.getById(p,canonicalRun.id)).toMatchObject({status:'promoted',promotion:{receipt:{status:'applied',receiptDigest:'4'.repeat(64),currentActiveDigest:candidateDigest}}});expect(queueCalls).toBe(1);expect(statusCalls).toBe(2);
+			expect((await db.query(`SELECT active_revision FROM ${fixture} WHERE workflow_id='workflow'`)).rows[0]).toMatchObject({active_revision:'draft'});
+
 		} finally {
 			await db.query(`DROP TABLE ${fixture}`);
 		}

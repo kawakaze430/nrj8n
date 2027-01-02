@@ -42,6 +42,10 @@ export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
 	ShadowEvalService,
+	ShadowPromotionEvidenceSchema,
+	ShadowPromotionEvidenceReadSchema,
+	type ShadowPromotionEvidence,
+	type ShadowCanonicalPromotionAuthority,
 	CreateShadowEvalSchema,
 	UpdateShadowEvalSchema,
 	ShadowEvalError,
@@ -58,3 +62,5 @@ export {
 } from './prod-batch-10/features/r03-f46-shadow-evidence';
 
 export { ConfiguredShadowEvalAuthority } from './prod-batch-10/features/r03-f46-configured-authority';
+
+export { ConfiguredShadowCanonicalPromotion, ShadowPromotionConfigSchema } from './prod-batch-10/features/r03-f46-canonical-promotion';

@@ -74,10 +74,15 @@ type RunRow = Record<string, unknown> & {
 	candidate_revision: string;
 	snapshot_digest: string;
 	pass_threshold_bps: number;
-	status: 'running' | 'evaluated' | 'promoted' | 'rejected';
+	status: 'running' | 'evaluated' | 'promotion_requested' | 'promotion_queued' | 'promoted' | 'rejected';
 	version: number;
 	summary_json: Summary | null;
 	promotion_digest: string | null;
+	promotion_requested_by: string | null;
+	promotion_operation_ref: string | null;
+	promotion_evidence_digest: string | null;
+	canonical_promotion_id: string | null;
+	canonical_receipt_json: ShadowCanonicalQueueReceipt | ShadowCanonicalStatusReceipt | null;
 };
 type CaseRow = Record<string, unknown> & {
 	event_id: string;
@@ -88,7 +93,24 @@ type CaseRow = Record<string, unknown> & {
 };
 type SignedReceipt = { receipt: ShadowReceipt; signature: string };
 type Lookup = { state: 'absent' | 'unknown' } | ({ state: 'complete' } & SignedReceipt);
+export const ShadowPromotionEvidenceSchema=z.object({runId:Ref,evidenceDigest:Hex,snapshotDigest:Hex,baselineRevision:Hex,candidateRevision:Hex,summaryDigest:Hex}).strict();
+export type ShadowPromotionEvidence=z.infer<typeof ShadowPromotionEvidenceSchema>;
+export const ShadowPromotionEvidenceReadSchema=z.object({principal:z.object({tenantId:Ref,actorId:Ref}).strict(),scope:z.object({workspaceId:Ref,workflowId:Ref}).strict(),request:ShadowPromotionEvidenceSchema}).strict();
+export const ShadowMeasuredEvidenceSchema=ShadowPromotionEvidenceSchema.extend({sampleCount:z.literal(1000),externalWrites:z.literal(0),passRateBps:z.number().int().min(5000).max(10000),passThresholdBps:z.number().int().min(5000).max(10000),promotionEligible:z.literal(true)}).strict();
+export type ShadowMeasuredEvidence=z.infer<typeof ShadowMeasuredEvidenceSchema>;
+export const ShadowCanonicalQueueSchema=z.object({promotionId:Ref,operationRef:Ref,revisionDigest:Hex,shadowEvidenceDigest:Hex,status:z.literal('queued')}).strict();
+export type ShadowCanonicalQueueReceipt=z.infer<typeof ShadowCanonicalQueueSchema>;
+export const ShadowCanonicalStatusSchema=z.object({promotionId:Ref,operationRef:Ref,revisionDigest:Hex,expectedActiveDigest:Hex,environment:z.literal('production'),action:z.literal('promote'),status:z.enum(['queued','applied']),receiptDigest:Hex.nullable(),currentActiveDigest:Hex.nullable(),pendingPromotionId:Ref.nullable(),shadowEvidenceDigest:Hex}).strict();
+export type ShadowCanonicalStatusReceipt=z.infer<typeof ShadowCanonicalStatusSchema>;
+export type ShadowCanonicalPromotionRequest={workflowId:string;operationRef:string;shadow:ShadowPromotionEvidence;summary:Summary};
+export interface ShadowCanonicalPromotionAuthority{
+	queue(p:Principal,request:ShadowCanonicalPromotionRequest):Promise<ShadowCanonicalQueueReceipt>;
+	status(p:Principal,request:ShadowCanonicalPromotionRequest,promotionId:string):Promise<ShadowCanonicalStatusReceipt>;
+}
+const PromotionTopic='nrj8n.f46.canonical-promotion';
+
 export interface ShadowEvalAuthority {
+	readonly canonicalPromotion?: ShadowCanonicalPromotionAuthority;
 	authorize(
 		p: Principal,
 		workflowId: string,
@@ -162,9 +184,33 @@ function dto(row: RunRow) {
 		version: row.version,
 		summary: row.summary_json,
 		promotionDigest: row.promotion_digest,
+		promotion: row.promotion_operation_ref ? {operationRef:row.promotion_operation_ref,promotionId:row.canonical_promotion_id,evidenceDigest:row.promotion_evidence_digest,receipt:row.canonical_receipt_json}:null,
 		snapshotDigest: row.snapshot_digest,
 	};
 }
+
+function eligible(r:RunRow){return r.summary_json?.promotionEligible===true&&r.summary_json.externalWrites===0&&r.summary_json.sampleCount===SHADOW_SAMPLE_SIZE&&r.summary_json.passRateBps>=r.pass_threshold_bps;}
+function promotionEvidenceDigest(r:RunRow){return hash({snapshotDigest:r.snapshot_digest,summary:r.summary_json,baseline:r.baseline_revision,candidate:r.candidate_revision});}
+function shadowEvidence(r:RunRow):ShadowPromotionEvidence{
+	if(!eligible(r)||!r.summary_json)throw fail('SHADOW_PROMOTION_DENIED','Complete side-effect-free evaluation threshold not met.');
+	return ShadowPromotionEvidenceSchema.parse({runId:r.id,evidenceDigest:promotionEvidenceDigest(r),snapshotDigest:r.snapshot_digest,baselineRevision:r.baseline_revision,candidateRevision:r.candidate_revision,summaryDigest:hash(r.summary_json)});
+}
+function promotionRequest(r:RunRow):ShadowCanonicalPromotionRequest{
+	const shadow=shadowEvidence(r);
+	if(!r.promotion_operation_ref||!r.summary_json||r.promotion_evidence_digest!==shadow.evidenceDigest)throw fail('SHADOW_PROMOTION_CONFLICT','Canonical promotion intent changed.');
+	return {workflowId:r.workflow_id,operationRef:r.promotion_operation_ref,shadow,summary:r.summary_json};
+}
+function validateQueue(q:ShadowCanonicalQueueReceipt,r:ShadowCanonicalPromotionRequest){
+	ShadowCanonicalQueueSchema.parse(q);
+	if(q.operationRef!==r.operationRef||q.revisionDigest!==r.shadow.candidateRevision||q.shadowEvidenceDigest!==r.shadow.evidenceDigest)throw fail('SHADOW_PROMOTION_RECEIPT_INVALID','Canonical queue receipt mismatch.');
+	return q;
+}
+function validateStatus(q:ShadowCanonicalStatusReceipt,r:ShadowCanonicalPromotionRequest,id:string){
+	ShadowCanonicalStatusSchema.parse(q);
+	if(q.promotionId!==id||q.operationRef!==r.operationRef||q.revisionDigest!==r.shadow.candidateRevision||q.expectedActiveDigest!==r.shadow.baselineRevision||q.shadowEvidenceDigest!==r.shadow.evidenceDigest||(q.status==='applied')!==(q.receiptDigest!==null))throw fail('SHADOW_PROMOTION_RECEIPT_INVALID','Canonical applied status receipt mismatch.');
+	return q;
+}
+
 export class ShadowEvalService {
 	constructor(
 		private readonly db: SqlQueryExecutor,
@@ -347,11 +393,8 @@ export class ShadowEvalService {
 			receiptDigest: r.receipt_digest,
 		}));
 	}
-	async finalize(p: Principal, id: string) {
-		Id.parse(id);
-		const run = await readRun(this.db, p, id);
-		await this.authorize(p, run.workflow_id, 'replay');
-		if (run.status !== 'running') return dto(run);
+	private async measure(p:Principal,run:RunRow){
+		const id=run.id;
 		const rows = await this.db.query<CaseRow>(
 			`SELECT event_id,capture_json,receipt_json,receipt_signature,receipt_digest FROM ${caseTable(this.db)} WHERE tenant_id=$1 AND run_id=$2 ORDER BY event_id`,
 			[p.tenantId, id],
@@ -397,6 +440,15 @@ export class ShadowEvalService {
 			});
 		}
 		const summary = aggregateShadowPairs(pairs, run.pass_threshold_bps);
+		return {rows,summary};
+	}
+
+	async finalize(p: Principal, id: string) {
+		Id.parse(id);
+		const run = await readRun(this.db, p, id);
+		await this.authorize(p, run.workflow_id, 'replay');
+		if (run.status !== 'running') return dto(run);
+		const {rows,summary}=await this.measure(p,run);
 		await this.coordinator.execute(
 			{
 				...p,
@@ -459,19 +511,23 @@ export class ShadowEvalService {
 					!current.summary_json
 				)
 					throw fail('SHADOW_VERSION_CONFLICT', 'Evaluation is incomplete, terminal or changed.');
-				const evidenceDigest = hash({
-					snapshotDigest: current.snapshot_digest,
-					summary: current.summary_json,
-					baseline: current.baseline_revision,
-					candidate: current.candidate_revision,
-				});
+				const evidenceDigest = promotionEvidenceDigest(current);
 				let promotionDigest: string | null = null;
 				if (input.action === 'promote') {
-					if (!current.summary_json.promotionEligible || current.summary_json.externalWrites !== 0)
+					if (!eligible(current))
 						throw fail(
 							'SHADOW_PROMOTION_DENIED',
 							'Complete side-effect-free evaluation threshold not met.',
 						);
+					if(this.authority.canonicalPromotion){
+						// Durable intent only. Actual F05 registration runs outside this
+						// transaction; queued or requested is never reported as deployed.
+						const started=Date.now(),operationRef='f46-promotion:'+hash([p.tenantId,p.actorId,id,evidenceDigest]);
+						await db.query(`UPDATE ${runTable(db)} SET status='promotion_requested',version=version+1,promotion_requested_by=$3,promotion_operation_ref=$4,promotion_evidence_digest=$5 WHERE tenant_id=$1 AND id=$2 AND status='evaluated' AND version=$6`,[p.tenantId,id,p.actorId,operationRef,evidenceDigest,input.version]);
+						await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:operationRef,topic:PromotionTopic,payload:{id}});
+						await new PostgresUsageLedgerRepository(db).append({tenantId:p.tenantId,actorId:p.actorId,featureId:'R03-F46',entityId:id,action:'canonical_promotion_requested',latencyMs:Math.max(0,Date.now()-started)});
+						return {id,status:'promotion_requested' as const,evidenceDigest,promotionDigest:null};
+					}
 					const receipt = await this.authority.promote(db, p, {
 						workflowId: current.workflow_id,
 						baselineRevision: current.baseline_revision,
@@ -511,5 +567,62 @@ export class ShadowEvalService {
 				return { id, status, evidenceDigest, promotionDigest };
 			},
 		);
+	}
+
+	/** F05 independently requests exact durable evaluation evidence at queue
+	 * and again before actual deployment. Never accept a client pass flag. */
+	async readPromotionEvidence(p:Principal,workflowId:string,raw:unknown):Promise<ShadowMeasuredEvidence>{
+		const request=ShadowPromotionEvidenceSchema.parse(raw);Id.parse(request.runId);
+		const r=await readRun(this.db,p,request.runId);
+		await this.authorize(p,r.workflow_id,'read');
+		await this.authorize(p,r.workflow_id,'promote');
+		if(r.workflow_id!==workflowId||r.promotion_requested_by!==p.actorId||!['promotion_requested','promotion_queued','promoted'].includes(r.status)||r.promotion_evidence_digest!==request.evidenceDigest||hash(shadowEvidence(r))!==hash(request))throw fail('SHADOW_PROMOTION_DENIED','Exact authorized evaluation evidence unavailable.',403);
+		const verified=await this.measure(p,r);
+		if(!r.summary_json||hash(verified.summary)!==hash(r.summary_json))throw fail('SHADOW_RECEIPT_CHANGED','Measured evaluation evidence changed.');
+		return ShadowMeasuredEvidenceSchema.parse({...request,sampleCount:verified.summary.sampleCount,externalWrites:verified.summary.externalWrites,passRateBps:verified.summary.passRateBps,passThresholdBps:r.pass_threshold_bps,promotionEligible:verified.summary.promotionEligible});
+	}
+	/** Scoped worker sends the stable F05 request and independently polls its
+	 * immutable applied receipt. A missing/uncertain response retains intent. */
+	async dispatchPromotion(worker:Principal){
+		Ref.parse(worker.tenantId);Ref.parse(worker.actorId);
+		const authority=this.authority.canonicalPromotion;
+		if(!authority)throw fail('SHADOW_CANONICAL_PROMOTION_UNAVAILABLE','Canonical promotion authority unavailable.',503);
+		const box=new PostgresNrj8nOutbox(this.db),[claim]=await box.claim(worker.tenantId,1,120,PromotionTopic);
+		if(!claim)return null;
+		try{
+			const {id}=z.object({id:Id}).strict().parse(claim.payload),r=await readRun(this.db,worker,id);
+			await this.authorize(worker,r.workflow_id,'promote');
+			if(!r.promotion_requested_by)throw fail('SHADOW_PROMOTION_CONFLICT','Promotion requester missing.');
+			const requester={tenantId:worker.tenantId,actorId:r.promotion_requested_by};
+			await this.authorize(requester,r.workflow_id,'promote');
+			const request=promotionRequest(r);
+			if(r.status==='promotion_requested'){
+				const queued=validateQueue(await authority.queue(requester,request),request);
+				return (await this.coordinator.execute({...worker,operation:'f46.canonical.queue-result',idempotencyKey:hash([claim.id,claim.leaseId]),request:{id,receiptDigest:hash(queued)}},async db=>{
+					const started=Date.now(),current=await readRun(db,worker,id,true);
+					if(current.status!=='promotion_requested'||current.promotion_operation_ref!==request.operationRef||current.promotion_evidence_digest!==request.shadow.evidenceDigest)throw fail('SHADOW_PROMOTION_CONFLICT','Canonical promotion intent changed.');
+					await db.query(`UPDATE ${runTable(db)} SET status='promotion_queued',version=version+1,canonical_promotion_id=$3,canonical_receipt_json=$4::jsonb WHERE tenant_id=$1 AND id=$2 AND status='promotion_requested'`,[worker.tenantId,id,queued.promotionId,canonicalNrj8nJson(queued)]);
+					if(!await new PostgresNrj8nOutbox(db).retry(worker.tenantId,claim.id,claim.leaseId,5))throw fail('SHADOW_PROMOTION_LEASE_LOST','Canonical promotion lease lost.');
+					await new PostgresUsageLedgerRepository(db).append({tenantId:worker.tenantId,actorId:worker.actorId,featureId:'R03-F46',entityId:id,action:'canonical_promotion_queued',latencyMs:Math.max(0,Date.now()-started)});
+					return {id,status:'promotion_queued' as const,promotionId:queued.promotionId};
+				})).result;
+			}
+			if(r.status!=='promotion_queued'||!r.canonical_promotion_id)throw fail('SHADOW_PROMOTION_CONFLICT','Canonical queued promotion not found.');
+			const receipt=validateStatus(await authority.status(requester,request,r.canonical_promotion_id),request,r.canonical_promotion_id);
+			if(receipt.status!=='applied'){
+				if(!await box.retry(worker.tenantId,claim.id,claim.leaseId,5))throw fail('SHADOW_PROMOTION_LEASE_LOST','Canonical promotion lease lost.');
+				return {id,status:'promotion_queued' as const,promotionId:receipt.promotionId};
+			}
+			const promotionDigest=hash(receipt);
+			return (await this.coordinator.execute({...worker,operation:'f46.canonical.applied-result',idempotencyKey:hash([claim.id,claim.leaseId]),request:{id,promotionDigest}},async db=>{
+				const current=await readRun(db,worker,id,true);
+				if(current.status!=='promotion_queued'||current.canonical_promotion_id!==receipt.promotionId||current.promotion_evidence_digest!==request.shadow.evidenceDigest)throw fail('SHADOW_PROMOTION_CONFLICT','Canonical queue changed.');
+				if(!await new PostgresNrj8nOutbox(db).complete(worker.tenantId,claim.id,claim.leaseId))throw fail('SHADOW_PROMOTION_LEASE_LOST','Canonical promotion lease lost.');
+				await db.query(`UPDATE ${runTable(db)} SET status='promoted',version=version+1,promotion_digest=$3,canonical_receipt_json=$4::jsonb WHERE tenant_id=$1 AND id=$2 AND status='promotion_queued'`,[worker.tenantId,id,promotionDigest,canonicalNrj8nJson(receipt)]);
+				await new PostgresUsageLedgerRepository(db).append({tenantId:worker.tenantId,actorId:worker.actorId,featureId:'R03-F46',entityId:id,action:'canonical_promotion_applied',latencyMs:Math.max(0,Date.now()-started)});
+				await new PostgresNrj8nOutbox(db).enqueue({tenantId:worker.tenantId,eventKey:'f46:'+id+':promoted',topic:SHADOW_EVAL_EVENT_TYPE,payload:{id,workflowId:r.workflow_id,status:'promoted',evidenceDigest:request.shadow.evidenceDigest,promotionDigest}});
+				return {id,status:'promoted' as const,promotionId:receipt.promotionId,promotionDigest};
+			})).result;
+		}catch(error){await box.retry(worker.tenantId,claim.id,claim.leaseId,5);throw error;}
 	}
 }

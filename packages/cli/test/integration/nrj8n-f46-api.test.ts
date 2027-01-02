@@ -52,7 +52,7 @@ describe('F46 native authenticated shadow replay API with signed capture and iso
 		const errors=vi.spyOn(Container.get(ErrorReporter),'error'),diagnostic=(body:unknown)=>JSON.stringify({body,errors:errors.mock.calls.map(([e])=>e instanceof Error?e.stack:String(e))});
 		const made=await agent.post(base).set('Idempotency-Key','capture').send(input);expect(made.status,diagnostic(made.body)).toBe(200);const id=made.body.data.result.id as string,path=base+'/'+id;
 		expect((await agent.post(base).set('Idempotency-Key','capture').send(input)).body.data.deduplicated).toBe(true);
-		expect((await agent.get(path)).body.data).toMatchObject({workflowId:workflow.id,completed:0,status:'running'});
+		expect((await agent.get(path)).body.data).toMatchObject({workflowId:workflow.id,completed:0,status:'running',promotionConfigured:false});
 		expect((await agent.get(root+project.id+'/'+otherWorkflow.id+'/runs/'+id)).status).toBe(404);
 		expect((await agent.post(path+'/process').send({limit:21})).status).toBe(400);
 		forged=true;
@@ -62,6 +62,7 @@ describe('F46 native authenticated shadow replay API with signed capture and iso
 		const page=await agent.get(path+'/cases?limit=1&after=event-0000');expect(page.status).toBe(200);expect(page.body.data).toEqual([{eventId:cases[1].eventId,baseline:baselineMetrics,candidate:candidateMetrics,externalWrites:0,blockedWrites:1,receiptDigest:expect.any(String)}]);expect(page.body.data[0]).not.toHaveProperty('inputRef');
 		expect((await agent.post(path+'/finalize').send({})).status).toBe(409);
 		expect((await agent.post(path+'/decision').set('Idempotency-Key','promotion').send({version:1,action:'promote'})).status).toBe(409);
+		expect((await server.restlessAgent.post(root+'bridge/evaluation/read').set('Authorization','Bearer '+'wrong'.repeat(10)).send({principal:{tenantId:project.id,actorId:member.id},scope:{workspaceId:project.id,workflowId:workflow.id},request:{runId:id,evidenceDigest:'c'.repeat(64),snapshotDigest:'d'.repeat(64),baselineRevision:baseline,candidateRevision:candidate,summaryDigest:'e'.repeat(64)}})).status).toBe(403);
 		expect(transport).toHaveBeenCalled();
 	},60000);
 });

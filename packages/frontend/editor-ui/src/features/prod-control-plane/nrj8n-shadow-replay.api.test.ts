@@ -16,4 +16,18 @@ describe('native shadow replay response decoding',()=>{
 		expect(()=>parseCases([{...row,candidate:{...measured,qualityBps:10001}}])).toThrow();
 		expect(()=>parseCases([{...row,receiptDigest:'not-a-digest'}])).toThrow();
 	});
+	it('does not interpret pending or forged canonical receipts as deployed',()=>{
+		const base={id:'r',workflowId:'w',baselineRevision:'1'.repeat(64),candidateRevision:'2'.repeat(64),version:2,completed:1000,summary:null,promotionConfigured:true};
+		const identity={operationRef:'f46-promotion:x',promotionId:null,evidenceDigest:'a'.repeat(64),receipt:null};
+		expect(parseRun({...base,status:'promotion_requested',promotion:identity},'w','r').promotion?.receiptStatus).toBeNull();
+		expect(()=>parseRun({...base,status:'promotion_requested',promotion:{...identity,promotionId:'p'}},'w','r')).toThrow();
+		const queued={...identity,promotionId:'p',receipt:{status:'queued'}};
+		expect(parseRun({...base,status:'promotion_queued',promotion:queued},'w','r').promotion?.receiptStatus).toBe('queued');
+		expect(()=>parseRun({...base,status:'promoted',promotion:queued},'w','r')).toThrow();
+		const applied={...queued,receipt:{status:'applied',receiptDigest:'b'.repeat(64),currentActiveDigest:'2'.repeat(64)}};
+		expect(()=>parseRun({...base,status:'promotion_queued',promotion:applied},'w','r')).toThrow();
+		expect(parseRun({...base,status:'promoted',promotion:applied},'w','r').promotion?.currentActiveDigest).toBe('2'.repeat(64));
+		expect(()=>parseRun({...base,status:'promoted',promotion:{...applied,receipt:{status:'applied',receiptDigest:'bad'}}},'w','r')).toThrow();
+	});
+
 });
