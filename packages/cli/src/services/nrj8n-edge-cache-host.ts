@@ -62,24 +62,25 @@ export class Nrj8nEdgeCacheHost{
 		if(signal.aborted)throw changed();
 		const scoped=await this.scope(p,s.workspaceId,s.routeRef,s.requestRef);
 		if(!scoped||edgeRequestBinding(scoped)!==edgeRequestBinding(s)||s.expiresAtMs<=Date.now())throw changed();
-		const row=await this.source.manager.findOne(WorkflowEntity,{where:{id:s.requestRef},select:{id:true,name:true,versionId:true,versionCounter:true,updatedAt:true,activeVersionId:true,isArchived:true,nodes:true,connections:true}});
+		const row=await this.source.manager.findOne(WorkflowEntity,{where:{id:s.requestRef},select:['id','name','versionId','versionCounter','updatedAt','activeVersionId','isArchived','nodes','connections']});
 		if(!row||revision(row)!==s.routeRevision||signal.aborted)throw changed();
 		const summary=projection(row),nodes=s.routeRef==='workflow-node-index'?row.nodes.map((n,index)=>({index,id:n.id??null,type:typeof n.type==='string'?n.type:'unknown',typeVersion:Number.isFinite(n.typeVersion)?n.typeVersion:null,disabled:!!n.disabled})):[];
 		return {summary,nodes};
 	}
 	context(tenant:string){
 		if(!this.ready)throw unavailable();const source=this.source,runtime=this.configuredRuntime(),configKey=this.configuration;
-		const db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.config.tablePrefix);
+		const db=createNrj8nQueryExecutor({async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}},this.config.tablePrefix);
 		let tx:ReturnType<DataSource['createQueryRunner']>|undefined;
 		const coordinator=new Nrj8nMutationCoordinator({databaseType:source.options.type,tablePrefix:this.config.tablePrefix,createRunner:()=>{tx=source.createQueryRunner();return tx;}});
-		const host=this,valid=()=>configKey===host.configuration&&edgeDigest([process.env.NRJ8N_F21_CACHE_KEY??'',process.env.NRJ8N_F21_REMOTE_CACHE==='true'])===configKey;
+		const valid=()=>configKey===this.configuration&&edgeDigest([process.env.NRJ8N_F21_CACHE_KEY??'',process.env.NRJ8N_F21_REMOTE_CACHE==='true'])===configKey;
+		const loadNative=async(p:P,s:VerifiedEdgeRequest,signal:AbortSignal)=>await this.load(p,s,signal);
 		const authority:EdgeCacheAuthority={
 			authorize:async(p,w,r,a)=>valid()&&p.tenantId===tenant&&w===tenant&&routes.some(x=>x===r)&&!!await this.member(p,a!=='read',tx?.isTransactionActive?tx.manager:source.manager),
 			resolve:async(p,w,r,q)=>valid()&&p.tenantId===tenant?await this.scope(p,w,r,q):null,
-			load:async(p,s,signal)=>{if(!valid()||p.tenantId!==tenant)throw denied();const result=await host.load(p,s,signal);return {binding:edgeRequestBinding(s),value:s.routeRef==='workflow-overview'?result.summary:result};},
-			stream:async function* (p,s,signal){
+			load:async(p,s,signal)=>{if(!valid()||p.tenantId!==tenant)throw denied();const result=await loadNative(p,s,signal);return {binding:edgeRequestBinding(s),value:s.routeRef==='workflow-overview'?result.summary:result};},
+			async *stream(p,s,signal){
 				if(!valid()||p.tenantId!==tenant||s.routeRef!=='workflow-node-index')throw denied();
-				const result=await host.load(p,s,signal),binding=edgeRequestBinding(s);
+				const result=await loadNative(p,s,signal),binding=edgeRequestBinding(s);
 				yield {binding,value:{kind:'summary',summary:result.summary}};
 				for(let i=0;i<result.nodes.length;i+=32){if(signal.aborted||!valid())throw changed();yield {binding,value:{kind:'nodes',offset:i,nodes:result.nodes.slice(i,i+32)}};}
 			},

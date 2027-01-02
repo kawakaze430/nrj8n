@@ -37,7 +37,7 @@ export async function readEdgeSse(response:Response,signal:AbortSignal,onData:(d
 	}finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
 export class NativeEdgeClient{
-	constructor(private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private path(project:string,p?:string){if(!ref(project)||p!==undefined&&!id(p))throw new Error('Invalid edge project or policy ID.');return '/api/v2/nrj8n/edge-caching-streaming-latency-optimization/'+encodeURIComponent(project)+(p?'/'+p:'');}
 	private async request(path:string,method:'GET'|'POST'|'PATCH',payload:unknown,key:string|undefined,signal:AbortSignal){
 		const response=await this.transport(path,{method,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{accept:'application/json',...(method==='GET'?{}:{'content-type':'application/json'}),...(key?{'idempotency-key':key}:{})},...(method==='GET'?{}:{body:JSON.stringify(payload)}),signal});
