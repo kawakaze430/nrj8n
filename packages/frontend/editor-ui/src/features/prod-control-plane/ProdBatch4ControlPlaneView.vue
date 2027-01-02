@@ -71,7 +71,11 @@ function clearBanners(): void {
 }
 
 async function refreshRecords(): Promise<void> {
-	if(activeFeature.value==='f20'){records.value=[];totalRecords.value=0;return;}
+	if (activeFeature.value === 'f20') {
+		records.value = [];
+		totalRecords.value = 0;
+		return;
+	}
 	isLoading.value = true;
 	errorBanner.value = null;
 	try {
@@ -107,7 +111,7 @@ function parseConfigJson(raw: string): Record<string, unknown> {
 }
 
 async function handleCreate(): Promise<void> {
-	if(activeFeature.value==='f20')return;
+	if (activeFeature.value === 'f20') return;
 	clearBanners();
 	const trimmedName = newName.value.trim();
 	if (trimmedName.length === 0) {
@@ -228,7 +232,12 @@ onMounted(async () => {
 				<span class="tab-label">{{ feature.label }}</span>
 			</button>
 		</nav>
-		<p v-if="activeFeature==='f20'">Use the <RouterLink :to="{name:'Nrj8nNativeBilling'}">native measured billing and Stripe portal</RouterLink>. The generic configuration form is not a billing authority.</p>
+		<p v-if="activeFeature === 'f20'">
+			Use the
+			<RouterLink :to="{ name: 'Nrj8nNativeBilling' }"
+				>native measured billing and Stripe portal</RouterLink
+			>. The generic configuration form is not a billing authority.
+		</p>
 
 		<div
 			v-if="isLoading"
@@ -253,7 +262,12 @@ onMounted(async () => {
 			{{ statusBanner }}
 		</div>
 
-		<form v-if="activeFeature!=='f20'" class="create-form" data-test-id="create-record-form" @submit.prevent="handleCreate">
+		<form
+			v-if="activeFeature !== 'f20'"
+			class="create-form"
+			data-test-id="create-record-form"
+			@submit.prevent="handleCreate"
+		>
 			<h2>Create {{ currentFeatureDefinition.code }} Record</h2>
 			<div class="form-grid">
 				<label class="form-field">
@@ -304,7 +318,7 @@ onMounted(async () => {
 			</div>
 		</form>
 
-		<div v-if="activeFeature!=='f20'" class="table-container">
+		<div v-if="activeFeature !== 'f20'" class="table-container">
 			<div class="table-meta">
 				<span
 					>Endpoint: <code>{{ currentFeatureDefinition.endpoint }}</code></span
