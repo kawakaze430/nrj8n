@@ -1078,6 +1078,15 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/approvals',
+		name: 'Nrj8nApprovalInbox',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nApprovalInbox.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'NRJ8N human approval inbox',
+		},
+	},
+	{
 		path: '/prod-control-plane/batch-1',
 		name: 'ProdBatch1ControlPlane',
 		component: async () =>

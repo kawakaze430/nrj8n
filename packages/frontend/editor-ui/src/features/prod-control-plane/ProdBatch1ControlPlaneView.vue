@@ -380,6 +380,7 @@ onBeforeUnmount(() => {
 		<header class="control-plane-header">
 			<div>
 				<h1>Batch 1 Production Control Plane</h1>
+				<RouterLink to="/prod-control-plane/approvals">Open human approval inbox (F03)</RouterLink>
 				<RouterLink :to="{ name: 'Nrj8nFoundationUsage' }">Project usage ledger</RouterLink>
 				<p class="subtitle">
 					{{ activeFeature.code }} — {{ activeFeature.title }}
