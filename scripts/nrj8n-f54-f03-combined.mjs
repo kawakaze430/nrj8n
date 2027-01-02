@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-const peer = '1ef5bae597c88d707034cbedc4bc7f3ab65f4ea4';
+const peer = '9708bfbf1d2c53f0acb2f6b408f18955ba93124b';
 const git = (...args) =>
 	execFileSync('git', args, { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
 git('cat-file', '-e', peer + '^{commit}');
@@ -30,7 +30,9 @@ if (!contents.includes('readF03CardSnapshot')) {
 		"export {ConfiguredHitlRuntimeAuthority,HitlRuntimeEnvelopeSchema,HITL_RUNTIME_KEY_PREFIX,HITL_RUNTIME_METADATA,hitlRuntimeIdempotencyKey,type HitlRuntimeStep} from './prod-batch-1/features/r03-f03-runtime-bridge';\n";
 	if (!contents.includes('export { PostgresFeatureStateRepository'))
 		contents +=
-			"export {PostgresFeatureStateRepository,qualifyNrj8nTable} from './prod-batch-1/db/postgres-repository';\n";
+			"export {PostgresFeatureStateRepository} from './prod-batch-1/db/postgres-repository';\n";
+	if (!/export\s*\{[^}]*\bqualifyNrj8nTable\b[^}]*\}\s*from/.test(contents))
+		contents += "export {qualifyNrj8nTable} from './prod-batch-1/db/postgres-repository';\n";
 	writeFileSync(index, contents);
 }
 for (const path of [
