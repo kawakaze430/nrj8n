@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {parseAllDocuments} from 'yaml';
-import {validateRenderedCompose,validateRenderedKubernetes} from '../packages/core/src/prod-batch-7/features/r03-f31-bundle-protocol.ts';
+import {validateRenderedCompose,validateRenderedKubernetes} from '../packages/core/dist/prod-batch-7/features/r03-f31-bundle-protocol.js';
 const [composePath,kubePath]=process.argv.slice(2);
 if(!composePath||!kubePath)throw Error('Provide rendered Compose JSON and Kubernetes YAML.');
 const manifest={releaseName:'nrj8n',namespace:'sovereign-test',images:[
