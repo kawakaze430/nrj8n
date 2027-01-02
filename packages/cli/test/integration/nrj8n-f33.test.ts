@@ -53,14 +53,14 @@ describe('F33 real PostgreSQL immutable ICU locale revisions and fallback', () =
 			'feature.price': 'Value {amount, number}',
 		};
 		const authority: I18nRtlAuthority = {
-			authorize: (p, w, ref) =>
-				Promise.resolve(
+			authorize: async (p, w, ref) =>
+				await Promise.resolve(
 					p.tenantId === tenantId &&
 						p.actorId === 'owner' &&
 						w === 'workspace' &&
 						ref === 'catalog',
 				),
-			readCatalog: (p, w, ref) => {
+			readCatalog: async (p, w, ref) => {
 				const c = {
 					tenantId: foreign ? other.tenantId : p.tenantId,
 					workspaceId: w,
@@ -69,7 +69,7 @@ describe('F33 real PostgreSQL immutable ICU locale revisions and fallback', () =
 					baseRevision: (changed ? 'b' : 'a').repeat(40),
 					messages: base,
 				};
-				return Promise.resolve<NativeIcuCatalog>({ ...c, catalogDigest: i18nCatalogDigest(c) });
+				return await Promise.resolve<NativeIcuCatalog>({ ...c, catalogDigest: i18nCatalogDigest(c) });
 			},
 		};
 		const svc = new I18nRtlService(db, coordinator, authority),
