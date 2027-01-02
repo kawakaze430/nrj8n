@@ -53,7 +53,7 @@ describe('F46 native authenticated shadow replay API with signed capture and iso
 		const made=await agent.post(base).set('Idempotency-Key','capture').send(input);expect(made.status,diagnostic(made.body)).toBe(200);const id=made.body.data.result.id as string,path=base+'/'+id;
 		expect((await agent.post(base).set('Idempotency-Key','capture').send(input)).body.data.deduplicated).toBe(true);
 		expect((await agent.get(path)).body.data).toMatchObject({workflowId:workflow.id,completed:0,status:'running',promotionConfigured:false});
-		expect((await agent.get(root+project.id+'/'+otherWorkflow.id+'/runs/'+id)).status).toBe(404);
+		expect((await agent.get(root+project.id+'/'+otherWorkflow.id+'/runs/'+id)).status).toBe(403);
 		expect((await agent.post(path+'/process').send({limit:21})).status).toBe(400);
 		forged=true;
 		const ambiguous=await agent.post(path+'/process').send({limit:1});expect(ambiguous.status,diagnostic(ambiguous.body)).toBe(200);expect(ambiguous.body.data).toEqual({processed:0,unresolved:1});expect(executionCount).toBe(0);forged=false;

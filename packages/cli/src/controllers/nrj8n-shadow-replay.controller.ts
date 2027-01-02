@@ -44,35 +44,35 @@ export class Nrj8nShadowReplayController{
 	}
 	private async exact(svc:ShadowEvalService,p:Principal,workflowId:string,id:string){const run=await svc.getById(p,id);if(run.workflowId!==workflowId)throw new NotFoundError('Shadow run not found.');return run;}
 	@Post('/:projectId/:workflowId/runs')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async create(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string):Promise<unknown>{
 		const input=CreateShadowEvalSchema.safeParse(req.body);if(!input.success||input.data.workflowId!==workflowId||!Revision.safeParse(input.data.candidateRevision).success)throw new BadRequestError('An immutable candidate revision is required.');
 		const idempotencyKey=key(req);return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p)=>await svc.create(p,idempotencyKey,input.data));
 	}
 	@Get('/:projectId/:workflowId/runs/:id')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async get(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p,authority)=>({...await this.exact(svc,p,workflowId,id),promotionConfigured:!!authority.canonicalPromotion}));
 	}
 	@Get('/:projectId/:workflowId/runs/:id/cases')
-	@ProjectScope('project:read')
+	@ProjectScope('workflow:read')
 	async cases(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const query=CaseQuery.safeParse(req.query);if(!query.success)throw new BadRequestError('Invalid case page.');
 		return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p)=>{await this.exact(svc,p,workflowId,id);return await svc.listCases(p,id,query.data.after,query.data.limit);});
 	}
 	@Post('/:projectId/:workflowId/runs/:id/process')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async process(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const input=Process.safeParse(req.body);if(!input.success)throw new BadRequestError('Invalid replay batch.');
 		return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p)=>{await this.exact(svc,p,workflowId,id);return await svc.processBatch(p,id,input.data.limit);});
 	}
 	@Post('/:projectId/:workflowId/runs/:id/finalize')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async finalize(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p)=>{await this.exact(svc,p,workflowId,id);return await svc.finalize(p,id);});
 	}
 	@Post('/:projectId/:workflowId/runs/:id/decision')
-	@ProjectScope('project:update')
+	@ProjectScope('workflow:update')
 	async decision(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('id')id:string):Promise<unknown>{
 		const input=UpdateShadowEvalSchema.safeParse(req.body);if(!input.success)throw new BadRequestError('Invalid evaluation decision.');
 		const idempotencyKey=key(req);return await this.service(req,res,{tenantId:projectId,actorId:req.user.id},workflowId,async(svc,p)=>{await this.exact(svc,p,workflowId,id);return await svc.update(p,id,idempotencyKey,input.data);});
