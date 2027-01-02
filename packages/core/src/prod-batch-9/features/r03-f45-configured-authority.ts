@@ -202,9 +202,13 @@ export class ConfiguredSandboxAuthority implements SandboxAuthority {
 			).size !== bindings.length
 		)
 			throw unavailable();
-		this.validateBindings(bindings,providers,local);
+		this.validateBindings(bindings, providers, local);
 	}
-	private validateBindings(bindings:Binding[],providers:Provider[],local:z.infer<typeof Config>['local']) {
+	private validateBindings(
+		bindings: Binding[],
+		providers: Provider[],
+		local: z.infer<typeof Config>['local'],
+	) {
 		for (const b of bindings) {
 			const p = b.profile;
 			if (

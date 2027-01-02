@@ -75,9 +75,17 @@ describe('F45 authenticated native Code node isolation control plane', () => {
 				inputRef: 'input-1',
 				inputDigest: sandboxDigest('protected-input'),
 			};
-		expect(await Container.get(SharedWorkflowRepository).existsBy({projectId:project.id,workflowId:workflow.id})).toBe(true);
-		const unconfigured=await agent.post(path).set('Idempotency-Key','unconfigured').send(input);
-		expect(unconfigured.status,JSON.stringify({path,body:unconfigured.body,text:unconfigured.text?.slice(0,500)})).toBe(503);
+		expect(
+			await Container.get(SharedWorkflowRepository).existsBy({
+				projectId: project.id,
+				workflowId: workflow.id,
+			}),
+		).toBe(true);
+		const unconfigured = await agent.post(path).set('Idempotency-Key', 'unconfigured').send(input);
+		expect(
+			unconfigured.status,
+			JSON.stringify({ path, body: unconfigured.body, text: unconfigured.text?.slice(0, 500) }),
+		).toBe(503);
 		const source = Container.get(DataSource);
 		if (source.options.type !== 'postgres') return;
 		const gateway = generateKeyPairSync('ed25519'),
