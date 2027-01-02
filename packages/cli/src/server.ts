@@ -140,6 +140,13 @@ export class Server extends AbstractServer {
 		this.endpointPresetCredentials = this.globalConfig.credentials.overwrite.endpoint;
 
 		await super.start();
+		if (
+			process.env.NRJ8N_F60_AUTO_DISPATCH === 'true' &&
+			this.dbConnection.options.type === 'postgres'
+		) {
+			const { Nrj8nBrowserActuationWorker } = await import('@/services/nrj8n-browser-actuation-worker.js');
+			Container.get(Nrj8nBrowserActuationWorker).start();
+		}
 		this.logger.debug(`Server ID: ${this.instanceSettings.hostId}`);
 
 		if (process.env.N8N_DEV_RELOAD === 'true') {
@@ -180,6 +187,7 @@ export class Server extends AbstractServer {
 		if (this.dbConnection.options.type === 'postgres') {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
+			await import('@/controllers/nrj8n-browser-actuation.controller.js');
 		}
 
 		if (this.globalConfig.diagnostics.enabled) {
