@@ -40,5 +40,21 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { EdgeCachingService, EdgeCachingError, CreateEdgeCachePolicySchema, UpdateEdgeCachePolicySchema, edgeRequestBinding, type EdgeCacheAuthority, type VerifiedEdgeRequest } from './prod-batch-5/features/r03-f21-edge-caching';
-export { EdgeCacheRuntime, BoundedEdgeLru, edgeDigest, edgeP95, computeLatencyReductionPercent, formatEdgeSseFrame, type EdgeRemoteCache } from './prod-batch-5/features/r03-f21-edge-runtime';
+export {
+	EdgeCachingService,
+	EdgeCachingError,
+	CreateEdgeCachePolicySchema,
+	UpdateEdgeCachePolicySchema,
+	edgeRequestBinding,
+	type EdgeCacheAuthority,
+	type VerifiedEdgeRequest,
+} from './prod-batch-5/features/r03-f21-edge-caching';
+export {
+	EdgeCacheRuntime,
+	BoundedEdgeLru,
+	edgeDigest,
+	edgeP95,
+	computeLatencyReductionPercent,
+	formatEdgeSseFrame,
+	type EdgeRemoteCache,
+} from './prod-batch-5/features/r03-f21-edge-runtime';
