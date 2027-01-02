@@ -200,7 +200,7 @@ export class Nrj8nCloudEventsBusController {
 	async inbox(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string) {
 		await this.requireProject(req, projectId);
 		await this.admit(projectId, 'f02:read', res);
-		const cursor = req.query.after ?? '0';
+		const cursor = ('after' in req.query ? req.query.after : undefined) ?? '0';
 		if (typeof cursor !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(cursor) || BigInt(cursor)>9223372036854775807n)
 			throw new BadRequestError('Invalid CloudEvents inbox cursor.');
 		res.setHeader('Cache-Control','no-store');

@@ -80,7 +80,7 @@ type BusTransport = (
 		targetChannel: CloudEventsBusPayload['targetChannel'];
 		attempt: number;
 	},
-) => Promise<void | string>;
+) => Promise<void> | Promise<string | undefined>;
 
 function requireSecret(secret: string): void {
 	if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
@@ -347,7 +347,7 @@ export async function claimCloudEventsDeliveryBatch(
 	tenantId: string,
 	limit = 10,
 	leaseSeconds = 30,
-	channels?: readonly CloudEventsBusPayload['targetChannel'][],
+	channels?: ReadonlyArray<CloudEventsBusPayload['targetChannel']>,
 ) {
 	if (!channels)
 		return await new PostgresNrj8nOutbox(db).claim(
@@ -532,7 +532,7 @@ export async function dispatchCloudEventsBatch(
 	transport: BusTransport,
 	limit = 10,
 	leaseSeconds = 30,
-	channels?: readonly CloudEventsBusPayload['targetChannel'][],
+	channels?: ReadonlyArray<CloudEventsBusPayload['targetChannel']>,
 ) {
 	requireSecret(signingSecret);
 	const claims = await claimCloudEventsDeliveryBatch(db, principal.tenantId, limit, leaseSeconds, channels);
