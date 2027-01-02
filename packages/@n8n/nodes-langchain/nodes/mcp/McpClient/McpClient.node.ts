@@ -144,13 +144,15 @@ export class McpClient implements INodeType {
 				],
 			},
 			{
-				displayName: 'Typed Contract Digest',
+				displayName: 'Typed Contract Digest Name or ID',
 				name: 'typedContractDigest',
 				type: 'options',
 				default: '',
 				required: true,
 				noDataExpression: true,
-				description: 'Pin the server tool input and structured output schemas before execution',
+				description:
+					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+				hint: 'Select the pinned contract digest; expressions are disabled to protect schema integrity.',
 				typeOptions: {
 					loadOptionsMethod: 'getTypedContractDigest',
 					loadOptionsDependsOn: ['tool.value'],
