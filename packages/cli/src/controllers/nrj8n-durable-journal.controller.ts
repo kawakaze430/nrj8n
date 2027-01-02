@@ -28,7 +28,7 @@ export class Nrj8nDurableJournalController {
 		try{preauth?.(a);}catch(error){return this.failure(error);}
 		if(!await this.projectRepository.existsBy({id:p.tenantId}))throw new NotFoundError('Project not found.');
 		if(!this.dataSource.isInitialized||this.dataSource.options.type!=='postgres')throw new ServiceUnavailableError('Native durable journal requires PostgreSQL.');
-		const source=this.dataSource,db=createNrj8nQueryExecutor({async query(sql,params,structured){const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}}},this.databaseConfig.tablePrefix);
+		const source=this.dataSource,db=createNrj8nQueryExecutor({async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}},this.databaseConfig.tablePrefix);
 		try{
 			const limit=await new PostgresTenantRateLimiter(db,{capacity:120,refillPerSecond:2}).consume(p.tenantId,'f41:'+p.actorId);
 			if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('Durable journal request rate exceeded.');}
