@@ -1,5 +1,13 @@
-import {generateKeyPairSync} from 'node:crypto';
-import {assertAllowedCapabilities,pluginDigest,signPluginManifest,verifyPluginManifest,inspectPluginWasm,boundedHookJson,type SignedPluginManifest} from '../../../prod-batch-7/features/r03-f32-wasm-protocol';
+import { generateKeyPairSync } from 'node:crypto';
+import {
+	assertAllowedCapabilities,
+	pluginDigest,
+	signPluginManifest,
+	verifyPluginManifest,
+	inspectPluginWasm,
+	boundedHookJson,
+	type SignedPluginManifest,
+} from '../../../prod-batch-7/features/r03-f32-wasm-protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -39,20 +47,48 @@ describe('R03-F32 (plugin-runtime) isolated branch verification', () => {
 	});
 });
 
-describe('F32 mandatory publisher signature and WASM binary preflight',()=>{
-	it('rejects unsigned or mutated manifest, unknown capabilities and unbounded memory',()=>{
-		const wasm=Buffer.from([0,97,115,109,1,0,0,0,5,4,1,1,1,1]),manifest:SignedPluginManifest={abi:'nrj8n-hook-v1',pluginId:'fixture-plugin',pluginVersion:'1.0.0',hookPoint:'before-execute',capabilities:['workflow:emit-event'],wasmDigest:pluginDigest(wasm),wasmSize:wasm.length,publisherKeyId:'publisher',memoryLimitMb:1,timeoutMs:1000},keys=generateKeyPairSync('ed25519');
-		const signature=signPluginManifest(manifest,keys.privateKey);expect(()=>verifyPluginManifest(manifest,signature,keys.publicKey)).not.toThrow();
-		expect(()=>verifyPluginManifest({...manifest,memoryLimitMb:2},signature,keys.publicKey)).toThrow();
-		expect(()=>verifyPluginManifest(manifest,'0'.repeat(128),keys.publicKey)).toThrow();
-		expect(()=>assertAllowedCapabilities(['filesystem:read'])).toThrow();
-		expect(()=>assertAllowedCapabilities(['workflow:read','workflow:read'])).toThrow();
-		expect(()=>inspectPluginWasm(wasm,manifest)).not.toThrow();
-		const unbounded=Buffer.from([0,97,115,109,1,0,0,0,5,3,1,0,1]);
-		expect(()=>inspectPluginWasm(unbounded,{...manifest,wasmDigest:pluginDigest(unbounded),wasmSize:unbounded.length})).toThrow();
-		const start=Buffer.from([0,97,115,109,1,0,0,0,8,1,0]);
-		expect(()=>inspectPluginWasm(start,{...manifest,wasmDigest:pluginDigest(start),wasmSize:start.length})).toThrow();
-		expect(()=>boundedHookJson(JSON.parse('{"__proto__":{"bad":1}}'))).toThrow();
-		expect(()=>boundedHookJson('x'.repeat(65537))).toThrow();
+describe('F32 mandatory publisher signature and WASM binary preflight', () => {
+	it('rejects unsigned or mutated manifest, unknown capabilities and unbounded memory', () => {
+		const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 5, 4, 1, 1, 1, 1]),
+			manifest: SignedPluginManifest = {
+				abi: 'nrj8n-hook-v1',
+				pluginId: 'fixture-plugin',
+				pluginVersion: '1.0.0',
+				hookPoint: 'before-execute',
+				capabilities: ['workflow:emit-event'],
+				wasmDigest: pluginDigest(wasm),
+				wasmSize: wasm.length,
+				publisherKeyId: 'publisher',
+				memoryLimitMb: 1,
+				timeoutMs: 1000,
+			},
+			keys = generateKeyPairSync('ed25519');
+		const signature = signPluginManifest(manifest, keys.privateKey);
+		expect(() => verifyPluginManifest(manifest, signature, keys.publicKey)).not.toThrow();
+		expect(() =>
+			verifyPluginManifest({ ...manifest, memoryLimitMb: 2 }, signature, keys.publicKey),
+		).toThrow();
+		expect(() => verifyPluginManifest(manifest, '0'.repeat(128), keys.publicKey)).toThrow();
+		expect(() => assertAllowedCapabilities(['filesystem:read'])).toThrow();
+		expect(() => assertAllowedCapabilities(['workflow:read', 'workflow:read'])).toThrow();
+		expect(() => inspectPluginWasm(wasm, manifest)).not.toThrow();
+		const unbounded = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 0, 1]);
+		expect(() =>
+			inspectPluginWasm(unbounded, {
+				...manifest,
+				wasmDigest: pluginDigest(unbounded),
+				wasmSize: unbounded.length,
+			}),
+		).toThrow();
+		const start = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 8, 1, 0]);
+		expect(() =>
+			inspectPluginWasm(start, {
+				...manifest,
+				wasmDigest: pluginDigest(start),
+				wasmSize: start.length,
+			}),
+		).toThrow();
+		expect(() => boundedHookJson(JSON.parse('{"__proto__":{"bad":1}}'))).toThrow();
+		expect(() => boundedHookJson('x'.repeat(65537))).toThrow();
 	});
 });
