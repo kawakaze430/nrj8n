@@ -87,7 +87,13 @@ const nodeTypesStore = useNodeTypesStore();
 const uiStore = useUIStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
 const connectorProjectId = computed(() => workflowDocumentStore?.value?.homeProject?.id);
-const connectorCredentialIds = computed(() => [...new Set(Object.values(activeNode.value?.credentials ?? {}).flatMap(credential => typeof credential?.id === 'string' && credential.id ? [credential.id] : []))]);
+const connectorCredentialIds = computed(() => [
+	...new Set(
+		Object.values(activeNode.value?.credentials ?? {}).flatMap((credential) =>
+			typeof credential?.id === 'string' && credential.id ? [credential.id] : [],
+		),
+	),
+]);
 const deviceSupport = useDeviceSupport();
 const workflowId = useInjectWorkflowId();
 const telemetry = useTelemetry();

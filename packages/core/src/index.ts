@@ -40,6 +40,29 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { Tier1ConnectorService, Tier1ConnectorError, TIER1_CERTIFIED_CONNECTORS, CreateTier1ConnectorSchema, UpdateTier1ConnectorSchema, SignedConnectorObservationSchema, ReserveConnectorRateSchema, type ConnectorAuthority, type ConnectorAction } from './prod-batch-10/features/r03-f49-tier1-connectors';
+export {
+	Tier1ConnectorService,
+	Tier1ConnectorError,
+	TIER1_CERTIFIED_CONNECTORS,
+	CreateTier1ConnectorSchema,
+	UpdateTier1ConnectorSchema,
+	SignedConnectorObservationSchema,
+	ReserveConnectorRateSchema,
+	type ConnectorAuthority,
+	type ConnectorAction,
+} from './prod-batch-10/features/r03-f49-tier1-connectors';
 export { ConfiguredConnectorAuthority } from './prod-batch-10/features/r03-f49-configured-authority';
-export { PROPOSED_TIER1_MATRIX, ConnectorProtocolError, connectorDigest, validateConnectorContract, signConnectorObservation, verifyConnectorObservation, summarizeConnector, aggregateNightly, reconcileRateWindow, type ConnectorContract, type ConnectorObservation, type Tier1Id } from './prod-batch-10/features/r03-f49-connector-protocol';
+export {
+	PROPOSED_TIER1_MATRIX,
+	ConnectorProtocolError,
+	connectorDigest,
+	validateConnectorContract,
+	signConnectorObservation,
+	verifyConnectorObservation,
+	summarizeConnector,
+	aggregateNightly,
+	reconcileRateWindow,
+	type ConnectorContract,
+	type ConnectorObservation,
+	type Tier1Id,
+} from './prod-batch-10/features/r03-f49-connector-protocol';
