@@ -1098,6 +1098,12 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/hybrid-search',
+		name: 'Nrj8nHybridSearch',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nHybridSearch.vue'),
+		meta: { middleware: ['authenticated'], title: 'NRJ8N hybrid search' },
+	},
+	{
 		path: '/prod-control-plane/batch-3',
 		name: 'ProdBatch3ControlPlane',
 		component: async () =>

@@ -196,6 +196,7 @@ onMounted(async () => {
 		<header class="control-plane-header">
 			<div>
 				<h1>Production Control Plane — Batch 3 (R03-F11..R03-F15)</h1>
+				<RouterLink :to="{ name: 'Nrj8nHybridSearch' }">Native hybrid search</RouterLink>
 				<p class="subtitle">
 					{{ currentFeatureDefinition.code }}: {{ currentFeatureDefinition.description }}
 				</p>
