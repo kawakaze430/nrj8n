@@ -150,7 +150,7 @@ export function normalizeUsage(e: UsageEvidence): UsageEvidence {
 export function usageSigningBytes(e: UsageEvidence) {
 	return Buffer.from(JSON.stringify(['nrj8n-f11-usage-v1', normalizeUsage(e)]), 'utf8');
 }
-export function verifyUsageEvidence(
+export function verifyStoredUsageEvidence(
 	signed: SignedUsageEvidence,
 	key: KeyObject,
 	expected: { tenantId: string; source: UsageSource; eventId: string },
@@ -165,8 +165,7 @@ export function verifyUsageEvidence(
 		e.source !== expected.source ||
 		e.eventId !== expected.eventId ||
 		!int(now, 1, Number.MAX_SAFE_INTEGER) ||
-		e.endedAtMs > now ||
-		now - e.endedAtMs > 90 * 86400 * 1000
+		e.endedAtMs > now
 	)
 		throw new Error('Usage receipt scope or freshness invalid.');
 	const bytes = usageSigningBytes(e);
@@ -178,6 +177,34 @@ export function verifyUsageEvidence(
 		usageDay: new Date(e.endedAtMs).toISOString().slice(0, 10),
 		durationMs: e.endedAtMs - e.startedAtMs,
 	};
+}
+export function verifyUsageEvidence(
+	signed: SignedUsageEvidence,
+	key: KeyObject,
+	expected: { tenantId: string; source: UsageSource; eventId: string },
+	now: number,
+) {
+	const verified = verifyStoredUsageEvidence(signed,key,expected,now);
+	if (now-verified.event.endedAtMs>90*86400*1000) throw new Error('Usage receipt freshness invalid.');
+	return verified;
+}
+export interface UsageSamplingPolicy {
+	headPermille: number;
+	highLatencyMs: number;
+	highUnits: Record<UnitKind,number>;
+}
+/** Retain every usage fact regardless of directive. Collector owns whole-trace
+ * buffering and tail promotion; a tail candidate is not a dropped span. */
+export function usageSamplingDirective(evidence: UsageEvidence, policy: UsageSamplingPolicy) {
+	const event = normalizeUsage(evidence);
+	if (!int(policy.headPermille,0,1000) || !int(policy.highLatencyMs,1,30*86400*1000) ||
+		Object.keys(policy.highUnits).length!==4 ||
+		!(['exec','tokens','api_call','bytes'] as const).every(kind=>int(policy.highUnits[kind],1,1000000000000))) throw new Error('Invalid usage sampling policy.');
+	const reason = event.severity === 'error' || event.severity === 'critical' ? 'error' :
+		event.endedAtMs-event.startedAtMs >= policy.highLatencyMs ? 'latency' :
+		event.units >= policy.highUnits[event.unitKind] && event.billable ? 'usage_anomaly' :
+		Number.parseInt(event.traceId.slice(0,8),16)%1000 < policy.headPermille ? 'head_sample' : 'tail_pending';
+	return {traceId:event.traceId,decision:reason==='tail_pending'?'tail_candidate':'keep',reason,headPermille:policy.headPermille} as const;
 }
 export function verifyUsageExport(
 	expected: { tenantId: string; eventId: string; eventDigest: string; eventKey: string },

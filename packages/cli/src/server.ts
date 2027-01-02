@@ -180,6 +180,9 @@ export class Server extends AbstractServer {
 		if (this.dbConnection.options.type === 'postgres') {
 			await import('@/controllers/nrj8n-foundation.controller.js');
 			await import('@/controllers/nrj8n-durable-dag.controller.js');
+			await import('@/controllers/nrj8n-metering.controller.js');
+			const {Nrj8nMeteringHost}=await import('@/services/nrj8n-metering-host.js');
+			Container.get(Nrj8nMeteringHost).start();
 		}
 
 		if (this.globalConfig.diagnostics.enabled) {

@@ -28,6 +28,7 @@ export {
 	createNrj8nQueryExecutor,
 	PostgresUsageLedgerRepository,
 	PostgresTenantRateLimiter,
+	qualifyNrj8nTable,
 	type UsageAuditLedgerEntry,
 } from './prod-batch-1/db/postgres-repository';
 export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
@@ -56,6 +57,13 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 
 export {
 	TelemetryMeteringService,
+	UsageMeteringError,
+	CreateTelemetryEventSchema,
+	UpdateTelemetryEventSchema,
+	usageSamplingDirective,
+	verifyStoredUsageEvidence,
+	type UsageSource,
+	type UsageSamplingPolicy,
 	usageSigningBytes,
 	type UsageAuthorizer,
 	type UsageEvidenceProvider,
@@ -64,3 +72,5 @@ export {
 	type SignedUsageEvidence,
 	type UsageExportReceipt,
 } from './prod-batch-3/features/r03-f11-telemetry-metering';
+
+export {ConfiguredF11Authority} from './prod-batch-3/features/r03-f11-configured-authority';

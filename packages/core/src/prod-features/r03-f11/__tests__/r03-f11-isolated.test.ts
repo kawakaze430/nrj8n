@@ -89,6 +89,22 @@ describe('F11 signed measured usage evidence', () => {
 				.success,
 		).toBe(false);
 	});
+	it('keeps all error, high-duration and measured usage anomaly directives; tail candidates remain eligible',()=>{
+		const policy={headPermille:0,highLatencyMs:100,highUnits:{exec:10,tokens:2000,api_call:10,bytes:100000}};
+		expect(FeatureModule.usageSamplingDirective(event,policy)).toMatchObject({decision:'tail_candidate',reason:'tail_pending'});
+		expect(FeatureModule.usageSamplingDirective({...event,severity:'error',errorCode:'ERROR'},policy)).toMatchObject({decision:'keep',reason:'error'});
+		expect(FeatureModule.usageSamplingDirective({...event,startedAtMs:now-100},policy)).toMatchObject({decision:'keep',reason:'latency'});
+		expect(FeatureModule.usageSamplingDirective({...event,units:2000},policy)).toMatchObject({decision:'keep',reason:'usage_anomaly'});
+		expect(FeatureModule.usageSamplingDirective(event,{...policy,headPermille:1000})).toMatchObject({decision:'keep',reason:'head_sample'});
+		expect(()=>FeatureModule.usageSamplingDirective(event,{...policy,headPermille:1001})).toThrow();
+	});
+	it('reverifies historical signature without admitting stale billing facts as new',()=>{
+		const key=generateKeyPairSync('ed25519'), old={...event,startedAtMs:now-100*86400000-50,endedAtMs:now-100*86400000};
+		const signed={evidence:old,keyId:'history',signatureHex:sign(null,FeatureModule.usageSigningBytes(old),key.privateKey).toString('hex')};
+		expect(()=>FeatureModule.verifyUsageEvidence(signed,key.publicKey,expected,now)).toThrow();
+		expect(FeatureModule.verifyStoredUsageEvidence(signed,key.publicKey,expected,now).event.units).toBe(old.units);
+		expect(()=>FeatureModule.verifyStoredUsageEvidence({...signed,evidence:{...old,units:1}},key.publicKey,expected,now)).toThrow();
+	});
 	it('rejects invalid trace, unit kind, private attributes and fake span names', () => {
 		expect(() => FeatureModule.normalizeUsage({ ...event, traceId: '0'.repeat(32) })).toThrow();
 		expect(() => FeatureModule.normalizeUsage({ ...event, unitKind: 'bytes' })).toThrow();
