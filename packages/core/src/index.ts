@@ -62,6 +62,8 @@ export {
 	captureReplayJobTransaction,
 	queueReplayPreviewTransaction,
 	dispatchReplayPreview,
+	assertReplayJobIntegrity,
+	listOwnReplayJobs,
 	type ReplayDebuggerPayload,
 	type ReplayAuthorizer,
 	type ReplayPayloadLoader,
@@ -69,7 +71,10 @@ export {
 } from './prod-batch-2/features/r03-f08-replay-debugger';
 export {
 	executeReplayPreview,
+	canonicalReplayJson,
+	parseReplayPlan,
 	replayDigest,
 	REPLAY_PREVIEW_ABI,
 } from './prod-batch-2/features/r03-f08-preview-engine';
 export { PostgresBatch2FeatureRepository } from './prod-batch-2/db/batch2-postgres-repository';
+export { runNativeReplayPreview } from './prod-batch-2/features/r03-f08-native-preview-runner';

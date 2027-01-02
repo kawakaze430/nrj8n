@@ -13,32 +13,48 @@ export type ReplayOperation =
 export const REPLAY_PREVIEW_ABI = 'nrj8n-json-preview-v1';
 const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 export function canonicalReplayJson(value: unknown): string {
-	if (value === null || typeof value === 'boolean' || typeof value === 'string')
-		return JSON.stringify(value);
-	if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
-	if (Array.isArray(value)) {
-		const items: string[] = [];
-		for (let i = 0; i < value.length; i += 1) {
-			if (!Object.hasOwn(value, i)) throw new Error('Sparse array.');
-			items.push(canonicalReplayJson(value[i]));
-		}
-		return `[${items.join(',')}]`;
-	}
-	if (
-		value &&
-		typeof value === 'object' &&
-		(Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
-	) {
-		const record = value as Record<string, unknown>;
-		return `{${Object.keys(record)
-			.sort()
-			.map((key) => {
+	const active = new WeakSet<object>();
+	let nodes = 0;
+	let bytes = 0;
+	const account = (text: string) => {
+		bytes += Buffer.byteLength(text, 'utf8');
+		if (bytes > 256 * 1024) throw new RangeError('Replay JSON exceeds serialization limit.');
+		return text;
+	};
+	const visit = (item: unknown, depth: number): string => {
+		if (++nodes > 16384 || depth > 64) throw new RangeError('Replay JSON exceeds structural limits.');
+		if (item === null || typeof item === 'boolean' || typeof item === 'string')
+			return account(JSON.stringify(item));
+		if (typeof item === 'number' && Number.isFinite(item)) return account(JSON.stringify(item));
+		if (!item || typeof item !== 'object' || active.has(item))
+			throw new Error('Replay data must be acyclic finite JSON.');
+		active.add(item);
+		try {
+			if (Array.isArray(item)) {
+				const members: string[] = [];
+				account('[]');
+				for (let i = 0; i < item.length; i += 1) {
+					if (!Object.hasOwn(item, i)) throw new Error('Sparse array.');
+					if (i) account(',');
+					members.push(visit(item[i], depth + 1));
+				}
+				return '[' + members.join(',') + ']';
+			}
+			if (Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null)
+				throw new Error('Replay data must be finite JSON.');
+			const record = item as Record<string, unknown>;
+			const keys = Object.keys(record).sort();
+			account('{}');
+			return '{' + keys.map((key, index) => {
 				if (forbidden.has(key)) throw new Error('Unsafe replay data key.');
-				return `${JSON.stringify(key)}:${canonicalReplayJson(record[key])}`;
-			})
-			.join(',')}}`;
-	}
-	throw new Error('Replay data must be finite JSON.');
+				if (index) account(',');
+				return account(JSON.stringify(key) + ':') + visit(record[key], depth + 1);
+			}).join(',') + '}';
+		} finally {
+			active.delete(item);
+		}
+	};
+	return visit(value, 0);
 }
 export function replayDigest(value: unknown) {
 	return createHash('sha256').update(canonicalReplayJson(value)).digest('hex');

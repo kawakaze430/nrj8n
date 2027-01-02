@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runDeclarativePreview } from './run-preview.mjs';
 import {
+	canonicalReplayJson,
 	replayDigest,
 	sealPreviewPlan,
 	openPreviewPlan,
@@ -53,4 +54,25 @@ test('encrypted plan is bound to tenant, job and attempt version', () => {
 	assert.deepEqual(openPreviewPlan(k, 'tenant', 'job', 2, blob), operations);
 	assert.throws(() => openPreviewPlan(k, 'other', 'job', 2, blob));
 	assert.throws(() => openPreviewPlan(k, 'tenant', 'job', 3, blob));
+});
+
+test('bounds decoded execution graph, rejects cycles and prototype keys before worker allocation', async () => {
+	const cyclic = { value: true };
+	cyclic.self = cyclic;
+	assert.throws(() => canonicalReplayJson(cyclic), /acyclic/);
+	let deep = {};
+	for (let index = 0; index < 66; index++) deep = { next: deep };
+	assert.throws(() => canonicalReplayJson(deep), /structural/);
+	let expanded = { value: 'a'.repeat(1024) };
+	for (let index = 0; index < 10; index++) expanded = { a: expanded, b: expanded };
+	assert.throws(() => canonicalReplayJson(expanded), /limit/);
+	const shared = { value: 3 };
+	assert.equal(canonicalReplayJson({ b: shared, a: shared }), '{"a":{"value":3},"b":{"value":3}}');
+	assert.throws(() => canonicalReplayJson(JSON.parse('{"__proto__":{"unsafe":true}}')), /Unsafe/);
+	const controller = new AbortController();
+	controller.abort();
+	await assert.rejects(
+		runDeclarativePreview({input,operations,memoryLimitMb:64,timeoutMs:1000,signal:controller.signal}),
+		/aborted/,
+	);
 });

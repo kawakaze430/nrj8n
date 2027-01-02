@@ -100,6 +100,41 @@ export class ReplayDebuggerError extends Error {
 	}
 }
 type Job = FeatureStateRow<ReplayDebuggerPayload>;
+export function assertReplayJobIntegrity(row: Job) {
+	if (row.auditChecksum !== sha256Canonical(row.payload) ||
+		row.status !== row.payload.deadLetterState ||
+		!Number.isInteger(row.payload.replayAttempts) ||
+		row.payload.replayAttempts < 0 ||
+		row.payload.replayAttempts > row.payload.maxReplayAttempts ||
+		(row.status === 'preview_queued' && row.payload.planVersion !== row.version))
+		throw new ReplayDebuggerError(409, 'REPLAY_INTEGRITY_FAILED', 'Replay evidence is inconsistent.');
+}
+export async function listOwnReplayJobs(
+	db: SqlQueryExecutor,
+	principal: ReplayDebuggerPrincipal,
+	limit: number,
+	offset: number,
+) {
+	requirePrincipal(principal);
+	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+		!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+		throw new ReplayDebuggerError(400, 'INVALID_PAGE', 'Invalid replay page.');
+	const ids = await db.query<{id: string}>(
+		`SELECT id FROM ${qualifyNrj8nTable(db, 'nrj8n_core_f08_state_f08')}
+		WHERE tenant_id=$1 AND payload_json->>'createdBy'=$2 ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`,
+		[principal.tenantId, principal.actorId, limit, offset],
+	);
+	const repo = repoFor(db);
+	const result: Job[] = [];
+	for (const {id} of ids.rows) {
+		const row = await repo.findById(principal.tenantId, id);
+		if (row && row.payload.createdBy === principal.actorId) {
+			assertReplayJobIntegrity(row);
+			result.push(row);
+		}
+	}
+	return result;
+}
 export type ReplayAuthorizer = (
 	principal: ReplayDebuggerPrincipal,
 	source: {
@@ -171,6 +206,7 @@ async function lockJob(db: SqlQueryExecutor, tenantId: string, id: string) {
 	const row = await repoFor(db).findById(tenantId, id);
 	if (r.rowCount !== 1 || !row)
 		throw new ReplayDebuggerError(404, 'REPLAY_JOB_NOT_FOUND', 'Replay job not found.');
+	assertReplayJobIntegrity(row);
 	return row;
 }
 
@@ -216,7 +252,10 @@ export async function captureReplayJobTransaction(
 		async (db) => {
 			const repo = repoFor(db),
 				prior = await repo.findByIdempotencyKey(principal.tenantId, key);
+			if (!(await authorize(principal, sourceFor(input), 'capture')))
+				throw new ReplayDebuggerError(403, 'REPLAY_SOURCE_FORBIDDEN', 'Failed execution not authorized.');
 			const replay = (record: Job) => {
+				assertReplayJobIntegrity(record);
 				if (
 					record.payload.requestDigest !== digest ||
 					record.payload.createdBy !== principal.actorId
@@ -286,6 +325,7 @@ export async function queueReplayPreviewTransaction(
 		!(await authorize(principal, sourceFor(prior.payload), 'preview'))
 	)
 		throw new ReplayDebuggerError(404, 'REPLAY_JOB_NOT_FOUND', 'Replay job not found.');
+	assertReplayJobIntegrity(prior);
 	if (!/^[a-f0-9]{64}$/i.test(encryptionKey)) throw new Error('Invalid preview key.');
 	const planDigest = createHmac('sha256', Buffer.from(encryptionKey, 'hex'))
 		.update('nrj8n-f08-plan:')
@@ -366,6 +406,7 @@ async function finishPreview(
 	lease: Lease,
 	result: PreviewResult | null,
 	attempted: boolean,
+	authorize: ReplayAuthorizer,
 ) {
 	return await coordinator.execute(
 		{
@@ -385,6 +426,13 @@ async function finishPreview(
 			const row = await lockJob(db, worker.tenantId, lease.jobId);
 			if (row.version !== lease.version || row.status !== 'preview_queued')
 				throw new ReplayDebuggerError(409, 'REPLAY_STATE_CONFLICT', 'Preview is stale.');
+			const source = sourceFor(row.payload);
+			if (!(await authorize(worker, source, 'run')))
+				throw new ReplayDebuggerError(403, 'REPLAY_WORKER_FORBIDDEN', 'Preview worker no longer authorized.');
+			const requester = {tenantId: row.tenantId, actorId: row.payload.createdBy};
+			const stillAuthorized = await authorize(requester, source, 'preview');
+			if (!stillAuthorized && attempted)
+				throw new ReplayDebuggerError(403, 'REPLAY_SOURCE_FORBIDDEN', 'Preview requester no longer authorized.');
 			const outbox = new PostgresNrj8nOutbox(db);
 			if (!attempted) {
 				if (!(await outbox.retry(worker.tenantId, lease.id, lease.leaseId, 5)))
@@ -469,6 +517,7 @@ export async function dispatchReplayPreview(
 			row.payload.planVersion !== row.version
 		)
 			throw new ReplayDebuggerError(409, 'REPLAY_STATE_CONFLICT', 'Preview is stale.');
+		assertReplayJobIntegrity(row);
 		const source = sourceFor(row.payload),
 			requester = { tenantId: row.tenantId, actorId: row.payload.createdBy };
 		const controller = new AbortController();
@@ -545,6 +594,7 @@ export async function dispatchReplayPreview(
 			{ id: claim.id, leaseId: claim.leaseId, jobId: row.id, version: row.version },
 			result,
 			attempted,
+			authorize,
 		);
 	}
 	return null;
