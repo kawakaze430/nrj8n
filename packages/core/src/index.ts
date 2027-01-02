@@ -51,4 +51,8 @@ export {
 	type CapabilityContext,
 } from './prod-batch-9/features/r03-f43-capability-token';
 
-export {ConfiguredCapabilityAuthority,CapabilityPrincipalSchema,capabilityOperationId} from './prod-batch-9/features/r03-f43-configured-authority';
+export {
+	ConfiguredCapabilityAuthority,
+	CapabilityPrincipalSchema,
+	capabilityOperationId,
+} from './prod-batch-9/features/r03-f43-configured-authority';
