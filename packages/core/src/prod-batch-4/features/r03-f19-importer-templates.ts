@@ -132,20 +132,29 @@ export class ImporterTemplateService {
 			throw fail('IMPORT_ACCESS_DENIED', 'Import workspace access denied.', 403);
 	}
 	async create(p: Principal, key: string, raw: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		const i = CreateImporterTemplateSchema.parse(raw);
 		await this.authorize(p, i.workspaceId, 'import');
-		let json:string;try{json=canonicalNrj8nJson(i.document);}catch{throw fail('IMPORT_DOCUMENT_INVALID','Invalid finite JSON import document.',400);}
+		let json: string;
+		try {
+			json = canonicalNrj8nJson(i.document);
+		} catch {
+			throw fail('IMPORT_DOCUMENT_INVALID', 'Invalid finite JSON import document.', 400);
+		}
 		if (Buffer.byteLength(json, 'utf8') > 1048576)
 			throw fail('IMPORT_TOO_LARGE', 'Import file exceeds 1 MiB.', 400);
 		const inputDigest = createHmac('sha256', this.requestKey)
 			.update(canonicalNrj8nJson([p.tenantId, p.actorId, i.workspaceId, i.sourcePlatform]))
 			.update(json)
 			.digest('hex');
-		let preview:ImportPreview;
-		try{preview=convertWorkflowExport(i.sourcePlatform,JSON.parse(json));}catch{throw fail('IMPORT_DOCUMENT_INVALID','Unsupported or invalid workflow topology.',400);}
-		const digest=hash(preview);
-		const result=await this.coordinator.execute(
+		let preview: ImportPreview;
+		try {
+			preview = convertWorkflowExport(i.sourcePlatform, JSON.parse(json));
+		} catch {
+			throw fail('IMPORT_DOCUMENT_INVALID', 'Unsupported or invalid workflow topology.', 400);
+		}
+		const digest = hash(preview);
+		const result = await this.coordinator.execute(
 			{
 				...p,
 				operation: 'f19.preview',
@@ -159,7 +168,7 @@ export class ImporterTemplateService {
 				},
 			},
 			async (db) => {
-				await this.authorize(p,i.workspaceId,'import');
+				await this.authorize(p, i.workspaceId, 'import');
 				const id = randomUUID();
 				const inserted = await db.query<Row>(
 					`INSERT INTO ${table(db)}(id,tenant_id,workspace_id,template_name,source_platform,preview_json,preview_digest,status)
@@ -182,33 +191,39 @@ export class ImporterTemplateService {
 					featureId: 'R03-F19',
 					entityId: id,
 					action: 'preview',
-					latencyMs:Math.max(0,Date.now()-started),
+					latencyMs: Math.max(0, Date.now() - started),
 				});
 				return dto(r);
 			},
 		);
-		await this.authorize(p,i.workspaceId,'import');
+		await this.authorize(p, i.workspaceId, 'import');
 		return result;
 	}
 	async getById(p: Principal, id: string) {
 		Id.parse(id);
 		const r = await read(this.db, p, id);
 		await this.authorize(p, r.workspace_id, 'read');
-		if(hash(r.preview_json)!==r.preview_digest)throw fail('IMPORT_PREVIEW_CORRUPT','Preview digest mismatch.',503);
+		if (hash(r.preview_json) !== r.preview_digest)
+			throw fail('IMPORT_PREVIEW_CORRUPT', 'Preview digest mismatch.', 503);
 		return dto(r);
 	}
 	async update(p: Principal, id: string, key: string, raw: unknown) {
-		const started=Date.now();
+		const started = Date.now();
 		Id.parse(id);
 		const i = UpdateImporterTemplateSchema.parse(raw),
 			r = await read(this.db, p, id);
 		await this.authorize(p, r.workspace_id, i.action);
 
-		const result=await this.coordinator.execute(
-			{ ...p, operation: 'f19.resolve', idempotencyKey: key, request: { id, ...i, previewDigest:r.preview_digest } },
+		const result = await this.coordinator.execute(
+			{
+				...p,
+				operation: 'f19.resolve',
+				idempotencyKey: key,
+				request: { id, ...i, previewDigest: r.preview_digest },
+			},
 			async (db) => {
 				const current = await read(db, p, id, true);
-				await this.authorize(p,current.workspace_id,i.action);
+				await this.authorize(p, current.workspace_id, i.action);
 				if (
 					current.status === 'archived' ||
 					current.version !== i.version ||
@@ -218,11 +233,22 @@ export class ImporterTemplateService {
 					throw fail('IMPORT_VERSION_CONFLICT', 'Preview state changed.');
 				let workflowId = current.workflow_id;
 				if (i.action === 'instantiate') {
-					if (current.status !== 'preview') throw fail('IMPORT_ALREADY_INSTANTIATED', 'Preview already instantiated.');
-					if(current.preview_json.unmappedCount)throw fail('IMPORT_UNMAPPED','Resolve unsupported steps before native import.');
-					const types=[...new Set(current.preview_json.nodes.map(n=>n.targetType).filter((t):t is string=>!!t))];
-					const versions=await this.authority.resolveNodeVersions(p,current.workspace_id,types);
-					const draft=buildDisabledWorkflow(current.preview_json,current.template_name,versions),draftDigest=hash(draft);
+					if (current.status !== 'preview')
+						throw fail('IMPORT_ALREADY_INSTANTIATED', 'Preview already instantiated.');
+					if (current.preview_json.unmappedCount)
+						throw fail('IMPORT_UNMAPPED', 'Resolve unsupported steps before native import.');
+					const types = [
+						...new Set(
+							current.preview_json.nodes.map((n) => n.targetType).filter((t): t is string => !!t),
+						),
+					];
+					const versions = await this.authority.resolveNodeVersions(p, current.workspace_id, types);
+					const draft = buildDisabledWorkflow(
+							current.preview_json,
+							current.template_name,
+							versions,
+						),
+						draftDigest = hash(draft);
 					const receipt = await this.authority.createDisabledDraft(
 						db,
 						p,
@@ -251,7 +277,7 @@ export class ImporterTemplateService {
 					featureId: 'R03-F19',
 					entityId: id,
 					action: i.action,
-					latencyMs:Math.max(0,Date.now()-started),
+					latencyMs: Math.max(0, Date.now() - started),
 				});
 				await new PostgresNrj8nOutbox(db).enqueue({
 					tenantId: p.tenantId,
@@ -262,17 +288,31 @@ export class ImporterTemplateService {
 				return dto(saved);
 			},
 		);
-		await this.authorize(p,r.workspace_id,i.action);
+		await this.authorize(p, r.workspace_id, i.action);
 		return result;
 	}
-	async list(p:Principal,w:string,limit=50,offset=0){
-		await this.authorize(p,w,'read');
-		if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000)throw fail('IMPORT_PAGE_INVALID','Invalid preview page.',400);
-		const rows=(await this.db.query<Row>(`SELECT * FROM ${table(this.db)} WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY id LIMIT $3 OFFSET $4`,[p.tenantId,w,limit,offset])).rows;
-		await this.authorize(p,w,'read');
-		for(const r of rows)if(hash(r.preview_json)!==r.preview_digest)throw fail('IMPORT_PREVIEW_CORRUPT','Preview digest mismatch.',503);
+	async list(p: Principal, w: string, limit = 50, offset = 0) {
+		await this.authorize(p, w, 'read');
+		if (
+			!Number.isSafeInteger(limit) ||
+			limit < 1 ||
+			limit > 100 ||
+			!Number.isSafeInteger(offset) ||
+			offset < 0 ||
+			offset > 1000000
+		)
+			throw fail('IMPORT_PAGE_INVALID', 'Invalid preview page.', 400);
+		const rows = (
+			await this.db.query<Row>(
+				`SELECT * FROM ${table(this.db)} WHERE tenant_id=$1 AND workspace_id=$2 ORDER BY id LIMIT $3 OFFSET $4`,
+				[p.tenantId, w, limit, offset],
+			)
+		).rows;
+		await this.authorize(p, w, 'read');
+		for (const r of rows)
+			if (hash(r.preview_json) !== r.preview_digest)
+				throw fail('IMPORT_PREVIEW_CORRUPT', 'Preview digest mismatch.', 503);
 		return rows.map(dto);
 	}
-
 }
 export { validateDagAcyclicKahn };

@@ -226,7 +226,11 @@ onMounted(async () => {
 				<span class="tab-label">{{ feature.label }}</span>
 			</button>
 		</nav>
-		<p><RouterLink :to="{ name: 'Nrj8nNativeImporter' }">Native workflow importer and interactive templates</RouterLink></p>
+		<p>
+			<RouterLink :to="{ name: 'Nrj8nNativeImporter' }"
+				>Native workflow importer and interactive templates</RouterLink
+			>
+		</p>
 
 		<div
 			v-if="isLoading"
