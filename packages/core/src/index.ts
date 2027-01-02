@@ -40,7 +40,34 @@ export {
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
-export { CodeSandboxService, CodeSandboxError, CreateCodeSandboxSchema, UpdateCodeSandboxSchema, type SandboxAuthority } from './prod-batch-9/features/r03-f45-code-sandboxes';
-export { SANDBOX_RUNTIMES, SandboxProtocolError, sandboxDigest, validateSandboxProfile, signSandboxReceipt, verifySandboxReceipt, type SandboxProfile, type SandboxExecutionReceipt, type SandboxRuntime, type SandboxLanguage } from './prod-batch-9/features/r03-f45-sandbox-protocol';
-export { PureWasmtimeRunner, IsolationPolicyError, WasmProcessError, validatePureWasm, type WasmtimeBinary, type WasmLimits } from './prod-batch-9/features/r03-f45-wasm-policy';
-export { PureWasmtimeProvider, type NativeWasmArtifacts } from './prod-batch-9/features/r03-f45-wasmtime-provider';
+export {
+	CodeSandboxService,
+	CodeSandboxError,
+	CreateCodeSandboxSchema,
+	UpdateCodeSandboxSchema,
+	type SandboxAuthority,
+} from './prod-batch-9/features/r03-f45-code-sandboxes';
+export {
+	SANDBOX_RUNTIMES,
+	SandboxProtocolError,
+	sandboxDigest,
+	validateSandboxProfile,
+	signSandboxReceipt,
+	verifySandboxReceipt,
+	type SandboxProfile,
+	type SandboxExecutionReceipt,
+	type SandboxRuntime,
+	type SandboxLanguage,
+} from './prod-batch-9/features/r03-f45-sandbox-protocol';
+export {
+	PureWasmtimeRunner,
+	IsolationPolicyError,
+	WasmProcessError,
+	validatePureWasm,
+	type WasmtimeBinary,
+	type WasmLimits,
+} from './prod-batch-9/features/r03-f45-wasm-policy';
+export {
+	PureWasmtimeProvider,
+	type NativeWasmArtifacts,
+} from './prod-batch-9/features/r03-f45-wasmtime-provider';
