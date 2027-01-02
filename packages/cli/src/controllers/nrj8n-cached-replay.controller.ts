@@ -58,7 +58,7 @@ export class Nrj8nCachedReplayController {
 	@ProjectScope('workflow:read')
 	async timeline(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('workflowId')workflowId:string,@Param('executionId')executionId:string,@Param('snapshotId')id:string):Promise<unknown>{
 		if(!Id.safeParse(id).success)throw new BadRequestError('Invalid snapshot ID.');
-		const version=req.query.version;
+		const version=(req.query as Record<string,unknown>).version;
 		if(version!==undefined&&(typeof version!=='string'||! /^[1-9][0-9]{0,14}$/.test(version)))throw new BadRequestError('Invalid replay revision.');
 		return await this.service(req,res,projectId,workflowId,executionId,'read',async(s,p)=>await s.timeline(p,id,version===undefined?undefined:Number(version)));
 	}
