@@ -6,7 +6,6 @@ import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { vi } from 'vitest';
 import {
 	AgentHandoffService,
-	canonicalNrj8nJson,
 	handoffRuntimeDigest,
 	handoffRuntimeKeyId,
 	signHandoffRuntimeProof,
