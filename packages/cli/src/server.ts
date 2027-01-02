@@ -140,6 +140,10 @@ export class Server extends AbstractServer {
 		this.endpointPresetCredentials = this.globalConfig.credentials.overwrite.endpoint;
 
 		await super.start();
+		if (this.dbConnection.options.type === 'postgres' && process.env.NRJ8N_F24_RENDER_WORKER === 'true') {
+			const { Nrj8nR01PdfHost } = await import('@/services/nrj8n-r01-pdf-host.js');
+			Container.get(Nrj8nR01PdfHost).start();
+		}
 		this.logger.debug(`Server ID: ${this.instanceSettings.hostId}`);
 
 		if (process.env.N8N_DEV_RELOAD === 'true') {

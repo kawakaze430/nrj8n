@@ -91,6 +91,7 @@ export interface PdfExportJobPayload {
 	readonly byteLength: number;
 	/** Observed adapter latency, null if no actual PDF was rendered. */
 	readonly renderLatencyMs: number | null;
+	readonly artifactProofDigestSha256?: string;
 	readonly cloudEvent: CloudEventEnvelope<Record<string, unknown>>;
 	readonly degradedFallbackUsed: boolean;
 }
@@ -559,6 +560,7 @@ export async function createPdfExportTransaction(
 				topic: 'nrj8n.pdf-export.render',
 				payload: {
 					jobId: created.record.id,
+					actorId: principal.actorId,
 					sourceDigestSha256: created.record.payload.sourceDigestSha256,
 				},
 			});
@@ -569,4 +571,87 @@ export async function createPdfExportTransaction(
 			};
 		},
 	);
+}
+
+
+/** Recompute the original authenticated request and immutable canonical source
+ * before it leaves the tenant boundary. No caller-provided HTML is forwarded. */
+export function assertQueuedPdfRender(row: PdfRow, principal: Principal, sourceHash: string) {
+	const p = row.payload;
+	const parsed = CreatePdfExportJobSchema.parse({
+		reportTitle: p.reportTitle, templateId: p.templateId, pdfProfile: p.pdfProfile,
+		brandColorHex: p.brandColorHex, htmlBody: p.htmlBody, renderer: p.renderer,
+		slaBudgetMs: p.slaBudgetMs,
+	});
+	const canonicalHtml = serializeCanonicalHtmlAst({ ...parsed, htmlBody: sanitizeReportMarkup(parsed.htmlBody) });
+	const digest = sourceDigest(canonicalHtml, parsed.pdfProfile, parsed.renderer);
+	const requestDigest = sha256Canonical({
+		tenantId: principal.tenantId, actorId: principal.actorId, sourceDigestSha256: digest,
+		slaBudgetMs: parsed.slaBudgetMs,
+	});
+	if (row.tenantId !== principal.tenantId || row.status !== 'queued' || row.version !== 1 ||
+		p.canonicalHtml !== canonicalHtml || p.sourceDigestSha256 !== digest || digest !== sourceHash ||
+		p.requestDigestSha256 !== requestDigest || p.artifactChecksumSha256 !== digestBytes(canonicalHtml) ||
+		p.artifactMimeType !== 'text/html' || p.artifactRef !== null ||
+		p.renderMode !== 'deterministic-html-fallback' || p.degradedFallbackUsed !== true || p.renderLatencyMs !== null ||
+		p.byteLength !== Buffer.byteLength(canonicalHtml, 'utf8') ||
+		row.auditChecksum !== sha256Canonical({
+			tenantId: principal.tenantId, idempotencyKey: row.idempotencyKey, requestDigestSha256: requestDigest,
+			artifactChecksumSha256: p.artifactChecksumSha256,
+		})) {
+		throw new PdfExportError(409, 'PDF_RENDER_INTEGRITY', 'Export source integrity check failed.');
+	}
+	return canonicalHtml;
+}
+
+export function durableRenderedPdf(row: PdfRow, artifact: PdfRendererArtifact, proofDigest: string, latencyMs: number) {
+	const verified = verifyProviderArtifact(artifact);
+	if (!/^[a-f0-9]{64}$/.test(proofDigest) || !Number.isSafeInteger(latencyMs) || latencyMs < 0) {
+		throw new PdfExportError(502, 'INVALID_R01_ARTIFACT', 'Invalid PDF render evidence.');
+	}
+	const payload: PdfExportJobPayload = {
+		...row.payload,
+		...verified,
+		artifactRef: 'nrj8n-pdf:' + row.id,
+		artifactMimeType: 'application/pdf',
+		renderMode: 'r01-renderer',
+		renderLatencyMs: latencyMs,
+		artifactProofDigestSha256: proofDigest,
+		degradedFallbackUsed: false,
+		cloudEvent: buildCloudEventEnvelope({
+			type: PDF_EXPORT_EVENT_TYPE, source: '/nrj8n/exports/pdf', subject: row.id,
+			tenantId: row.tenantId, data: { renderMode: 'r01-renderer',
+				artifactChecksumSha256: verified.artifactChecksumSha256, artifactProofDigestSha256: proofDigest },
+		}),
+	};
+	return { payload, auditChecksum: sha256Canonical({
+		tenantId: row.tenantId, jobId: row.id, requestDigestSha256: payload.requestDigestSha256,
+		artifactChecksumSha256: payload.artifactChecksumSha256, proofDigest, status: 'rendered', version: row.version + 1,
+	}) };
+}
+
+export function assertDurablePdfManifest(row: PdfRow, proofDigest: string) {
+	const p = row.payload;
+	if (row.status !== 'rendered' || p.renderMode !== 'r01-renderer' || p.artifactMimeType !== 'application/pdf' ||
+		p.artifactRef !== 'nrj8n-pdf:' + row.id || p.artifactProofDigestSha256 !== proofDigest ||
+		row.auditChecksum !== sha256Canonical({
+			tenantId: row.tenantId, jobId: row.id, requestDigestSha256: p.requestDigestSha256,
+			artifactChecksumSha256: p.artifactChecksumSha256, proofDigest, status: 'rendered', version: row.version,
+		})) throw new PdfExportError(409, 'PDF_ARTIFACT_INTEGRITY', 'PDF manifest evidence invalid.');
+}
+
+export function checkedPdfFallback(row: PdfRow) {
+	const p = row.payload;
+	const html = serializeCanonicalHtmlAst({
+		reportTitle: p.reportTitle, templateId: p.templateId, pdfProfile: p.pdfProfile,
+		brandColorHex: p.brandColorHex, htmlBody: sanitizeReportMarkup(p.htmlBody),
+	});
+	if (row.status !== 'queued' || p.canonicalHtml !== html || p.artifactMimeType !== 'text/html' ||
+		p.renderMode !== 'deterministic-html-fallback' || p.artifactRef !== null ||
+		p.sourceDigestSha256 !== sourceDigest(html, p.pdfProfile, p.renderer) ||
+		p.artifactChecksumSha256 !== digestBytes(html) ||
+		p.byteLength !== Buffer.byteLength(html, 'utf8')) {
+		throw new PdfExportError(409, 'PDF_FALLBACK_INTEGRITY', 'PDF fallback integrity invalid.');
+	}
+	return Buffer.from(html, 'utf8');
 }
