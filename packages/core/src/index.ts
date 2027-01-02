@@ -53,3 +53,22 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	VoiceTtsService,
+	VoiceTtsError,
+	CreateVoiceTtsSchema,
+	UpdateVoiceTtsSchema,
+	type VoiceTtsAuthority,
+	type VerifiedVoiceProfile,
+	type NativeVoicePacket,
+} from './prod-batch-6/features/r03-f29-voice-tts';
+export {
+	voiceDigest,
+	voiceScopeDigest,
+	voicePacketDuration,
+	SileroEndpoint,
+	voiceSseFrame,
+	type VoiceCodec,
+	type VoiceRate,
+} from './prod-batch-6/features/r03-f29-voice-protocol';
