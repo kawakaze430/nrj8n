@@ -53,3 +53,6 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export * from './prod-batch-15/features/r03-f71-webhook-fuzzer';
+export * from './prod-batch-15/features/r03-f71-synthetic-fuzzer';
