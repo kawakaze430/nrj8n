@@ -53,3 +53,20 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	RegionPinningService,
+	RegionPinningError,
+	type ResidencyAuthority,
+	type NativeRegionalExecution,
+	type NativeResidencyPolicy,
+} from './prod-batch-13/features/r03-f61-region-pinning';
+export {
+	signResidencyAudit,
+	verifyResidencyAudit,
+	regionalQueueName,
+	verifyRegionalAccess,
+	type Region,
+	type RegionalPlacement,
+	type ResidencyAuditReceipt,
+} from './prod-batch-13/features/r03-f61-residency-guard';
