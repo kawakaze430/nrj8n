@@ -190,7 +190,11 @@ export class ConfiguredFederationAuthority implements FederationAuthority {
 		if (!a || a.state === 'revoked' || a.expiresAtMs <= Date.now())
 			return await Promise.resolve({ state: 'denied' });
 		if (a.state === 'unavailable') return await Promise.resolve({ state: 'unavailable' });
-		return await Promise.resolve({ state: 'allowed', grantRef: a.grantRef, expiresAtMs: a.expiresAtMs });
+		return await Promise.resolve({
+			state: 'allowed',
+			grantRef: a.grantRef,
+			expiresAtMs: a.expiresAtMs,
+		});
 	}
 	async verifyAccessGrant(
 		grantRef: string,
