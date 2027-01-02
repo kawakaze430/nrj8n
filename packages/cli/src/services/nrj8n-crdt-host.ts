@@ -74,9 +74,9 @@ export class Nrj8nCrdtHost {
 		const key = Buffer.from(keyHex, 'hex'), source = this.source;
 		const activeKey = () => keyHex === process.env.NRJ8N_F22_DEVICE_KEY;
 		const db = createNrj8nQueryExecutor({
-			async query(sql, params, structured) {
+			async query(sql, params) {
 				const runner = source.createQueryRunner();
-				try { return await runner.query(sql, params, structured); }
+				try { return await runner.query(sql, params, true); }
 				finally { await runner.release(); }
 			},
 		}, this.config.tablePrefix);

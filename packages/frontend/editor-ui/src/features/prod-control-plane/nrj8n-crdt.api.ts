@@ -55,7 +55,7 @@ export function effectivePosition(data:Collaboration,nodeId:string){
 	return {value:r.values[0].kind==='set'?r.values[0].value:native.position,conflict:false};
 }
 export class NativeCrdtClient{
-	constructor(private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){}
+	constructor(private readonly transport:typeof fetch=async(input,init)=>await fetch(input,init)){}
 	private path(project:string,workflow:string,id?:string){
 		if(!ref(project)||!ref(workflow)||(id!==undefined&&!uuid(id)))throw new Error('Invalid workflow collaboration scope.');
 		return '/api/v2/nrj8n/r11-crdt-multiplayer-co-editing-presence/'+encodeURIComponent(project)+'/'+encodeURIComponent(workflow)+(id?'/'+id:'');
