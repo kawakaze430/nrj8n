@@ -140,8 +140,13 @@ export class Server extends AbstractServer {
 		this.endpointPresetCredentials = this.globalConfig.credentials.overwrite.endpoint;
 
 		await super.start();
-		if (process.env.NRJ8N_F05_AUTO_DISPATCH === 'true' && this.dbConnection.options.type === 'postgres') {
-			const { Nrj8nGitOpsVersioningController } = await import('@/controllers/nrj8n-gitops-versioning.controller.js');
+		if (
+			process.env.NRJ8N_F05_AUTO_DISPATCH === 'true' &&
+			this.dbConnection.options.type === 'postgres'
+		) {
+			const { Nrj8nGitOpsVersioningController } = await import(
+				'@/controllers/nrj8n-gitops-versioning.controller.js'
+			);
 			Container.get(Nrj8nGitOpsVersioningController).startConfiguredWorker();
 		}
 		this.logger.debug(`Server ID: ${this.instanceSettings.hostId}`);

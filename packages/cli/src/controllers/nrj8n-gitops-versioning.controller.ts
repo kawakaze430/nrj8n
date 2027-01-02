@@ -124,7 +124,8 @@ export class Nrj8nGitOpsVersioningController {
 				process.env.NRJ8N_F05_AUTHORITY ?? '',
 				(name) => process.env[name],
 				async (p, s, a, e) =>
-					active() && (await this.actualAcl(
+					active() &&
+					(await this.actualAcl(
 						p,
 						s,
 						a,
@@ -243,27 +244,38 @@ export class Nrj8nGitOpsVersioningController {
 		const active = () => this.workerActive() && continueRun();
 		if (!active()) return 0;
 		let attempts = 0;
-		await this.service(undefined, async (svc, authority, db) => {
-			for (const p of authority.configuredWorkers()) {
-				if (!active()) break;
-				try {
-					if (!(await authority.canDispatchTenant(p))) continue;
-					const rate = await new PostgresTenantRateLimiter(db, { capacity: 60, refillPerSecond: 1 })
-						.consume(p.tenantId, 'f05:worker:' + p.actorId);
-					if (!rate.allowed || !active()) continue;
-					attempts += 1;
-					await svc.dispatch(p);
-				} catch {
-					this.warnWorkerHeld();
+		await this.service(
+			undefined,
+			async (svc, authority, db) => {
+				for (const p of authority.configuredWorkers()) {
+					if (!active()) break;
+					try {
+						if (!(await authority.canDispatchTenant(p))) continue;
+						const rate = await new PostgresTenantRateLimiter(db, {
+							capacity: 60,
+							refillPerSecond: 1,
+						}).consume(p.tenantId, 'f05:worker:' + p.actorId);
+						if (!rate.allowed || !active()) continue;
+						attempts += 1;
+						await svc.dispatch(p);
+					} catch {
+						this.warnWorkerHeld();
+					}
 				}
-			}
-		}, active);
+			},
+			active,
+		);
 		return attempts;
 	}
 
 	startConfiguredWorker() {
-		if (!this.workerStopped || process.env.NRJ8N_F05_AUTO_DISPATCH !== 'true' ||
-			!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres') return;
+		if (
+			!this.workerStopped ||
+			process.env.NRJ8N_F05_AUTO_DISPATCH !== 'true' ||
+			!this.dataSource.isInitialized ||
+			this.dataSource.options.type !== 'postgres'
+		)
+			return;
 		this.workerStopped = false;
 		this.scheduleWorker(1000);
 	}
@@ -277,7 +289,9 @@ export class Nrj8nGitOpsVersioningController {
 
 	private scheduleWorker(delay: number) {
 		if (this.workerStopped) return;
-		this.workerTimer = setTimeout(() => { void this.tickWorker(); }, delay);
+		this.workerTimer = setTimeout(() => {
+			void this.tickWorker();
+		}, delay);
 		this.workerTimer.unref();
 	}
 
@@ -285,7 +299,9 @@ export class Nrj8nGitOpsVersioningController {
 		const now = Date.now();
 		if (now - this.lastWorkerWarning >= 60000) {
 			this.lastWorkerWarning = now;
-			this.logger.warn('NRJ8N GitOps promotion worker held; inspect canonical intent and authority.');
+			this.logger.warn(
+				'NRJ8N GitOps promotion worker held; inspect canonical intent and authority.',
+			);
 		}
 	}
 

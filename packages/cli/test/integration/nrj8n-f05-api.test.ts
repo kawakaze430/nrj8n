@@ -331,24 +331,33 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 		const next = await agent
 			.post(path + '/revisions')
 			.set('Idempotency-Key', 'next-version')
-			.send({ ...input, parentDigest: v.revisionDigest, semver: '1.0.1', workflowDefinition: { ...definition, name: 'next private definition' } });
+			.send({
+				...input,
+				parentDigest: v.revisionDigest,
+				semver: '1.0.1',
+				workflowDefinition: { ...definition, name: 'next private definition' },
+			});
 		expect(next.status, diagnostic(next.body)).toBe(200);
-		const second = next.body.data.result as {revisionId:string;revisionDigest:string};
+		const second = next.body.data.result as { revisionId: string; revisionDigest: string };
 		expectedActiveDigest = v.revisionDigest;
-		const nextStage = await agent.post(path + '/revisions/' + second.revisionId + '/promotions')
-			.set('Idempotency-Key','next-stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest});
+		const nextStage = await agent
+			.post(path + '/revisions/' + second.revisionId + '/promotions')
+			.set('Idempotency-Key', 'next-stage')
+			.send({ action: 'promote', targetEnvironment: 'staging', expectedActiveDigest });
 		expect(nextStage.status, diagnostic(nextStage.body)).toBe(200);
 		const secondPromotion = String(nextStage.body.data.result.promotionId);
 		const scheduler = Container.get(Nrj8nGitOpsVersioningController);
 		expect(await scheduler.runConfiguredWorkers()).toBe(0);
 		expect(deployments).toBe(1);
 		process.env.NRJ8N_F05_AUTO_DISPATCH = 'true';
-		automatedWorkers = [{tenantId:project.id,actorId:stranger.id}];
+		automatedWorkers = [{ tenantId: project.id, actorId: stranger.id }];
 		process.env.NRJ8N_F05_AUTHORITY = config();
-		const leader = vi.spyOn(Container.get(InstanceSettings),'isLeader','get').mockReturnValue(true);
+		const leader = vi
+			.spyOn(Container.get(InstanceSettings), 'isLeader', 'get')
+			.mockReturnValue(true);
 		await expect(scheduler.runConfiguredWorkers()).rejects.toThrow('authority is not configured');
 		expect(deployments).toBe(1);
-		automatedWorkers = [{tenantId:project.id,actorId:member.id}];
+		automatedWorkers = [{ tenantId: project.id, actorId: member.id }];
 		process.env.NRJ8N_F05_AUTHORITY = config();
 		leader.mockReturnValue(false);
 		expect(await scheduler.runConfiguredWorkers()).toBe(0);
@@ -356,9 +365,10 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 		leader.mockReturnValue(true);
 		expect(await scheduler.runConfiguredWorkers()).toBe(1);
 		expect(deployments).toBe(2);
-		expect((await agent.get(path + '/promotions/' + secondPromotion)).body.data.status).toBe('applied');
+		expect((await agent.get(path + '/promotions/' + secondPromotion)).body.data.status).toBe(
+			'applied',
+		);
 		await scheduler.runConfiguredWorkers();
 		expect(deployments).toBe(2);
-
 	}, 60000);
 });
