@@ -154,3 +154,16 @@ declare module 'http' {
 		req?: ClientRequest;
 	}
 }
+
+export {
+	canonicalLocale,
+	resolveTextDirection,
+	validIcuKey,
+	parseIcuMessage,
+	messageSignature,
+	renderIcuMessage,
+	validateCompiledLocale,
+	renderCompiledLocale,
+	type IcuNode,
+	type CompiledLocale,
+} from './nrj8n-icu';
