@@ -50,7 +50,7 @@ export class Tier1ConnectorService{
 		if(!await this.authority.authorize(p,s,action))throw deny();
 	}
 	private async now(db:SqlQueryExecutor){
-		const r=(await db.query<{now_ms:string}>(`SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms`)).rows[0];const now=Number(r?.now_ms);if(!Number.isSafeInteger(now)||now<=0)throw Error('Database clock unavailable.');return now;
+		const r=(await db.query<{now_ms:string}>('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms')).rows[0];const now=Number(r?.now_ms);if(!Number.isSafeInteger(now)||now<=0)throw Error('Database clock unavailable.');return now;
 	}
 	private async current(db:SqlQueryExecutor,p:P,s:Scope,lock=false){
 		const heads=qualifyNrj8nTable(db,'nrj8n_tier1_connector_health_f49'),contracts=qualifyNrj8nTable(db,'nrj8n_f49_contracts');

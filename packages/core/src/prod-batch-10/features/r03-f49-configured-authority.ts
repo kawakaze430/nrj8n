@@ -32,16 +32,16 @@ export class ConfiguredConnectorAuthority implements ConnectorAuthority{
 		}
 		for(const c of this.config.cohorts){unique(c.entries.map(e=>e.connectorId));unique(c.entries.map(e=>e.connectionRef));}
 	}
-	authorize(p:P,s:Scope,action:ConnectorAction):Promise<boolean>{
-		return Promise.resolve(this.config.grants.some(g=>g.tenantId===p.tenantId&&g.actorId===p.actorId&&g.workspaceId===s.workspaceId&&g.connectionRef===s.connectionRef&&g.actions.includes(action)));
+	async authorize(p:P,s:Scope,action:ConnectorAction):Promise<boolean>{
+		return await Promise.resolve(this.config.grants.some(g=>g.tenantId===p.tenantId&&g.actorId===p.actorId&&g.workspaceId===s.workspaceId&&g.connectionRef===s.connectionRef&&g.actions.includes(action)));
 	}
-	resolveContract(p:P,s:Scope,id:Tier1Id,profileRef:string):Promise<ConnectorContract|null>{
-		return Promise.resolve(this.config.profiles.find(x=>x.profileRef===profileRef&&x.contract.tenantId===p.tenantId&&x.contract.workspaceId===s.workspaceId&&x.contract.connectionRef===s.connectionRef&&x.contract.connectorId===id)?.contract??null);
+	async resolveContract(p:P,s:Scope,id:Tier1Id,profileRef:string):Promise<ConnectorContract|null>{
+		return await Promise.resolve(this.config.profiles.find(x=>x.profileRef===profileRef&&x.contract.tenantId===p.tenantId&&x.contract.workspaceId===s.workspaceId&&x.contract.connectionRef===s.connectionRef&&x.contract.connectorId===id)?.contract??null);
 	}
-	resolveSigner(p:P,c:ConnectorContract,keyId:string):Promise<KeyObject|null>{
-		if(p.tenantId!==c.tenantId)return Promise.resolve(null);
+	async resolveSigner(p:P,c:ConnectorContract,keyId:string):Promise<KeyObject|null>{
+		if(p.tenantId!==c.tenantId)return await Promise.resolve(null);
 		const k=this.config.keys.find(x=>x.tenantId===c.tenantId&&x.workspaceId===c.workspaceId&&x.keyScope===c.keyScope&&x.keyId===keyId);
-		return Promise.resolve(k&&k.state==='active'&&k.expiresAtMs>Date.now()?this.keys.get(connectorDigest([k.tenantId,k.workspaceId,k.keyScope,k.keyId]))??null:null);
+		return await Promise.resolve(k&&k.state==='active'&&k.expiresAtMs>Date.now()?this.keys.get(connectorDigest([k.tenantId,k.workspaceId,k.keyScope,k.keyId]))??null:null);
 	}
 	async authorizeCredential(p:P,c:ConnectorContract,action:'observe'|'read'|'reserve'){
 		if(p.tenantId!==c.tenantId)return false;
@@ -49,7 +49,7 @@ export class ConfiguredConnectorAuthority implements ConnectorAuthority{
 		if(!this.config.profiles.some(p=>connectorDigest(p.contract)===connectorDigest(c)))return false;
 		return await this.credentialAllowed(p,c,action);
 	}
-	resolveNightlyCohort(p:P,workspaceId:string){
-		return Promise.resolve(this.config.cohorts.find(c=>c.tenantId===p.tenantId&&c.workspaceId===workspaceId)?.entries??null);
+	async resolveNightlyCohort(p:P,workspaceId:string){
+		return await Promise.resolve(this.config.cohorts.find(c=>c.tenantId===p.tenantId&&c.workspaceId===workspaceId)?.entries??null);
 	}
 }
