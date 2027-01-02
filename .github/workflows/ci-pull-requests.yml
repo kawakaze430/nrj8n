@@ -59,8 +59,8 @@ jobs:
       - name: Overlay exact same-repository F03 peer (runner only)
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 587e8c07045b0f718b60959bf2e62cad54f87f52
-          git cat-file -e '587e8c07045b0f718b60959bf2e62cad54f87f52^{commit}'
+          git fetch --no-tags --depth=1 origin b90d4a4025521849f39d6f106f61c502942ded93
+          git cat-file -e 'b90d4a4025521849f39d6f106f61c502942ded93^{commit}'
           node scripts/nrj8n-f54-f03-combined.mjs
       - name: Build combined locked workspace
         uses: ./.github/actions/setup-nodejs

@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-const peer='587e8c07045b0f718b60959bf2e62cad54f87f52';
+const peer='b90d4a4025521849f39d6f106f61c502942ded93';
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:10*1024*1024});
 git('cat-file','-e',peer+'^{commit}');
 const paths=[
