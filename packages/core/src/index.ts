@@ -53,3 +53,20 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	DlqTriageError,
+	DlqTriageService,
+	CreateDlqBucketSchema,
+	DlqReplayPreviewSchema,
+	UpdateDlqBucketSchema,
+	captureDlqFailureTransaction,
+	previewDlqReplay,
+	queueDlqReplayTransaction,
+	changeDlqBucketTransaction,
+	dispatchDlqReplay,
+	type DlqTriagePayload,
+	type DlqAuthorizer,
+	type DlqReplayAdapter,
+} from './prod-batch-12/features/r03-f57-dlq-triage';
+export { PostgresBatch12FeatureRepository } from './prod-batch-12/db/batch12-postgres-repository';

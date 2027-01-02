@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
 	type FeatureStateRow,
 	OptimisticLockError,
+	qualifyNrj8nTable,
 	type SqlQueryExecutor,
 } from '../../prod-batch-1/db/postgres-repository';
 import { sha256Canonical } from '../../prod-batch-1/shared/resilience-and-crypto';
@@ -61,7 +62,7 @@ function mapRawRow<TPayload>(row: RawFeatureDbRow): FeatureStateRow<TPayload> {
 }
 
 export class PostgresBatch12FeatureRepository<TPayload> {
-	private readonly tableName: Batch12TableName;
+	private readonly tableName: string;
 
 	constructor(
 		private readonly db: SqlQueryExecutor,
@@ -70,7 +71,7 @@ export class PostgresBatch12FeatureRepository<TPayload> {
 		if (!ALLOWED_BATCH12_TABLES.has(tableName)) {
 			throw new Error(`Invalid Batch 12 table name: ${tableName}`);
 		}
-		this.tableName = tableName;
+		this.tableName = qualifyNrj8nTable(db, tableName);
 	}
 
 	async findByIdempotencyKey(
