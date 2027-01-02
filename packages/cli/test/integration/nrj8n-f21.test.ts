@@ -71,16 +71,16 @@ describe('F21 real PostgreSQL policy, actual bounded cache and benchmarks', () =
 			},
 		};
 		const authority: EdgeCacheAuthority = {
-			authorize: (p, w, r, a) =>
-				Promise.resolve(
+			authorize: async (p, w, r, a) =>
+				await Promise.resolve(
 					p.tenantId === tenantId &&
 						w === 'workspace' &&
 						r === 'route' &&
 						!revoked &&
 						(p.actorId === 'owner' || (p.actorId === 'reader' && a === 'read')),
 				),
-			resolve: (p, w, r, ref) =>
-				Promise.resolve<VerifiedEdgeRequest>({
+			resolve: async (p, w, r, ref) =>
+				await Promise.resolve<VerifiedEdgeRequest>({
 					tenantId: wrongScope ? other.tenantId : p.tenantId,
 					actorId: p.actorId,
 					workspaceId: w,
@@ -278,9 +278,9 @@ describe('F21 native Redis wire integration', () => {
 					useRemote: true,
 				};
 				let origins = 0;
-				const loader = () => {
+				const loader = async () => {
 					origins++;
-					return Promise.resolve({ value: 'isolated-test-result' });
+					return await Promise.resolve({ value: 'isolated-test-result' });
 				};
 				expect(
 					(await new EdgeCacheRuntime(secret, backend).read(key, loader, options)).source,
