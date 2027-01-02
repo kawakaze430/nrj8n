@@ -75,7 +75,8 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 								? p.actorId === 'worker'
 								: p.actorId === 'owner'),
 					),
-				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				authorizeWorker: async (p) =>
+					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
 				prepare: async (p, i) =>
 					await Promise.resolve<VerifiedMailProfile>({
 						...i,
@@ -98,7 +99,9 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 							: null,
 					),
 				inboundWebhookKey: async (p) =>
-					await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker' ? inboundKey : null),
+					await Promise.resolve(
+						p.tenantId === tenantId && p.actorId === 'worker' ? inboundKey : null,
+					),
 				authorizeInbound: async (p, event, profile) =>
 					await Promise.resolve(
 						p.tenantId === tenantId &&
@@ -140,7 +143,9 @@ describe('F26 real PostgreSQL durable branded mail and inbound evidence', () => 
 					return { receipt, signature };
 				},
 				resolveSigner: async (p, k) =>
-					await Promise.resolve(p.tenantId === tenantId && k === 'fixture-r25' ? signer.publicKey : null),
+					await Promise.resolve(
+						p.tenantId === tenantId && k === 'fixture-r25' ? signer.publicKey : null,
+					),
 			};
 			const service = new BrandedEmailService(db, coordinator, authority);
 			const input = {
