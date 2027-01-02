@@ -1,3 +1,4 @@
+import { Logger } from '@n8n/backend-common';
 import { DatabaseConfig } from '@n8n/config';
 import {
 	DataSource,
@@ -7,7 +8,7 @@ import {
 	type AuthenticatedRequest,
 	type EntityManager,
 } from '@n8n/db';
-import { Get, Post, Param, ProjectScope, RootLevelController } from '@n8n/decorators';
+import { Get, Post, Param, ProjectScope, RootLevelController, OnShutdown } from '@n8n/decorators';
 import {
 	BadRequestError,
 	ConflictError,
@@ -22,6 +23,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
 	ConfiguredF05NativeAuthority,
+	InstanceSettings,
 	NativeF05BridgeService,
 	F05BridgeReadSchema,
 	F05BridgeStatusSchema,
@@ -61,10 +63,15 @@ function bridgeToken(req: Request) {
 }
 @RootLevelController('/api/v2/nrj8n/gitops-workflow-versioning')
 export class Nrj8nGitOpsVersioningController {
+	private workerTimer: ReturnType<typeof setTimeout> | undefined;
+	private workerStopped = true;
+	private lastWorkerWarning = 0;
 	constructor(
 		private readonly dataSource: DataSource,
 		private readonly databaseConfig: DatabaseConfig,
 		private readonly sharedWorkflowRepository: SharedWorkflowRepository,
+		private readonly instanceSettings: InstanceSettings,
+		private readonly logger: Logger,
 	) {}
 	private async actualAcl(
 		p: GitOpsPrincipal,
@@ -100,12 +107,13 @@ export class Nrj8nGitOpsVersioningController {
 		}
 	}
 	private async service(
-		res: Response,
+		res: Response | undefined,
 		work: (
 			svc: NativeF05BridgeService,
 			authority: ConfiguredF05NativeAuthority,
 			db: ReturnType<typeof createNrj8nQueryExecutor>,
 		) => Promise<unknown>,
+		active: () => boolean = () => true,
 	) {
 		if (!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres')
 			throw new ServiceUnavailableError('Native GitOps revision evidence requires PostgreSQL.');
@@ -116,13 +124,13 @@ export class Nrj8nGitOpsVersioningController {
 				process.env.NRJ8N_F05_AUTHORITY ?? '',
 				(name) => process.env[name],
 				async (p, s, a, e) =>
-					await this.actualAcl(
+					active() && (await this.actualAcl(
 						p,
 						s,
 						a,
 						e,
 						txRunner?.isTransactionActive ? txRunner.manager : undefined,
-					),
+					)),
 			);
 		} catch {
 			throw new ServiceUnavailableError('Native GitOps revision authority is not configured.');
@@ -143,7 +151,7 @@ export class Nrj8nGitOpsVersioningController {
 			this.databaseConfig.tablePrefix,
 		);
 		try {
-			res.setHeader('Cache-Control', 'no-store');
+			res?.setHeader('Cache-Control', 'no-store');
 			return await work(
 				new NativeF05BridgeService(
 					db,
@@ -225,6 +233,72 @@ export class Nrj8nGitOpsVersioningController {
 		// normal host {data: ...} wrapper. The controller owns the response.
 		res.status(200).json(result);
 	}
+	private workerActive() {
+		return this.instanceSettings.isLeader && process.env.NRJ8N_F05_AUTO_DISPATCH === 'true';
+	}
+
+	/** Internal leader entrypoint; deliberately not a route. Uses precisely the
+	 * same canonical worker, current native ACL, signed policy and CAS receipt. */
+	async runConfiguredWorkers(continueRun: () => boolean = () => true) {
+		const active = () => this.workerActive() && continueRun();
+		if (!active()) return 0;
+		let attempts = 0;
+		await this.service(undefined, async (svc, authority, db) => {
+			for (const p of authority.configuredWorkers()) {
+				if (!active()) break;
+				try {
+					if (!(await authority.canDispatchTenant(p))) continue;
+					const rate = await new PostgresTenantRateLimiter(db, { capacity: 60, refillPerSecond: 1 })
+						.consume(p.tenantId, 'f05:worker:' + p.actorId);
+					if (!rate.allowed || !active()) continue;
+					attempts += 1;
+					await svc.dispatch(p);
+				} catch {
+					this.warnWorkerHeld();
+				}
+			}
+		}, active);
+		return attempts;
+	}
+
+	startConfiguredWorker() {
+		if (!this.workerStopped || process.env.NRJ8N_F05_AUTO_DISPATCH !== 'true' ||
+			!this.dataSource.isInitialized || this.dataSource.options.type !== 'postgres') return;
+		this.workerStopped = false;
+		this.scheduleWorker(1000);
+	}
+
+	@OnShutdown()
+	stopConfiguredWorker() {
+		this.workerStopped = true;
+		if (this.workerTimer !== undefined) clearTimeout(this.workerTimer);
+		this.workerTimer = undefined;
+	}
+
+	private scheduleWorker(delay: number) {
+		if (this.workerStopped) return;
+		this.workerTimer = setTimeout(() => { void this.tickWorker(); }, delay);
+		this.workerTimer.unref();
+	}
+
+	private warnWorkerHeld() {
+		const now = Date.now();
+		if (now - this.lastWorkerWarning >= 60000) {
+			this.lastWorkerWarning = now;
+			this.logger.warn('NRJ8N GitOps promotion worker held; inspect canonical intent and authority.');
+		}
+	}
+
+	private async tickWorker() {
+		try {
+			await this.runConfiguredWorkers(() => !this.workerStopped);
+		} catch {
+			this.warnWorkerHeld();
+		} finally {
+			this.scheduleWorker(5000);
+		}
+	}
+
 	@Post('/workers/:projectId/dispatch')
 	@ProjectScope('project:update')
 	async dispatch(

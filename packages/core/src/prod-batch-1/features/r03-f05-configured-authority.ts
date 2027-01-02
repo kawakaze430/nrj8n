@@ -87,6 +87,7 @@ const Config = z
 		policy: Transport,
 		deploy: Transport,
 		shadowEvidence: Transport.optional(),
+		automatedWorkers: z.array(F05BridgePrincipalSchema).max(200).default([]),
 		bindings: z.array(Binding).max(200),
 	})
 	.strict();
@@ -262,6 +263,26 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority {
 			)
 		)
 			throw unavailable();
+		this.validateAutomatedWorkers();
+	}
+	private validateAutomatedWorkers() {
+		const workers = this.config.automatedWorkers;
+		if (new Set(workers.map((worker) => worker.tenantId)).size !== workers.length) throw unavailable();
+		for (const worker of workers) {
+			const bindings = this.config.bindings.filter((b) => b.tenantId === worker.tenantId);
+			if (bindings.length === 0) throw unavailable();
+			for (const binding of bindings) {
+				const grant = binding.grants.find((g) => g.actorId === worker.actorId);
+				const required = new Set(binding.grants
+					.filter((g) => g.actions.includes('promote') || g.actions.includes('rollback'))
+					.flatMap((g) => g.environments));
+				if (!grant || !grant.actions.includes('read') || !grant.actions.includes('deploy') ||
+					grant.environments.length === 0 || [...required].some((e) => !grant.environments.includes(e))) throw unavailable();
+			}
+		}
+	}
+	configuredWorkers(): GitOpsPrincipal[] {
+		return this.config.automatedWorkers.map((worker) => ({ tenantId: worker.tenantId, actorId: worker.actorId }));
 	}
 	private binding(p: GitOpsPrincipal, s: F05BridgeScope) {
 		return this.config.bindings.find(

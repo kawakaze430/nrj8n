@@ -1,9 +1,10 @@
 import { createTeamProject, createWorkflow, testDb } from '@n8n/backend-test-utils';
 import { DataSource } from '@n8n/db';
 import { Container } from '@n8n/di';
-import { ErrorReporter, publicKeyId, GITOPS_GENESIS } from 'n8n-core';
+import { ErrorReporter, publicKeyId, GITOPS_GENESIS, InstanceSettings } from 'n8n-core';
 import { generateKeyPairSync, createHash, sign, verify } from 'node:crypto';
 import { vi } from 'vitest';
+import { Nrj8nGitOpsVersioningController } from '@/controllers/nrj8n-gitops-versioning.controller';
 import { createMember, createOwner } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
 const server = setupTestServer({
@@ -13,6 +14,7 @@ const server = setupTestServer({
 });
 const envs = [
 		'NRJ8N_F05_AUTHORITY',
+		'NRJ8N_F05_AUTO_DISPATCH',
 		'F05_TEST_REVISION_KEY',
 		'F05_TEST_BRIDGE_KEY',
 		'F05_TEST_ENCRYPTION_KEY',
@@ -118,6 +120,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 		process.env.F05_TEST_BRIDGE_TOKEN = 'bridge-test-token-'.repeat(3);
 		process.env.F05_TEST_POLICY_TOKEN = 'policy-fixture-token';
 		const actions = ['create', 'read', 'export', 'import', 'promote', 'rollback', 'review'];
+		let automatedWorkers: Array<{ tenantId: string; actorId: string }> = [];
 		const config = () =>
 			JSON.stringify({
 				revisionPrivateKeyEnv: 'F05_TEST_REVISION_KEY',
@@ -134,6 +137,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 					tokenEnv: 'F05_TEST_POLICY_TOKEN',
 					keys: [publicRecord(deploy.publicKey)],
 				},
+				automatedWorkers,
 				bindings: [
 					{
 						tenantId: project.id,
@@ -147,6 +151,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 			});
 		process.env.NRJ8N_F05_AUTHORITY = config();
 		let deployments = 0;
+		let expectedActiveDigest: string | null = null;
 		vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
 			const u = new URL(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
 			expect(['https://policy.example.test', 'https://deploy.example.test']).toContain(u.origin);
@@ -181,7 +186,7 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 				expect(u.origin).toBe('https://deploy.example.test');
 				expect(req.request.environment).toBe('staging');
 				expect(req.request.action).toBe('promote');
-				expect(req.request.expectedActiveDigest).toBeNull();
+				expect(req.request.expectedActiveDigest).toBe(expectedActiveDigest);
 				deployments++;
 				result = {
 					operationId: req.request.operationId,
@@ -322,5 +327,38 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire', 
 					.send({ revisionDigest: v.revisionDigest, expectedActiveDigest: null })
 			).status,
 		).toBe(400);
+		// Opt-in leader scheduling uses the same signed native provider flow.
+		const next = await agent
+			.post(path + '/revisions')
+			.set('Idempotency-Key', 'next-version')
+			.send({ ...input, parentDigest: v.revisionDigest, semver: '1.0.1', workflowDefinition: { ...definition, name: 'next private definition' } });
+		expect(next.status, diagnostic(next.body)).toBe(200);
+		const second = next.body.data.result as {revisionId:string;revisionDigest:string};
+		expectedActiveDigest = v.revisionDigest;
+		const nextStage = await agent.post(path + '/revisions/' + second.revisionId + '/promotions')
+			.set('Idempotency-Key','next-stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest});
+		expect(nextStage.status, diagnostic(nextStage.body)).toBe(200);
+		const secondPromotion = String(nextStage.body.data.result.promotionId);
+		const scheduler = Container.get(Nrj8nGitOpsVersioningController);
+		expect(await scheduler.runConfiguredWorkers()).toBe(0);
+		expect(deployments).toBe(1);
+		process.env.NRJ8N_F05_AUTO_DISPATCH = 'true';
+		automatedWorkers = [{tenantId:project.id,actorId:stranger.id}];
+		process.env.NRJ8N_F05_AUTHORITY = config();
+		const leader = vi.spyOn(Container.get(InstanceSettings),'isLeader','get').mockReturnValue(true);
+		await expect(scheduler.runConfiguredWorkers()).rejects.toThrow('authority is not configured');
+		expect(deployments).toBe(1);
+		automatedWorkers = [{tenantId:project.id,actorId:member.id}];
+		process.env.NRJ8N_F05_AUTHORITY = config();
+		leader.mockReturnValue(false);
+		expect(await scheduler.runConfiguredWorkers()).toBe(0);
+		expect(deployments).toBe(1);
+		leader.mockReturnValue(true);
+		expect(await scheduler.runConfiguredWorkers()).toBe(1);
+		expect(deployments).toBe(2);
+		expect((await agent.get(path + '/promotions/' + secondPromotion)).body.data.status).toBe('applied');
+		await scheduler.runConfiguredWorkers();
+		expect(deployments).toBe(2);
+
 	}, 60000);
 });
