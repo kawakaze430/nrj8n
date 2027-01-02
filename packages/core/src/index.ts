@@ -67,4 +67,9 @@ export {
 	type QueueScaleReceipt,
 } from './prod-batch-2/features/r03-f06-queue-mode';
 
-export { KubernetesQueueAutoscaler, parseNativeQueueScalingConfig, reservedQueueOwner, type NativeQueueScalingBinding } from './prod-batch-2/features/r03-f06-kubernetes';
+export {
+	KubernetesQueueAutoscaler,
+	parseNativeQueueScalingConfig,
+	reservedQueueOwner,
+	type NativeQueueScalingBinding,
+} from './prod-batch-2/features/r03-f06-kubernetes';

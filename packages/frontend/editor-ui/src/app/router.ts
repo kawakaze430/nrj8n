@@ -1090,8 +1090,7 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/queue-autoscaling',
 		name: 'Nrj8nQueueAutoscaling',
-		component: async () =>
-			await import('@/features/prod-control-plane/Nrj8nQueueAutoscaling.vue'),
+		component: async () => await import('@/features/prod-control-plane/Nrj8nQueueAutoscaling.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'Dedicated queue autoscaling',

@@ -451,12 +451,17 @@ export class ScalingService {
 		if (targetName.startsWith(DEFAULT_QUEUE_NAME + '-') && process.env.NRJ8N_F06_KUBERNETES) {
 			let owner: string | undefined;
 			try {
-				owner = reservedQueueOwner(process.env.NRJ8N_F06_KUBERNETES, targetName.slice(DEFAULT_QUEUE_NAME.length + 1));
+				owner = reservedQueueOwner(
+					process.env.NRJ8N_F06_KUBERNETES,
+					targetName.slice(DEFAULT_QUEUE_NAME.length + 1),
+				);
 			} catch {
 				throw new OperationalError('Invalid dedicated queue configuration.');
 			}
 			if (owner !== undefined && owner !== jobData.projectId)
-				throw new OperationalError('Dedicated worker queue does not belong to this execution project.');
+				throw new OperationalError(
+					'Dedicated worker queue does not belong to this execution project.',
+				);
 		}
 		const targetQueue = queueName ? await this.getOrCreateQueue(queueName) : this.defaultQueue;
 

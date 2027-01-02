@@ -289,7 +289,9 @@ export class Server extends AbstractServer {
 			const { ScalingService } = await import('@/scaling/scaling.service.js');
 			await Container.get(ScalingService).setupQueue();
 			if (process.env.NRJ8N_F06_AUTO_TICK === 'true') {
-				const { Nrj8nQueueAutoscalingHost } = await import('@/scaling/nrj8n-queue-autoscaling-host.js');
+				const { Nrj8nQueueAutoscalingHost } = await import(
+					'@/scaling/nrj8n-queue-autoscaling-host.js'
+				);
 				Container.get(Nrj8nQueueAutoscalingHost).start();
 			}
 		}
