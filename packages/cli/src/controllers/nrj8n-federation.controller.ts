@@ -89,10 +89,23 @@ export class Nrj8nFederationController {
 		} catch {
 			throw new ServiceUnavailableError('Native federation authority not configured.');
 		}
-		const runner = this.dataSource.createQueryRunner();
+		// Do not hold a pool connection while a service starts a separate
+		// mutation transaction or checks native permissions. Concurrent
+		// requests (and single-connection deployments) must not starve it.
+		const db = createNrj8nQueryExecutor(
+			{
+				query: async (sql, params, useStructuredResult) => {
+					const runner = this.dataSource.createQueryRunner();
+					try {
+						return await runner.query(sql, params, useStructuredResult);
+					} finally {
+						await runner.release();
+					}
+				},
+			},
+			this.databaseConfig.tablePrefix,
+		);
 		try {
-			await runner.connect();
-			const db = createNrj8nQueryExecutor(runner, this.databaseConfig.tablePrefix);
 			const limit = await new PostgresTenantRateLimiter(db, {
 				capacity: 60,
 				refillPerSecond: 1,
@@ -124,8 +137,6 @@ export class Nrj8nFederationController {
 			if (error instanceof z.ZodError)
 				throw new BadRequestError('Invalid federation request schema.');
 			throw error;
-		} finally {
-			await runner.release();
 		}
 	}
 	@Get('/:projectId/:ownerTenantId/:listingId')
@@ -157,7 +168,7 @@ export class Nrj8nFederationController {
 		@Param('ownerTenantId') ownerTenantId: string,
 		@Param('listingId') listingId: string,
 	): Promise<unknown> {
-		const parsed = Body.safeParse(req.body as unknown);
+		const parsed = Body.safeParse(req.body);
 		if (!parsed.success) throw new BadRequestError('Invalid federation request schema.');
 		const i = parsed.data,
 			p = { tenantId: projectId, actorId: req.user.id },
