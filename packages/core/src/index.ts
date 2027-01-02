@@ -39,3 +39,7 @@ export {
 	type Nrj8nJson,
 } from './prod-batch-1/db/nrj8n-mutation';
 export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
+
+export { GeoReplicationService, GeoReplicationError, CreateGeoReplicationSchema, UpdateGeoReplicationSchema, SignedRegionalVersionSchema, type RegionalAuthority, type RegionalAction, type SignedRegionalVersion } from './prod-batch-8/features/r03-f36-geo-replication';
+export { ConfiguredRegionalAuthority } from './prod-batch-8/features/r03-f36-configured-authority';
+export { REGION_CODES, RegionalProtocolError, geoDigest, validateRegionalTopology, signRegionalHealth, verifyRegionalHealth, signRegionalFence, verifyHomeFence, signRegionalVersion, verifyRegionalVersion, chooseReadRegion, mergeRegionalFrontier, type RegionCode, type RegionalTopology, type RegionalHealth, type RegionalFence, type RegionalVersion } from './prod-batch-8/features/r03-f36-regional-protocol';
