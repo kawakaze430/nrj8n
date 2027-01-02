@@ -1178,6 +1178,15 @@ export const routes: RouteRecordRaw[] = [
 		},
 	},
 	{
+		path: '/prod-control-plane/agent-handoffs',
+		name: 'Nrj8nAgentHandoffs',
+		component: async () => await import('@/features/prod-control-plane/Nrj8nAgentHandoffInbox.vue'),
+		meta: {
+			middleware: ['authenticated'],
+			title: 'Verified agent handoffs',
+		},
+	},
+	{
 		path: '/prod-control-plane/batch-11',
 		name: 'ProdBatch11ControlPlane',
 		component: async () =>

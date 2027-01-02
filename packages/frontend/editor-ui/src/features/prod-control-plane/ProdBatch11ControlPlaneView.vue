@@ -280,6 +280,7 @@ onBeforeUnmount(() => {
 				</p>
 			</div>
 			<div class="header-actions">
+				<RouterLink :to="{ name: 'Nrj8nAgentHandoffs' }">Verified agent handoffs</RouterLink>
 				<button
 					type="button"
 					class="btn btn-secondary"
