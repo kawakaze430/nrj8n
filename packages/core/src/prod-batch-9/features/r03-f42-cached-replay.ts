@@ -108,6 +108,9 @@ export class CachedReplayCursor {
 		this.frames = frames.map((f) => JSON.parse(canonicalNrj8nJson(f)) as ReplayFrame);
 		this.next = fromStep;
 	}
+	hasPatch() {
+		return this.patch !== null;
+	}
 	initialPatch() {
 		return this.patch ? jsonCopy(this.patch.state) : null;
 	}
@@ -132,6 +135,11 @@ export class CachedReplayCursor {
 			this.rejected++;
 			throw e;
 		}
+	}
+	/** Redacted verified timeline for native debugger surfaces. Decrypted prompt,
+	 * response and patch state stay in the scoped replay runner. */
+	timeline() {
+		return this.frames.map(({stepIndex,nodeId,kind,providerId})=>({stepIndex,nodeId,kind,providerId}));
 	}
 	inspect(index: number) {
 		if (!Number.isInteger(index) || index < 0 || index >= this.frames.length)

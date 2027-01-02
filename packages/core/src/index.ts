@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -43,6 +44,8 @@ export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 export {
 	LlmReplayService,
 	LlmReplayError,
+	CreateLlmReplaySchema,
+	UpdateLlmReplaySchema,
 	type ReplayAuthority,
 	type ReplayTrace,
 } from './prod-batch-9/features/r03-f42-llm-replay';
@@ -52,3 +55,5 @@ export {
 	openReplayValue,
 	type ReplayFrame,
 } from './prod-batch-9/features/r03-f42-cached-replay';
+
+export { ConfiguredReplayAuthority } from './prod-batch-9/features/r03-f42-configured-authority';

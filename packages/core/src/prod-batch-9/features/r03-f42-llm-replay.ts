@@ -43,7 +43,7 @@ const Frame = z
 		response: Json,
 	})
 	.strict();
-const Trace = z
+export const ReplayTraceSchema = z
 	.object({
 		tenantId: Ref,
 		executionId: Ref,
@@ -64,7 +64,7 @@ export const UpdateLlmReplaySchema = z
 	.strict();
 export type CreateLlmReplayInput = z.input<typeof CreateLlmReplaySchema>;
 export type UpdateLlmReplayInput = z.infer<typeof UpdateLlmReplaySchema>;
-export type ReplayTrace = z.infer<typeof Trace>;
+export type ReplayTrace = z.infer<typeof ReplayTraceSchema>;
 type Principal = { tenantId: string; actorId: string };
 type Key = { keyId: string; key: Buffer };
 type SnapshotRow = Record<string, unknown> & {
@@ -154,7 +154,7 @@ export class LlmReplayService {
 	async create(p: Principal, key: string, raw: unknown) {
 		const input = CreateLlmReplaySchema.parse(raw);
 		await this.authorize(p, input.executionId, 'capture');
-		const trace = Trace.parse(await this.authority.readTrace(p, input.executionId));
+		const trace = ReplayTraceSchema.parse(await this.authority.readTrace(p, input.executionId));
 		if (
 			trace.tenantId !== p.tenantId ||
 			trace.executionId !== input.executionId ||
@@ -302,6 +302,21 @@ export class LlmReplayService {
 				return { id, version, fromStep: input.replayFromStep, patchDigest };
 			},
 		);
+	}
+	async timeline(p: Principal, id: string, version?: number) {
+		const meta = await this.getById(p,id);
+		const revision = version ?? meta.version;
+		const cursor = await this.open(p,id,revision);
+		return {id,version:revision,executionId:meta.executionId,workflowRevision:meta.workflowRevision,journalDigest:meta.journalDigest,fromStep:cursor.metrics().fromStep,patched:cursor.hasPatch(),frames:cursor.timeline()};
+	}
+	/** Replay the immutable original request sequence only. A patched branch
+	 * requires downstream requests from the deterministic execution adapter. */
+	async verifyRecorded(p:Principal,id:string,version:number){
+		const cursor=await this.open(p,id,version);
+		if(cursor.hasPatch())throw fail('REPLAY_PATCH_REQUIRES_RUNNER','Patched state requires a deterministic execution adapter; original requests cannot prove patched execution.');
+		const before=performance.now();
+		for(const entry of cursor.timeline().slice(cursor.metrics().fromStep))cursor.consume(cursor.inspect(entry.stepIndex));
+		return {id,version,...cursor.metrics(),replayMs:performance.now()-before,liveCalls:0};
 	}
 	/** Host runner routes ALL LLM/tool nodes through the returned cache-only
 	 * cursor. Authorize each open; do not expose raw frames in logs or metadata. */
