@@ -140,7 +140,11 @@ export function validateConsensusContract(
 		['boolean', []],
 		['null', []],
 	]);
-	if (Object.keys(s).some((k) => !['type', 'enum', ...(options.get(s.type as ContractKind) ?? [])].includes(k)))
+	if (
+		Object.keys(s).some(
+			(k) => !['type', 'enum', ...(options.get(s.type as ContractKind) ?? [])].includes(k),
+		)
+	)
 		throw new TypeError('Unsupported JSON schema keyword.');
 	if (s.enum !== undefined) {
 		if (!Array.isArray(s.enum) || s.enum.length < 1 || s.enum.length > 128)
@@ -178,8 +182,7 @@ function matches(s: ConsensusContract, v: Json): boolean {
 				!!s.properties &&
 				(s.required ?? []).every((k) => Object.hasOwn(v, k)) &&
 				Object.entries(v).every(
-					([k, x]) =>
-						Object.hasOwn(s.properties ?? {}, k) && matches((s.properties ?? {})[k], x),
+					([k, x]) => Object.hasOwn(s.properties ?? {}, k) && matches((s.properties ?? {})[k], x),
 				)
 			);
 		case 'array':
