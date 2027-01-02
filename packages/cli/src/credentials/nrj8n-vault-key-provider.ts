@@ -10,18 +10,32 @@ const Keyring = z
 	.object({
 		version: z.literal(1),
 		requestKeyEnv: KeyName,
-		tenants: z.array(z.object({
-			tenantId: Tenant,
-			activeKeyId: KeyId,
-			keys: z.array(z.object({ id: KeyId, env: KeyName }).strict()).min(1).max(32),
-			providers: z.array(Provider).min(1).max(100),
-		}).strict()).min(1).max(1000),
+		tenants: z
+			.array(
+				z
+					.object({
+						tenantId: Tenant,
+						activeKeyId: KeyId,
+						keys: z
+							.array(z.object({ id: KeyId, env: KeyName }).strict())
+							.min(1)
+							.max(32),
+						providers: z.array(Provider).min(1).max(100),
+					})
+					.strict(),
+			)
+			.min(1)
+			.max(1000),
 	})
 	.strict();
 type TenantKeyring = z.infer<typeof Keyring>['tenants'][number];
 
 function unavailable() {
-	return new CredentialVaultError(503, 'VAULT_KEY_UNAVAILABLE', 'Credential vault key provider unavailable.');
+	return new CredentialVaultError(
+		503,
+		'VAULT_KEY_UNAVAILABLE',
+		'Credential vault key provider unavailable.',
+	);
 }
 
 /** Operator-managed, versioned key references. Do not expose the ring or key material
@@ -32,7 +46,10 @@ export class ConfiguredNrj8nVaultKeys implements VaultKeyProvider {
 	private readonly tenants = new Map<string, TenantKeyring>();
 	private readonly requestKeyEnv: string;
 
-	constructor(raw: string, private readonly loadSecret: (name: string) => string | undefined) {
+	constructor(
+		raw: string,
+		private readonly loadSecret: (name: string) => string | undefined,
+	) {
 		if (!raw || Buffer.byteLength(raw, 'utf8') > 65536) throw unavailable();
 		let config: z.infer<typeof Keyring>;
 		try {
@@ -43,10 +60,13 @@ export class ConfiguredNrj8nVaultKeys implements VaultKeyProvider {
 		this.requestKeyEnv = config.requestKeyEnv;
 		const envNames = new Set([config.requestKeyEnv]);
 		for (const tenant of config.tenants) {
-			if (this.tenants.has(tenant.tenantId) ||
-				new Set(tenant.keys.map(key => key.id)).size !== tenant.keys.length ||
+			if (
+				this.tenants.has(tenant.tenantId) ||
+				new Set(tenant.keys.map((key) => key.id)).size !== tenant.keys.length ||
 				new Set(tenant.providers).size !== tenant.providers.length ||
-				!tenant.keys.some(key => key.id === tenant.activeKeyId)) throw unavailable();
+				!tenant.keys.some((key) => key.id === tenant.activeKeyId)
+			)
+				throw unavailable();
 			for (const key of tenant.keys) {
 				if (envNames.has(key.env)) throw unavailable();
 				envNames.add(key.env);
@@ -67,7 +87,7 @@ export class ConfiguredNrj8nVaultKeys implements VaultKeyProvider {
 		const raw = this.loadSecret(env);
 		if (!raw || !/^[a-f0-9]{64}$/.test(raw)) throw unavailable();
 		const bytes = Buffer.from(raw, 'hex');
-		if (bytes.every(byte => byte === 0)) throw unavailable();
+		if (bytes.every((byte) => byte === 0)) throw unavailable();
 		return bytes;
 	}
 
@@ -76,7 +96,7 @@ export class ConfiguredNrj8nVaultKeys implements VaultKeyProvider {
 	}
 
 	private keyFor(tenantId: string, id: string): VaultKey | null {
-		const key = this.tenants.get(tenantId)?.keys.find(candidate => candidate.id === id);
+		const key = this.tenants.get(tenantId)?.keys.find((candidate) => candidate.id === id);
 		if (!key) return null;
 		const material = this.secret(key.env);
 		// A configuration mistake must not reuse the idempotency HMAC key as a KEK.

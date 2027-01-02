@@ -65,3 +65,5 @@ export {
 	type VaultAuthorizer,
 	type VaultKey,
 } from './prod-batch-2/features/r03-f07-credential-vault';
+
+export { NativeOAuthRefreshBroker } from './prod-batch-2/features/r03-f07-native-oauth-broker';

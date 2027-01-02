@@ -1090,8 +1090,7 @@ export const routes: RouteRecordRaw[] = [
 	{
 		path: '/prod-control-plane/credential-vault',
 		name: 'Nrj8nCredentialVault',
-		component: async () =>
-			await import('@/features/prod-control-plane/Nrj8nCredentialVault.vue'),
+		component: async () => await import('@/features/prod-control-plane/Nrj8nCredentialVault.vue'),
 		meta: {
 			middleware: ['authenticated'],
 			title: 'Project credential vault',

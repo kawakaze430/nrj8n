@@ -102,15 +102,20 @@ function assertVaultRow(row: VaultRow) {
 		!Number.isSafeInteger(row.version) ||
 		row.version < 1 ||
 		row.payload_json.revision !== row.version ||
-		row.audit_checksum !== checksum({
-			tenantId: row.tenant_id,
-			id: row.id,
-			payload: row.payload_json,
-			status: row.status,
-			version: row.version,
-		})
+		row.audit_checksum !==
+			checksum({
+				tenantId: row.tenant_id,
+				id: row.id,
+				payload: row.payload_json,
+				status: row.status,
+				version: row.version,
+			})
 	) {
-		throw new CredentialVaultError(503, 'VAULT_STATE_INVALID', 'Credential state integrity check failed.');
+		throw new CredentialVaultError(
+			503,
+			'VAULT_STATE_INVALID',
+			'Credential state integrity check failed.',
+		);
 	}
 }
 
@@ -168,7 +173,11 @@ export class CredentialVaultService {
 		id: string | null,
 		action: VaultAction,
 	) {
-		if (!p.tenantId || !p.actorId || !Object.is(await this.authorize(p, provider, id, action), true))
+		if (
+			!p.tenantId ||
+			!p.actorId ||
+			!Object.is(await this.authorize(p, provider, id, action), true)
+		)
 			throw new CredentialVaultError(403, 'VAULT_ACCESS_DENIED', 'Credential access denied.');
 	}
 
@@ -259,7 +268,9 @@ export class CredentialVaultService {
 				allowed: await this.authorize(p, row.payload_json.provider, row.id, 'read'),
 			})),
 		);
-		return permitted.filter((item) => Object.is(item.allowed, true)).map((item) => metadata(item.row));
+		return permitted
+			.filter((item) => Object.is(item.allowed, true))
+			.map((item) => metadata(item.row));
 	}
 
 	async update(p: Principal, id: string, idempotencyKey: string, raw: unknown) {

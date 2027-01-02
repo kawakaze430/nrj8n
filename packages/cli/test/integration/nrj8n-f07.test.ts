@@ -5,6 +5,7 @@ import { Container } from '@n8n/di';
 import {
 	createNrj8nQueryExecutor,
 	CredentialVaultService,
+	NativeOAuthRefreshBroker,
 	Nrj8nMutationCoordinator,
 	type VaultAuthorizer,
 	type VaultKeyProvider,
@@ -163,13 +164,64 @@ describe('F07 encrypted credential lifecycle and tenant isolation', () => {
 				service.update(owner, id, 'resurrect', { ...rotation, version: 3 }),
 			).rejects.toMatchObject({ code: 'VAULT_REVOKED' });
 			const victim = await service.create(owner, 'tamper-fixture', input);
-			await db.query(`UPDATE ${table} SET version=version+1,payload_json=jsonb_set(payload_json,'{revision}','2'::jsonb) WHERE tenant_id=$1 AND id=$2`, [tenantId, victim.result.id]);
-			await expect(service.getById(owner, victim.result.id)).rejects.toMatchObject({ code: 'VAULT_STATE_INVALID' });
-			await expect(service.resolveSecretForWorker(worker, victim.result.id)).rejects.toMatchObject({ code: 'VAULT_STATE_INVALID' });
+			await db.query(
+				`UPDATE ${table} SET version=version+1,payload_json=jsonb_set(payload_json,'{revision}','2'::jsonb) WHERE tenant_id=$1 AND id=$2`,
+				[tenantId, victim.result.id],
+			);
+			await expect(service.getById(owner, victim.result.id)).rejects.toMatchObject({
+				code: 'VAULT_STATE_INVALID',
+			});
+			await expect(service.resolveSecretForWorker(worker, victim.result.id)).rejects.toMatchObject({
+				code: 'VAULT_STATE_INVALID',
+			});
 
 			await expect(
 				db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`, [tenantId, id]),
 			).rejects.toThrow('Credential revocation history cannot be deleted');
 		}
+	});
+
+	it('deduplicates, isolates credential targets and freezes unknown external outcomes', async () => {
+		const source = Container.get(DataSource);
+		if (source.options.type !== 'postgres') {
+			expect(['sqlite','sqlite-pooled']).toContain(source.options.type);
+			expect(() => new Nrj8nMutationCoordinator({ databaseType: source.options.type, createRunner: () => source.createQueryRunner() })).toThrow('require PostgreSQL');
+			return;
+		}
+		const prefix = Container.get(DatabaseConfig).tablePrefix;
+		const p = { tenantId: randomUUID(), actorId: 'owner' };
+		const db = createNrj8nQueryExecutor({ async query(sql, params, structured) {
+			const runner = source.createQueryRunner();
+			try { return await runner.query(sql, params, structured); } finally { await runner.release(); }
+		} }, prefix);
+		const coordinator = new Nrj8nMutationCoordinator({ databaseType: source.options.type, createRunner: () => source.createQueryRunner(), tablePrefix: prefix });
+		let permitted = true;
+		let attempts = 0;
+		const broker = new NativeOAuthRefreshBroker(db, coordinator,
+			async (actor) => permitted && actor.tenantId === p.tenantId && actor.actorId === p.actorId,
+			async () => { attempts++; throw new Error('reply lost after token server accepted refresh'); },
+		);
+		const credentialId = 'native-oauth-' + randomUUID();
+		const job = await broker.enqueue(p, credentialId, 'job');
+		expect((await broker.enqueue(p, credentialId, 'job')).deduplicated).toBe(true);
+		await expect(broker.enqueue(p, 'another', 'job')).rejects.toMatchObject({code:'IDEMPOTENCY_PAYLOAD_CONFLICT'});
+		await expect(broker.get({...p, tenantId:randomUUID()}, credentialId, job.result.id)).rejects.toMatchObject({code:'OAUTH_ACCESS_DENIED'});
+		await Promise.all(Array.from({length: 8}, async () => await broker.dispatch(p, credentialId, job.result.id)));
+		expect(attempts).toBe(1);
+		expect(await broker.get(p, credentialId, job.result.id)).toMatchObject({status:'unknown',version:3});
+		await expect(broker.enqueue(p, credentialId, 'second')).rejects.toMatchObject({code:'OAUTH_TARGET_BUSY'});
+		await broker.dispatch(p, credentialId, job.result.id);
+		expect(attempts).toBe(1);
+		const newCredential = 'different-' + randomUUID();
+		const next = await broker.enqueue(p, newCredential, 'new');
+		permitted = false;
+		expect(await broker.dispatch(p, newCredential, next.result.id)).toMatchObject({status:'denied',version:2});
+		expect(attempts).toBe(1);
+		permitted = true;
+		const table = '"' + (prefix + 'nrj8n_f07_oauth_jobs').replace(/"/g, '""') + '"';
+		await expect(db.query(`DELETE FROM ${table} WHERE id=$1`,[job.result.id])).rejects.toThrow('OAuth job evidence cannot be deleted');
+		const tampered = await broker.enqueue(p, 'tampered-' + randomUUID(), 'tamper');
+		await db.query(`UPDATE ${table} SET status='denied',version=version+1 WHERE id=$1`,[tampered.result.id]);
+		await expect(broker.get(p,tampered.result.credentialId,tampered.result.id)).rejects.toMatchObject({code:'OAUTH_JOB_INTEGRITY'});
 	});
 });
