@@ -34,6 +34,7 @@ export { SPOOFABLE_IDENTITY_HEADERS } from './security/nrj8n-auth-guard';
 
 export {
 	Nrj8nMutationCoordinator,
+	canonicalNrj8nJson,
 	Nrj8nIdempotencyConflict,
 	PostgresNrj8nOutbox,
 	type Nrj8nJson,
@@ -57,6 +58,8 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 export {
 	ImporterTemplateService,
 	ImporterTemplateError,
+	CreateImporterTemplateSchema,
+	UpdateImporterTemplateSchema,
 	type ImporterAuthority,
 } from './prod-batch-4/features/r03-f19-importer-templates';
 export {

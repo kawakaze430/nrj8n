@@ -248,6 +248,7 @@ export function buildDisabledWorkflow(
 			name: n.id,
 			type: n.targetType ?? '',
 			typeVersion: versions[n.targetType ?? ''],
+			disabled:n.needsConfiguration,
 			position: [240 * (i % 8), 160 * Math.floor(i / 8)],
 			parameters: {},
 		})),
