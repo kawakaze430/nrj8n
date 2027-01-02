@@ -24,7 +24,7 @@ export class Nrj8nShadowReplayController{
 			return await userHasScopes(req.user,[scope],false,{workflowId});
 		});}catch{throw new ServiceUnavailableError('Native shadow capture and sandbox authority are not configured.');}
 		const source=this.dataSource,db=createNrj8nQueryExecutor({
-			async query(sql,params,useStructuredResult){const runner=source.createQueryRunner();try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}}
+			async query(sql, params){const runner=source.createQueryRunner();try{return await runner.query(sql, params, true);}finally{await runner.release();}}
 		},this.databaseConfig.tablePrefix);
 		try{
 			const rate=await new PostgresTenantRateLimiter(db,{capacity:90,refillPerSecond:1.5}).consume(projectId,'f46:'+req.user.id);if(!rate.allowed){res.setHeader('Retry-After',String(rate.retryAfterSeconds));throw new TooManyRequestsError('Shadow replay API rate exceeded.');}
