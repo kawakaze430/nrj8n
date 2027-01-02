@@ -72,7 +72,13 @@ test('bounds decoded execution graph, rejects cycles and prototype keys before w
 	const controller = new AbortController();
 	controller.abort();
 	await assert.rejects(
-		runDeclarativePreview({input,operations,memoryLimitMb:64,timeoutMs:1000,signal:controller.signal}),
+		runDeclarativePreview({
+			input,
+			operations,
+			memoryLimitMb: 64,
+			timeoutMs: 1000,
+			signal: controller.signal,
+		}),
 		/aborted/,
 	);
 });

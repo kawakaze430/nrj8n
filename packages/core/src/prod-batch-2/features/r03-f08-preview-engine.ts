@@ -22,7 +22,8 @@ export function canonicalReplayJson(value: unknown): string {
 		return text;
 	};
 	const visit = (item: unknown, depth: number): string => {
-		if (++nodes > 16384 || depth > 64) throw new RangeError('Replay JSON exceeds structural limits.');
+		if (++nodes > 16384 || depth > 64)
+			throw new RangeError('Replay JSON exceeds structural limits.');
 		if (item === null || typeof item === 'boolean' || typeof item === 'string')
 			return account(JSON.stringify(item));
 		if (typeof item === 'number' && Number.isFinite(item)) return account(JSON.stringify(item));
@@ -45,11 +46,17 @@ export function canonicalReplayJson(value: unknown): string {
 			const record = item as Record<string, unknown>;
 			const keys = Object.keys(record).sort();
 			account('{}');
-			return '{' + keys.map((key, index) => {
-				if (forbidden.has(key)) throw new Error('Unsafe replay data key.');
-				if (index) account(',');
-				return account(JSON.stringify(key) + ':') + visit(record[key], depth + 1);
-			}).join(',') + '}';
+			return (
+				'{' +
+				keys
+					.map((key, index) => {
+						if (forbidden.has(key)) throw new Error('Unsafe replay data key.');
+						if (index) account(',');
+						return account(JSON.stringify(key) + ':') + visit(record[key], depth + 1);
+					})
+					.join(',') +
+				'}'
+			);
 		} finally {
 			active.delete(item);
 		}

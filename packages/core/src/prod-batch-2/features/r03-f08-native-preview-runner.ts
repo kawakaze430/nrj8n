@@ -8,8 +8,14 @@ import type { ReplayPreviewRunner } from './r03-f08-replay-debugger';
  * This is not a sandbox for arbitrary user-supplied executable code. */
 export const runNativeReplayPreview: ReplayPreviewRunner = async (request) => {
 	const { input, operations, memoryLimitMb, timeoutMs, signal } = request;
-	if (!Number.isSafeInteger(memoryLimitMb) || memoryLimitMb < 32 || memoryLimitMb > 256 ||
-		!Number.isSafeInteger(timeoutMs) || timeoutMs < 50 || timeoutMs > 5000)
+	if (
+		!Number.isSafeInteger(memoryLimitMb) ||
+		memoryLimitMb < 32 ||
+		memoryLimitMb > 256 ||
+		!Number.isSafeInteger(timeoutMs) ||
+		timeoutMs < 50 ||
+		timeoutMs > 5000
+	)
 		throw new RangeError('Invalid preview worker limits.');
 	const serialized = canonicalReplayJson(input);
 	if (Buffer.byteLength(serialized, 'utf8') > 64 * 1024)
@@ -31,8 +37,14 @@ export const runNativeReplayPreview: ReplayPreviewRunner = async (request) => {
 	try {
 		return await new Promise<unknown>((resolve, reject) => {
 			worker.once('message', (message: unknown) => {
-				if (message && typeof message === 'object' && 'ok' in message && message.ok === true &&
-					'result' in message) resolve(message.result);
+				if (
+					message &&
+					typeof message === 'object' &&
+					'ok' in message &&
+					message.ok === true &&
+					'result' in message
+				)
+					resolve(message.result);
 				else reject(new Error('Preview failed.'));
 			});
 			worker.once('error', () => reject(new Error('Preview worker failed.')));

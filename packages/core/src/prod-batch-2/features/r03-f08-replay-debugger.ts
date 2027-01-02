@@ -101,13 +101,19 @@ export class ReplayDebuggerError extends Error {
 }
 type Job = FeatureStateRow<ReplayDebuggerPayload>;
 export function assertReplayJobIntegrity(row: Job) {
-	if (row.auditChecksum !== sha256Canonical(row.payload) ||
+	if (
+		row.auditChecksum !== sha256Canonical(row.payload) ||
 		row.status !== row.payload.deadLetterState ||
 		!Number.isInteger(row.payload.replayAttempts) ||
 		row.payload.replayAttempts < 0 ||
 		row.payload.replayAttempts > row.payload.maxReplayAttempts ||
-		(row.status === 'preview_queued' && row.payload.planVersion !== row.version))
-		throw new ReplayDebuggerError(409, 'REPLAY_INTEGRITY_FAILED', 'Replay evidence is inconsistent.');
+		(row.status === 'preview_queued' && row.payload.planVersion !== row.version)
+	)
+		throw new ReplayDebuggerError(
+			409,
+			'REPLAY_INTEGRITY_FAILED',
+			'Replay evidence is inconsistent.',
+		);
 }
 export async function listOwnReplayJobs(
 	db: SqlQueryExecutor,
@@ -116,17 +122,23 @@ export async function listOwnReplayJobs(
 	offset: number,
 ) {
 	requirePrincipal(principal);
-	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-		!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+	if (
+		!Number.isSafeInteger(limit) ||
+		limit < 1 ||
+		limit > 100 ||
+		!Number.isSafeInteger(offset) ||
+		offset < 0 ||
+		offset > 1000000
+	)
 		throw new ReplayDebuggerError(400, 'INVALID_PAGE', 'Invalid replay page.');
-	const ids = await db.query<{id: string}>(
+	const ids = await db.query<{ id: string }>(
 		`SELECT id FROM ${qualifyNrj8nTable(db, 'nrj8n_core_f08_state_f08')}
 		WHERE tenant_id=$1 AND payload_json->>'createdBy'=$2 ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`,
 		[principal.tenantId, principal.actorId, limit, offset],
 	);
 	const repo = repoFor(db);
 	const result: Job[] = [];
-	for (const {id} of ids.rows) {
+	for (const { id } of ids.rows) {
 		const row = await repo.findById(principal.tenantId, id);
 		if (row && row.payload.createdBy === principal.actorId) {
 			assertReplayJobIntegrity(row);
@@ -253,7 +265,11 @@ export async function captureReplayJobTransaction(
 			const repo = repoFor(db),
 				prior = await repo.findByIdempotencyKey(principal.tenantId, key);
 			if (!(await authorize(principal, sourceFor(input), 'capture')))
-				throw new ReplayDebuggerError(403, 'REPLAY_SOURCE_FORBIDDEN', 'Failed execution not authorized.');
+				throw new ReplayDebuggerError(
+					403,
+					'REPLAY_SOURCE_FORBIDDEN',
+					'Failed execution not authorized.',
+				);
 			const replay = (record: Job) => {
 				assertReplayJobIntegrity(record);
 				if (
@@ -428,11 +444,19 @@ async function finishPreview(
 				throw new ReplayDebuggerError(409, 'REPLAY_STATE_CONFLICT', 'Preview is stale.');
 			const source = sourceFor(row.payload);
 			if (!(await authorize(worker, source, 'run')))
-				throw new ReplayDebuggerError(403, 'REPLAY_WORKER_FORBIDDEN', 'Preview worker no longer authorized.');
-			const requester = {tenantId: row.tenantId, actorId: row.payload.createdBy};
+				throw new ReplayDebuggerError(
+					403,
+					'REPLAY_WORKER_FORBIDDEN',
+					'Preview worker no longer authorized.',
+				);
+			const requester = { tenantId: row.tenantId, actorId: row.payload.createdBy };
 			const stillAuthorized = await authorize(requester, source, 'preview');
 			if (!stillAuthorized && attempted)
-				throw new ReplayDebuggerError(403, 'REPLAY_SOURCE_FORBIDDEN', 'Preview requester no longer authorized.');
+				throw new ReplayDebuggerError(
+					403,
+					'REPLAY_SOURCE_FORBIDDEN',
+					'Preview requester no longer authorized.',
+				);
 			const outbox = new PostgresNrj8nOutbox(db);
 			if (!attempted) {
 				if (!(await outbox.retry(worker.tenantId, lease.id, lease.leaseId, 5)))
