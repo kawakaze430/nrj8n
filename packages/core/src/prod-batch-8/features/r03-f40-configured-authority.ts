@@ -60,7 +60,7 @@ export class ConfiguredPlatformAuthority implements PlatformAuthority{
 		if(signal.aborted)throw new PeerUnavailable('Native provider deadline expired.');
 		// No token, URL, response body or provider internal details are emitted on errors.
 		let response:Response;
-		try{response=await this.transport(url,{method:'POST',headers:{'Authorization':'Bearer '+bearer,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload),redirect:'error',cache:'no-store',signal});}
+		try{response=await this.transport(url,{method:'POST',headers:{'Cache-Control':'no-store','Authorization':'Bearer '+bearer,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload),redirect:'error',signal});}
 		catch{throw new PeerUnavailable('Native platform provider unavailable.');}
 		if(response.status===401||response.status===403){await response.body?.cancel();throw new PeerDenied('Native provider authorization denied.');}
 		if(!response.ok||!response.headers.get('content-type')?.toLowerCase().startsWith('application/json')||!response.body){await response.body?.cancel();throw new PeerUnavailable('Native provider returned no valid evidence.');}
