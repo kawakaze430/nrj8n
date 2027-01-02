@@ -113,7 +113,7 @@ const required = [
 	'sbom/spdx.json',
 	'LICENSES.txt',
 ];
-function validateReleaseIdentity(m:SovereignManifest){
+function validateReleaseIdentity(m: SovereignManifest) {
 	if (
 		m.version !== 1 ||
 		![m.releaseName, m.namespace, m.chartVersion, m.gitRevision, m.registry].every(
@@ -132,7 +132,7 @@ function validateReleaseIdentity(m:SovereignManifest){
 	)
 		throw Error('Invalid sovereign release identity.');
 }
-function validateImageInventory(m:SovereignManifest){
+function validateImageInventory(m: SovereignManifest) {
 	if (
 		!Array.isArray(m.images) ||
 		m.images.length !== 2 ||
@@ -153,7 +153,7 @@ function validateImageInventory(m:SovereignManifest){
 		m.registry,
 	);
 }
-function validateFileInventory(m:SovereignManifest){
+function validateFileInventory(m: SovereignManifest) {
 	if (
 		new Set(m.images.map((i) => i.digest)).size !== m.images.length ||
 		!Array.isArray(m.files) ||
@@ -297,7 +297,12 @@ function list(v: unknown): unknown[] {
 function imageRef(m: SovereignManifest, role: ImageRole) {
 	return m.images.find((i) => i.role === role)?.reference;
 }
-function validateComposeRuntime(s:Record<string,unknown>,m:SovereignManifest,role:ImageRole,networkName:string){
+function validateComposeRuntime(
+	s: Record<string, unknown>,
+	m: SovereignManifest,
+	role: ImageRole,
+	networkName: string,
+) {
 	if (
 		s.image !== imageRef(m, role) ||
 		s.pull_policy !== 'never' ||
@@ -323,7 +328,7 @@ function validateComposeRuntime(s:Record<string,unknown>,m:SovereignManifest,rol
 	)
 		throw Error('Compose isolation or rootless hardening missing.');
 }
-function validateComposeMountsAndPorts(s:Record<string,unknown>,role:ImageRole){
+function validateComposeMountsAndPorts(s: Record<string, unknown>, role: ImageRole) {
 	for (const v of list(s.volumes ?? [])) {
 		const mount = asMap(v);
 		if (
@@ -354,8 +359,8 @@ export function validateRenderedCompose(raw: unknown, m: SovereignManifest) {
 		throw Error('Compose must use exactly two services and isolated internal network.');
 	for (const role of ['n8n', 'postgres'] as const) {
 		const s = asMap(services[role]);
-		validateComposeRuntime(s,m,role,networkName);
-		validateComposeMountsAndPorts(s,role);
+		validateComposeRuntime(s, m, role, networkName);
+		validateComposeMountsAndPorts(s, role);
 	}
 }
 function safeNetworkPeer(raw: unknown) {
@@ -378,7 +383,7 @@ function safeNetworkPeer(raw: unknown) {
 		if (Object.keys(psel).length < 1) throw Error('Unbounded pod selector.');
 	}
 }
-function validateKubernetesContainer(c0:unknown,m:SovereignManifest,roles:Set<string>){
+function validateKubernetesContainer(c0: unknown, m: SovereignManifest, roles: Set<string>) {
 	const c = asMap(c0),
 		security = asMap(c.securityContext),
 		role = c.name as ImageRole;
@@ -401,7 +406,11 @@ function validateKubernetesContainer(c0:unknown,m:SovereignManifest,roles:Set<st
 		throw Error('Container hardening missing.');
 	roles.add(role);
 }
-function validateKubernetesWorkload(spec:Record<string,unknown>,m:SovereignManifest,roles:Set<string>){
+function validateKubernetesWorkload(
+	spec: Record<string, unknown>,
+	m: SovereignManifest,
+	roles: Set<string>,
+) {
 	const template = asMap(spec.template),
 		pod = asMap(template.spec),
 		labels = asMap(asMap(template.metadata).labels);
@@ -420,10 +429,10 @@ function validateKubernetesWorkload(spec:Record<string,unknown>,m:SovereignManif
 		if (asMap(v).hostPath !== undefined) throw Error('Host path denied.');
 	const containers = list(pod.containers);
 	if (containers.length !== 1) throw Error('Unexpected sidecar.');
-	for (const c0 of containers) validateKubernetesContainer(c0,m,roles);
+	for (const c0 of containers) validateKubernetesContainer(c0, m, roles);
 }
-function validateKubernetesNetwork(spec:Record<string,unknown>,m:SovereignManifest){
-	let deny=false;
+function validateKubernetesNetwork(spec: Record<string, unknown>, m: SovereignManifest) {
+	let deny = false;
 	const types = list(spec.policyTypes);
 	if (
 		types.includes('Ingress') &&
@@ -432,10 +441,7 @@ function validateKubernetesNetwork(spec:Record<string,unknown>,m:SovereignManife
 		list(spec.egress ?? []).length === 0
 	) {
 		const labels = asMap(asMap(spec.podSelector).matchLabels);
-		if (
-			Object.keys(labels).length === 1 &&
-			labels['app.kubernetes.io/instance'] === m.releaseName
-		)
+		if (Object.keys(labels).length === 1 && labels['app.kubernetes.io/instance'] === m.releaseName)
 			deny = true;
 	}
 	for (const [rules, peer] of [
@@ -472,7 +478,7 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 		switch (d.kind) {
 			case 'Deployment':
 			case 'StatefulSet': {
-				validateKubernetesWorkload(spec,m,roles);
+				validateKubernetesWorkload(spec, m, roles);
 				break;
 			}
 			case 'Service':
@@ -485,7 +491,7 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 					throw Error('External Service exposure denied.');
 				break;
 			case 'NetworkPolicy': {
-				if(validateKubernetesNetwork(spec,m))deny=true;
+				if (validateKubernetesNetwork(spec, m)) deny = true;
 				break;
 			}
 			case 'PersistentVolumeClaim':
@@ -499,7 +505,7 @@ export function validateRenderedKubernetes(raw: unknown, m: SovereignManifest) {
 	if (!roles.has('n8n') || !roles.has('postgres') || !deny)
 		throw Error('Missing workloads or default deny policy.');
 }
-function validateSovereignSbom(raw:unknown,m:SovereignManifest){
+function validateSovereignSbom(raw: unknown, m: SovereignManifest) {
 	const sbom = asMap(raw);
 	if (
 		typeof sbom.spdxVersion !== 'string' ||
@@ -595,7 +601,7 @@ export async function verifySovereignBundle(
 		throw Error('Unreferenced OCI blob.');
 	validateRenderedCompose(await readJson('rendered/compose.json'), m);
 	validateRenderedKubernetes(await readJson('rendered/kubernetes.json'), m);
-	validateSovereignSbom(await readJson('sbom/spdx.json'),m);
+	validateSovereignSbom(await readJson('sbom/spdx.json'), m);
 	return {
 		manifestDigest: sovereignDigest(m),
 		files: m.files.length,
