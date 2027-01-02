@@ -387,6 +387,9 @@ export const setupTestServer = ({
 						await import('@/controllers/nrj8n-tier1-connector.controller.js');
 						break;
 
+					case 'nrj8n-durable-dag':
+						await import('@/controllers/nrj8n-durable-dag.controller.js');
+						break;
 					case 'role':
 						await import('@/controllers/role.controller.js');
 						break;
