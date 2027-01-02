@@ -180,7 +180,7 @@ export class ClientOAuth2 {
 
 		if (response.status >= 400) {
 			const body = this.parseResponseBody<OAuth2AccessTokenErrorResponse>(response);
-			const authErr = getAuthError(body,response.status);
+			const authErr = getAuthError(body, response.status);
 
 			if (authErr) throw authErr;
 			else throw new ResponseError(response.status, response.data);
@@ -190,9 +190,17 @@ export class ClientOAuth2 {
 			throw new ResponseError(response.status, response.data);
 		}
 
-		const tokenData=this.parseResponseBody<ClientOAuth2TokenData>(response);
-		if(this.options.requireAccessToken && (typeof tokenData?.access_token!=='string'||!tokenData.access_token.trim()))
-			throw new ResponseError(response.status,undefined,'EEMPTYTOKEN','OAuth token endpoint did not return an access token.');
+		const tokenData = this.parseResponseBody<ClientOAuth2TokenData>(response);
+		if (
+			this.options.requireAccessToken &&
+			(typeof tokenData?.access_token !== 'string' || !tokenData.access_token.trim())
+		)
+			throw new ResponseError(
+				response.status,
+				undefined,
+				'EEMPTYTOKEN',
+				'OAuth token endpoint did not return an access token.',
+			);
 		return tokenData;
 	}
 

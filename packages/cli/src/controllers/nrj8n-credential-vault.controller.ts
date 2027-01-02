@@ -102,7 +102,12 @@ export class Nrj8nCredentialVaultController {
 		private readonly oauthBroker: Nrj8nOAuthBrokerHost,
 	) {}
 
-	private async projectAccess(p: VaultPrincipal, action: VaultAction,manager:EntityManager=this.source.manager,sessionGeneration?:number): Promise<boolean> {
+	private async projectAccess(
+		p: VaultPrincipal,
+		action: VaultAction,
+		manager: EntityManager = this.source.manager,
+		sessionGeneration?: number,
+	): Promise<boolean> {
 		// This management route never resolves decrypted bytes for a workflow or API caller.
 		if (action === 'use') return false;
 		const actor = await manager.findOne(Person, {
@@ -112,7 +117,7 @@ export class Nrj8nCredentialVaultController {
 		if (
 			!actor ||
 			actor.isPending ||
-			(sessionGeneration!==undefined&&actor.sessionGeneration!==sessionGeneration) ||
+			(sessionGeneration !== undefined && actor.sessionGeneration !== sessionGeneration) ||
 			!(await manager.existsBy(ProjectRelation, {
 				projectId: p.tenantId,
 				userId: p.actorId,
@@ -191,7 +196,14 @@ export class Nrj8nCredentialVaultController {
 			throw new ServiceUnavailableError('Credential vault requires PostgreSQL.');
 		if (!(await this.projects.existsBy({ id: projectId })))
 			throw new NotFoundError('Project not found.');
-		if (!(await this.projectAccess(p,action,this.source.manager,(req.user as Person).sessionGeneration)))
+		if (
+			!(await this.projectAccess(
+				p,
+				action,
+				this.source.manager,
+				(req.user as Person).sessionGeneration,
+			))
+		)
 			throw new ForbiddenError('Project credential management denied.');
 		res.setHeader('Cache-Control', 'no-store');
 		try {
@@ -223,10 +235,13 @@ export class Nrj8nCredentialVaultController {
 				res.setHeader('Retry-After', String(rate.retryAfterSeconds));
 				throw new TooManyRequestsError('Credential vault request rate exceeded.');
 			}
-			let transactionRunner:ReturnType<DataSource['createQueryRunner']>|undefined;
+			let transactionRunner: ReturnType<DataSource['createQueryRunner']> | undefined;
 			const coordinator = new Nrj8nMutationCoordinator({
 				databaseType: source.options.type,
-				createRunner: () => {transactionRunner=source.createQueryRunner();return transactionRunner;},
+				createRunner: () => {
+					transactionRunner = source.createQueryRunner();
+					return transactionRunner;
+				},
 				tablePrefix: this.config.tablePrefix,
 			});
 			const requestKey = keys.requestKey();
@@ -242,11 +257,32 @@ export class Nrj8nCredentialVaultController {
 						(requestedAction === 'revoke' ||
 							requestedAction === 'read' ||
 							keys.allowsProvider(projectId, provider)) &&
-						(await this.projectAccess(principal,requestedAction,transactionRunner?.isTransactionActive?transactionRunner.manager:source.manager,(req.user as Person).sessionGeneration)),
+						(await this.projectAccess(
+							principal,
+							requestedAction,
+							transactionRunner?.isTransactionActive ? transactionRunner.manager : source.manager,
+							(req.user as Person).sessionGeneration,
+						)),
 					keys,
 					requestKey,
 				);
-				try{return await work(service,p);}finally{service.dispose();}
+				let streamOwnsService = false;
+				try {
+					const result = await work(service, p);
+					if (result instanceof Readable) {
+						const dispose = () => {
+							res.off('close', dispose);
+							service.dispose();
+						};
+						result.once('end', dispose);
+						result.once('close', dispose);
+						res.once('close', dispose);
+						streamOwnsService = true;
+					}
+					return result;
+				} finally {
+					if (!streamOwnsService) service.dispose();
+				}
 			} finally {
 				requestKey.fill(0);
 			}
@@ -372,16 +408,34 @@ export class Nrj8nCredentialVaultController {
 		});
 	}
 
-	private async oauthRequest(req: AuthenticatedRequest, res: Response, projectId: string, credentialId: string) {
-		if (!/^[A-Za-z0-9_-]{1,128}$/.test(credentialId)) throw new BadRequestError('Invalid native credential ID.');
+	private async oauthRequest(
+		req: AuthenticatedRequest,
+		res: Response,
+		projectId: string,
+		credentialId: string,
+	) {
+		if (!/^[A-Za-z0-9_-]{1,128}$/.test(credentialId))
+			throw new BadRequestError('Invalid native credential ID.');
 		for (const [header, value] of Object.entries(req.headers)) {
-			if (value !== undefined && SPOOFABLE_IDENTITY_HEADERS.some(name => name === header.toLowerCase())) {
+			if (
+				value !== undefined &&
+				SPOOFABLE_IDENTITY_HEADERS.some((name) => name === header.toLowerCase())
+			) {
 				throw new ForbiddenError('Spoofed identity headers forbidden.');
 			}
 		}
-		if (!(await this.projects.existsBy({ id: projectId }))) throw new NotFoundError('Project not found.');
+		if (!(await this.projects.existsBy({ id: projectId })))
+			throw new NotFoundError('Project not found.');
 		const p = { tenantId: projectId, actorId: req.user.id };
-		if (!(await this.projectAccess(p,'rotate',this.source.manager,(req.user as Person).sessionGeneration))) throw new ForbiddenError('Project credential management denied.');
+		if (
+			!(await this.projectAccess(
+				p,
+				'rotate',
+				this.source.manager,
+				(req.user as Person).sessionGeneration,
+			))
+		)
+			throw new ForbiddenError('Project credential management denied.');
 		const { broker, rate } = this.oauthBroker.context();
 		const admission = await rate.consume(projectId, 'f07:oauth');
 		if (!admission.allowed) {
@@ -394,8 +448,19 @@ export class Nrj8nCredentialVaultController {
 
 	@Post('/:projectId/oauth/:credentialId/refresh')
 	@ProjectScope('credential:update')
-	async enqueueOAuth(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('credentialId') credentialId: string): Promise<unknown> {
-		if (!z.object({ schemaVersion: z.literal(1) }).strict().safeParse(req.body).success) throw new BadRequestError('Invalid versioned refresh request.');
+	async enqueueOAuth(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('credentialId') credentialId: string,
+	): Promise<unknown> {
+		if (
+			!z
+				.object({ schemaVersion: z.literal(1) })
+				.strict()
+				.safeParse(req.body).success
+		)
+			throw new BadRequestError('Invalid versioned refresh request.');
 		const key = this.key(req);
 		try {
 			const { broker, p } = await this.oauthRequest(req, res, projectId, credentialId);
@@ -409,7 +474,13 @@ export class Nrj8nCredentialVaultController {
 
 	@Get('/:projectId/oauth/:credentialId/jobs/:id')
 	@ProjectScope('credential:update')
-	async readOAuth(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('credentialId') credentialId: string, @Param('id') id: string): Promise<unknown> {
+	async readOAuth(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('credentialId') credentialId: string,
+		@Param('id') id: string,
+	): Promise<unknown> {
 		validateId(id);
 		try {
 			const { broker, p } = await this.oauthRequest(req, res, projectId, credentialId);
@@ -423,14 +494,23 @@ export class Nrj8nCredentialVaultController {
 
 	@Get('/:projectId/oauth/:credentialId/jobs/:id/progress')
 	@ProjectScope('credential:update')
-	async oauthProgress(req: AuthenticatedRequest, res: Response, @Param('projectId') projectId: string, @Param('credentialId') credentialId: string, @Param('id') id: string): Promise<unknown> {
+	async oauthProgress(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('credentialId') credentialId: string,
+		@Param('id') id: string,
+	): Promise<unknown> {
 		validateId(id);
 		try {
 			const { broker, p } = await this.oauthRequest(req, res, projectId, credentialId);
 			if (!(await broker.get(p, credentialId, id))) throw new NotFoundError('OAuth job not found.');
 			const release = reserveStream(p);
 			const abort = new AbortController();
-			const close = () => { abort.abort(); release(); };
+			const close = () => {
+				abort.abort();
+				release();
+			};
 			res.once('close', close);
 			res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
 			res.setHeader('X-Accel-Buffering', 'no');
@@ -443,7 +523,11 @@ export class Nrj8nCredentialVaultController {
 						if (!job) return;
 						if (job.version !== version) {
 							version = job.version;
-							yield 'id: ' + version + '\nevent: progress\ndata: ' + JSON.stringify({ schemaVersion: 1, ...job }) + '\n\n';
+							yield 'id: ' +
+								version +
+								'\nevent: progress\ndata: ' +
+								JSON.stringify({ schemaVersion: 1, ...job }) +
+								'\n\n';
 						} else yield ': heartbeat\n\n';
 						if (job.status !== 'queued' && job.status !== 'running') return;
 						await sleep(1000, undefined, { signal: abort.signal });

@@ -45,10 +45,13 @@ function getErrorObjectText(value: unknown): string | undefined {
 /**
  * Pull an authentication error from the response data.
  */
-export function getAuthError(body: {
-	error: string;
-	error_description?: string;
-},status?:number): Error | undefined {
+export function getAuthError(
+	body: {
+		error: string;
+		error_description?: string;
+	},
+	status?: number,
+): Error | undefined {
 	const message: unknown = ERROR_RESPONSES[body.error] ?? body.error_description ?? body.error;
 
 	if (!message) return undefined;

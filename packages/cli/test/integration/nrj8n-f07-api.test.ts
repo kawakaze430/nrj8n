@@ -12,13 +12,21 @@ import { ConfiguredNrj8nVaultKeys } from '@/credentials/nrj8n-vault-key-provider
 import { getCredentialById, saveCredential } from './shared/db/credentials';
 import { createMember, createOwner } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
+import { OAuth2Api } from 'n8n-nodes-base/credentials/OAuth2Api.credentials';
+import { LoadNodesAndCredentials } from '@/load-nodes-and-credentials';
 
 const server = setupTestServer({
 	endpointGroups: ['nrj8n-credential-vault'],
 	enabledFeatures: ['feat:advancedPermissions', 'feat:projectRole:admin'],
 	quotas: { 'quota:maxTeamProjects': -1 },
 });
-beforeEach(async () => await testDb.truncate(['User', 'Project']));
+beforeEach(async () => {
+	await testDb.truncate(['User', 'Project']);
+	Container.get(LoadNodesAndCredentials).loaded.credentials.oAuth2Api = {
+		type: new OAuth2Api(),
+		sourcePath: '',
+	};
+});
 afterEach(() => vi.unstubAllEnvs());
 
 const root = (projectId: string) =>
@@ -239,16 +247,36 @@ describe('F07 native OAuth refresh broker', () => {
 	it('requires a real scoped native credential and queues one metadata-only refresh', async () => {
 		const owner = await createOwner();
 		const stranger = await createMember();
-		const [project, other] = await Promise.all([createTeamProject(undefined, owner), createTeamProject(undefined, owner)]);
-		const endpoint='https://oauth.example.test/token';
-		const credential = await saveCredential({
-			name:'OAuth fixture',type:'oAuth2Api',isResolvable:false,
-			data:{clientId:'fixture-client',clientSecret:'fixture-secret',accessTokenUrl:endpoint,
-				oauthTokenData:{access_token:'initial-fixture-token',refresh_token:'initial-refresh-token'}},
-		},{project,role:'credential:owner'});
-		const path = (projectId: string) => '/api/v2/nrj8n/credential-vault-oauth-broker/' + projectId + '/oauth/' + credential.id;
+		const [project, other] = await Promise.all([
+			createTeamProject(undefined, owner),
+			createTeamProject(undefined, owner),
+		]);
+		const endpoint = 'https://oauth.example.test/token';
+		const credential = await saveCredential(
+			{
+				name: 'OAuth fixture',
+				type: 'oAuth2Api',
+				isResolvable: false,
+				data: {
+					clientId: 'fixture-client',
+					clientSecret: 'fixture-secret',
+					accessTokenUrl: endpoint,
+					oauthTokenData: {
+						access_token: 'initial-fixture-token',
+						refresh_token: 'initial-refresh-token',
+					},
+				},
+			},
+			{ project, role: 'credential:owner' },
+		);
+		const path = (projectId: string) =>
+			'/api/v2/nrj8n/credential-vault-oauth-broker/' + projectId + '/oauth/' + credential.id;
 		const agent = server.authAgentFor(owner, { noRest: true });
-		const send = async (requestPath: string, key: string) => await agent.post(requestPath + '/refresh').set('Idempotency-Key', key).send({ schemaVersion: 1 });
+		const send = async (requestPath: string, key: string) =>
+			await agent
+				.post(requestPath + '/refresh')
+				.set('Idempotency-Key', key)
+				.send({ schemaVersion: 1 });
 		const source = Container.get(DataSource);
 		const ssrf = Container.get(SsrfProtectionConfig);
 		const prior = ssrf.enabled;
@@ -261,39 +289,80 @@ describe('F07 native OAuth refresh broker', () => {
 				return;
 			}
 			const oauth = Container.get(OauthService);
-			const refresh = vi.spyOn(oauth, 'refreshOAuth2CredentialById').mockImplementation(async (id, projectId, revision, guard) => {
-				expect(id).toBe(credential.id);
-				expect(projectId).toBe(project.id);
-				expect(revision).toBeUndefined();
-				expect(guard?.userId).toBe(owner.id);
-				expect(await guard?.authorize()).toBe(true);
-				expect(await guard?.authorizeEndpoint?.(endpoint)).toBe(true);
-				expect(await guard?.authorizeEndpoint?.(endpoint+'?changed=1')).toBe(false);
-				await guard?.onExchangeResult?.('success');
-				const previous=await getCredentialById(id);
-				if(!previous||!guard?.persistReceipt)throw Error('Native fixture missing.');
-				await oauth.encryptAndSaveData(previous,{oauthTokenData:{access_token:'private-fixture-token',refresh_token:'replacement-refresh',n8n_expires_at:2_000_000_000_000}},[],true,
-					async manager=>await guard.persistReceipt!(manager,2_000_000_000_000,'stored'));
-				return { headers: { Authorization: 'Bearer private-fixture-token' }, expiresAt: 2_000_000_000_000 };
-			});
-			expect((await server.restlessAgent.post(path(project.id) + '/refresh').set('Idempotency-Key', 'bad').send({schemaVersion:1})).status).toBe(401);
-			expect((await server.authAgentFor(stranger, {noRest:true}).post(path(project.id) + '/refresh').set('Idempotency-Key','bad').send({schemaVersion:1})).status).toBe(403);
+			const refresh = vi
+				.spyOn(oauth, 'refreshOAuth2CredentialById')
+				.mockImplementation(async (id, projectId, revision, guard) => {
+					expect(id).toBe(credential.id);
+					expect(projectId).toBe(project.id);
+					expect(revision).toBeUndefined();
+					expect(guard?.userId).toBe(owner.id);
+					expect(await guard?.authorize()).toBe(true);
+					expect(await guard?.authorizeEndpoint?.(endpoint)).toBe(true);
+					expect(await guard?.authorizeEndpoint?.(endpoint + '?changed=1')).toBe(false);
+					await guard?.onExchangeResult?.('success');
+					const previous = await getCredentialById(id);
+					if (!previous || !guard?.persistReceipt) throw Error('Native fixture missing.');
+					await oauth.encryptAndSaveData(
+						previous,
+						{
+							oauthTokenData: {
+								access_token: 'private-fixture-token',
+								refresh_token: 'replacement-refresh',
+								n8n_expires_at: 2_000_000_000_000,
+							},
+						},
+						[],
+						true,
+						async (manager) => await guard.persistReceipt!(manager, 2_000_000_000_000, 'stored'),
+					);
+					return {
+						headers: { Authorization: 'Bearer private-fixture-token' },
+						expiresAt: 2_000_000_000_000,
+					};
+				});
+			expect(
+				(
+					await server.restlessAgent
+						.post(path(project.id) + '/refresh')
+						.set('Idempotency-Key', 'bad')
+						.send({ schemaVersion: 1 })
+				).status,
+			).toBe(401);
+			expect(
+				(
+					await server
+						.authAgentFor(stranger, { noRest: true })
+						.post(path(project.id) + '/refresh')
+						.set('Idempotency-Key', 'bad')
+						.send({ schemaVersion: 1 })
+				).status,
+			).toBe(403);
 			expect((await send(path(other.id), 'foreign')).status).toBe(403);
-			const responses = await Promise.all([send(path(project.id),'once'), send(path(project.id),'once'), send(path(project.id),'once')]);
-			expect(responses.map(r => r.status).sort()).toEqual([200,200,202]);
+			const responses = await Promise.all([
+				send(path(project.id), 'once'),
+				send(path(project.id), 'once'),
+				send(path(project.id), 'once'),
+			]);
+			expect(responses.map((r) => r.status).sort()).toEqual([200, 200, 202]);
 			const id = String(responses[0].body.data.id);
-			expect(new Set(responses.map(r => r.body.data.id))).toEqual(new Set([id]));
-			expect((await send(path(project.id),'duplicate-target')).status).toBe(409);
+			expect(new Set(responses.map((r) => r.body.data.id))).toEqual(new Set([id]));
+			expect((await send(path(project.id), 'duplicate-target')).status).toBe(409);
 			expect(refresh).not.toHaveBeenCalled();
 			const broker = Container.get(Nrj8nOAuthBrokerHost).context().broker;
 			const actor = { tenantId: project.id, actorId: owner.id };
-			await Promise.all(Array.from({length:8}, async () => await broker.dispatch(actor, credential.id, id)));
+			await Promise.all(
+				Array.from({ length: 8 }, async () => await broker.dispatch(actor, credential.id, id)),
+			);
 			expect(refresh).toHaveBeenCalledTimes(1);
 			const read = await agent.get(path(project.id) + '/jobs/' + id);
 			expect(read.status).toBe(200);
-			expect(read.body.data).toMatchObject({ status:'succeeded', version:3, expiresAt:2_000_000_000_000 });
+			expect(read.body.data).toMatchObject({
+				status: 'succeeded',
+				version: 3,
+				expiresAt: 2_000_000_000_000,
+			});
 			expect(JSON.stringify(read.body)).not.toContain('private-fixture-token');
-			expect((await send(path(project.id),'cooldown')).status).toBe(409);
+			expect((await send(path(project.id), 'cooldown')).status).toBe(409);
 			const progress = await agent.get(path(project.id) + '/jobs/' + id + '/progress');
 			expect(progress.status).toBe(200);
 			expect(progress.text).toContain('succeeded');

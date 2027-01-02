@@ -211,29 +211,73 @@ describe('OauthService discovery (real HTTP round-trip)', () => {
 describe('F07 broker token exchange over the native HTTPS client', () => {
 	it('sends a real encoded refresh request through the guarded native client and refuses redirects', async () => {
 		nock.disableNetConnect();
-		for (const key of ['HTTPS_PROXY','HTTP_PROXY','ALL_PROXY','https_proxy','http_proxy','all_proxy']) vi.stubEnv(key, '');
+		for (const key of [
+			'HTTPS_PROXY',
+			'HTTP_PROXY',
+			'ALL_PROXY',
+			'https_proxy',
+			'http_proxy',
+			'all_proxy',
+		])
+			vi.stubEnv(key, '');
 		try {
 			const service = buildService();
-			const credential = mock<CredentialsEntity>({ id:'native-credential', type:'oAuth2Api', usageScope:'project', isResolvable:false, isGlobal:true });
-			vi.mocked(service['credentialsRepository'].findOne).mockResolvedValue(credential);
-			vi.spyOn(service,'getOAuthCredentials').mockResolvedValue({
-				clientId:'fixture-client',clientSecret:'fixture-secret',grantType:'authorizationCode',authentication:'header',
-				accessTokenUrl:'https://oauth-broker-fixture.test/token',
-				oauthTokenData:{access_token:'old-token',refresh_token:'fixture-refresh',token_type:'bearer'},
+			const credential = mock<CredentialsEntity>({
+				id: 'native-credential',
+				type: 'oAuth2Api',
+				usageScope: 'project',
+				isResolvable: false,
+				isGlobal: true,
 			});
-			const save = vi.spyOn(service,'encryptAndSaveData').mockResolvedValue(undefined);
+			vi.mocked(service['credentialsRepository'].findOne).mockResolvedValue(credential);
+			vi.spyOn(service, 'getOAuthCredentials').mockResolvedValue({
+				clientId: 'fixture-client',
+				clientSecret: 'fixture-secret',
+				grantType: 'authorizationCode',
+				authentication: 'header',
+				accessTokenUrl: 'https://oauth-broker-fixture.test/token',
+				oauthTokenData: {
+					access_token: 'old-token',
+					refresh_token: 'fixture-refresh',
+					token_type: 'bearer',
+				},
+			});
+			const save = vi.spyOn(service, 'encryptAndSaveData').mockResolvedValue(undefined);
 			const scope = nock('https://oauth-broker-fixture.test')
-				.post('/token',{grant_type:'refresh_token',refresh_token:'fixture-refresh'})
-				.basicAuth({user:'fixture-client',pass:'fixture-secret'})
-				.reply(200,{access_token:'new-token',refresh_token:'new-refresh',token_type:'bearer',expires_in:3600});
-			const guard = {userId:'fixture-user',authorize:async()=>true};
-			const result = await service.refreshOAuth2CredentialById(credential.id,'fixture-project',undefined,guard);
+				.post('/token', { grant_type: 'refresh_token', refresh_token: 'fixture-refresh' })
+				.basicAuth({ user: 'fixture-client', pass: 'fixture-secret' })
+				.reply(200, {
+					access_token: 'new-token',
+					refresh_token: 'new-refresh',
+					token_type: 'bearer',
+					expires_in: 3600,
+				});
+			const guard = { userId: 'fixture-user', authorize: async () => true };
+			const result = await service.refreshOAuth2CredentialById(
+				credential.id,
+				'fixture-project',
+				undefined,
+				guard,
+			);
 			expect(scope.isDone()).toBe(true);
 			expect(result?.headers.Authorization).toBe('Bearer new-token');
-			expect(save).toHaveBeenCalledWith(credential, expect.objectContaining({oauthTokenData:expect.objectContaining({refresh_token:'new-refresh'})}),[],true);
-			const redirect = nock('https://oauth-broker-fixture.test').post('/token').reply(307, '', {location:'http://oauth-broker-fixture.test/untrusted'});
-			const forbidden = nock('http://oauth-broker-fixture.test').post('/untrusted').reply(200,{access_token:'bad'});
-			await expect(service.refreshOAuth2CredentialById(credential.id,'fixture-project',undefined,guard)).resolves.toBeNull();
+			expect(save).toHaveBeenCalledWith(
+				credential,
+				expect.objectContaining({
+					oauthTokenData: expect.objectContaining({ refresh_token: 'new-refresh' }),
+				}),
+				[],
+				true,
+			);
+			const redirect = nock('https://oauth-broker-fixture.test')
+				.post('/token')
+				.reply(307, '', { location: 'http://oauth-broker-fixture.test/untrusted' });
+			const forbidden = nock('http://oauth-broker-fixture.test')
+				.post('/untrusted')
+				.reply(200, { access_token: 'bad' });
+			await expect(
+				service.refreshOAuth2CredentialById(credential.id, 'fixture-project', undefined, guard),
+			).resolves.toBeNull();
 			expect(redirect.isDone()).toBe(true);
 			expect(forbidden.isDone()).toBe(false);
 			expect(save).toHaveBeenCalledTimes(1);

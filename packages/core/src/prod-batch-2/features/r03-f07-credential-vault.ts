@@ -70,10 +70,10 @@ export type VaultAuthorizer = (
 export interface VaultKeyProvider {
 	activeKey(tenantId: string): Promise<VaultKey>;
 	resolveKey(tenantId: string, keyId: string): Promise<VaultKey | null>;
-	activeWrapper?(tenantId:string):Promise<VaultDekWrapper|null>;
-	resolveWrapper?(tenantId:string,keyId:string):Promise<VaultDekWrapper|null>;
+	activeWrapper?(tenantId: string): Promise<VaultDekWrapper | null>;
+	resolveWrapper?(tenantId: string, keyId: string): Promise<VaultDekWrapper | null>;
 	/** Providers transferring a fresh key buffer release it here, even on failure. */
-	releaseKey?(key:VaultKey):void;
+	releaseKey?(key: VaultKey): void;
 }
 export interface CredentialVaultPayload {
 	credentialName: string;
@@ -150,27 +150,49 @@ async function readRow(db: SqlQueryExecutor, tenantId: string, id: string, lock 
 	if (row) assertVaultRow(row);
 	return row ?? null;
 }
-async function audit(db: SqlQueryExecutor, p: Principal, id: string, action: string, started:number) {
+async function audit(
+	db: SqlQueryExecutor,
+	p: Principal,
+	id: string,
+	action: string,
+	started: number,
+) {
 	await new PostgresUsageLedgerRepository(db).append({
 		...p,
 		featureId: 'R03-F07',
 		entityId: id,
 		action,
-		latencyMs: Math.max(0,Math.round(performance.now()-started)),
+		latencyMs: Math.max(0, Math.round(performance.now() - started)),
 	});
 }
 
-const eventTopic='com.kestrel.r03.credential_vault_oauth_broker.v1';
-async function recordChange(db:SqlQueryExecutor,p:Principal,row:VaultRow,action:string,started:number){
-	await audit(db,p,row.id,action,started);
-	await new PostgresNrj8nOutbox(db).enqueue({tenantId:p.tenantId,eventKey:'f07:'+row.id+':'+row.version,topic:eventTopic,payload:{credentialId:row.id,provider:row.payload_json.provider,status:row.status,revision:row.version}});
+const eventTopic = 'com.kestrel.r03.credential_vault_oauth_broker.v1';
+async function recordChange(
+	db: SqlQueryExecutor,
+	p: Principal,
+	row: VaultRow,
+	action: string,
+	started: number,
+) {
+	await audit(db, p, row.id, action, started);
+	await new PostgresNrj8nOutbox(db).enqueue({
+		tenantId: p.tenantId,
+		eventKey: 'f07:' + row.id + ':' + row.version,
+		topic: eventTopic,
+		payload: {
+			credentialId: row.id,
+			provider: row.payload_json.provider,
+			status: row.status,
+			revision: row.version,
+		},
+	});
 }
 
 /** Vault metadata is the only public DTO. The production host must bind
  * authorizer and tenant/version-scoped key provider; no default shared key. */
 export class CredentialVaultService {
 	private readonly requestKey: Buffer;
-	private disposed=false;
+	private disposed = false;
 	constructor(
 		private readonly db: SqlQueryExecutor,
 		private readonly coordinator: Nrj8nMutationCoordinator,
@@ -183,24 +205,46 @@ export class CredentialVaultService {
 		this.requestKey = Buffer.from(requestKey);
 	}
 
-	dispose(){this.disposed=true;this.requestKey.fill(0);}
-
-	private async sealRevision(secret:Buffer,binding:CredentialBinding){
-		const wrapper=await this.keys.activeWrapper?.(binding.tenantId);
-		if(wrapper)return await sealCredentialWithWrapper(secret,binding,wrapper);
-		const original=await this.keys.activeKey(binding.tenantId);let copy:Buffer|undefined;
-		try{copy=Buffer.from(original.key);return sealCredential(secret,binding,{id:original.id,key:copy});}finally{copy?.fill(0);this.keys.releaseKey?.(original);}
+	dispose() {
+		this.disposed = true;
+		this.requestKey.fill(0);
 	}
-	private async openRevision(envelope:VaultEnvelope,binding:CredentialBinding){
-		if('kind' in envelope.wrappedKey){
-			const wrapper=await this.keys.resolveWrapper?.(binding.tenantId,envelope.keyId);
-			if(!wrapper)throw new CredentialVaultError(503,'VAULT_KEY_UNAVAILABLE','Credential wrapping key unavailable.');
-			return await openCredentialWithWrapper(envelope,binding,wrapper);
+
+	private async sealRevision(secret: Buffer, binding: CredentialBinding) {
+		const wrapper = await this.keys.activeWrapper?.(binding.tenantId);
+		if (wrapper) return await sealCredentialWithWrapper(secret, binding, wrapper);
+		const original = await this.keys.activeKey(binding.tenantId);
+		let copy: Buffer | undefined;
+		try {
+			copy = Buffer.from(original.key);
+			return sealCredential(secret, binding, { id: original.id, key: copy });
+		} finally {
+			copy?.fill(0);
+			this.keys.releaseKey?.(original);
 		}
-		const original=await this.keys.resolveKey(binding.tenantId,envelope.keyId);
-		if(!original)throw new CredentialVaultError(503,'VAULT_KEY_UNAVAILABLE','Credential key unavailable.');
-		let copy:Buffer|undefined;
-		try{copy=Buffer.from(original.key);return openCredential(envelope,binding,{id:original.id,key:copy});}finally{copy?.fill(0);this.keys.releaseKey?.(original);}
+	}
+	private async openRevision(envelope: VaultEnvelope, binding: CredentialBinding) {
+		if ('kind' in envelope.wrappedKey) {
+			const wrapper = await this.keys.resolveWrapper?.(binding.tenantId, envelope.keyId);
+			if (!wrapper)
+				throw new CredentialVaultError(
+					503,
+					'VAULT_KEY_UNAVAILABLE',
+					'Credential wrapping key unavailable.',
+				);
+			return await openCredentialWithWrapper(envelope, binding, wrapper);
+		}
+		const original = await this.keys.resolveKey(binding.tenantId, envelope.keyId);
+		if (!original)
+			throw new CredentialVaultError(503, 'VAULT_KEY_UNAVAILABLE', 'Credential key unavailable.');
+		let copy: Buffer | undefined;
+		try {
+			copy = Buffer.from(original.key);
+			return openCredential(envelope, binding, { id: original.id, key: copy });
+		} finally {
+			copy?.fill(0);
+			this.keys.releaseKey?.(original);
+		}
 	}
 
 	private async requireAccess(
@@ -219,7 +263,7 @@ export class CredentialVaultService {
 	}
 
 	async create(p: Principal, idempotencyKey: string, raw: unknown) {
-		const started=performance.now();
+		const started = performance.now();
 		const { secretValue, ...input } = CreateCredentialVaultSchema.parse(raw);
 		await this.requireAccess(p, input.provider, null, 'create');
 		const secret = Buffer.from(secretValue, 'utf8');
@@ -233,8 +277,13 @@ export class CredentialVaultService {
 			);
 			const id = randomUUID(),
 				revision = 1;
-			const envelope=await this.sealRevision(secret,{tenantId:p.tenantId,credentialId:id,provider:input.provider,revision});
-			await this.requireAccess(p,input.provider,null,'create');
+			const envelope = await this.sealRevision(secret, {
+				tenantId: p.tenantId,
+				credentialId: id,
+				provider: input.provider,
+				revision,
+			});
+			await this.requireAccess(p, input.provider, null, 'create');
 			return await this.coordinator.execute(
 				{
 					...p,
@@ -243,7 +292,7 @@ export class CredentialVaultService {
 					request: { ...input, secretRequestDigest: digest },
 				},
 				async (db) => {
-					await this.requireAccess(p,input.provider,null,'create');
+					await this.requireAccess(p, input.provider, null, 'create');
 					const payload: CredentialVaultPayload = {
 						credentialName: input.credentialName,
 						provider: input.provider,
@@ -264,7 +313,7 @@ export class CredentialVaultService {
 						],
 					);
 					if (!inserted.rows[0]) throw new Error('Vault insert did not return state.');
-					await recordChange(db,p,inserted.rows[0],'credential_created',started);
+					await recordChange(db, p, inserted.rows[0], 'credential_created', started);
 					return metadata(inserted.rows[0]);
 				},
 			);
@@ -308,7 +357,7 @@ export class CredentialVaultService {
 	}
 
 	async update(p: Principal, id: string, idempotencyKey: string, raw: unknown) {
-		const started=performance.now();
+		const started = performance.now();
 		const input = UpdateCredentialVaultSchema.parse(raw);
 		const visible = await readRow(this.db, p.tenantId, id);
 		if (!visible) return null;
@@ -332,7 +381,14 @@ export class CredentialVaultService {
 						}
 					: { id, action: input.action, version: input.version };
 			// Encrypt bound to the exact requested revision before opening the SQL transaction.
-			const preparedEnvelope=secret?await this.sealRevision(secret,{tenantId:p.tenantId,credentialId:id,provider:visible.payload_json.provider,revision:input.version+1}):null;
+			const preparedEnvelope = secret
+				? await this.sealRevision(secret, {
+						tenantId: p.tenantId,
+						credentialId: id,
+						provider: visible.payload_json.provider,
+						revision: input.version + 1,
+					})
+				: null;
 			await this.requireAccess(p, visible.payload_json.provider, id, input.action);
 			return await this.coordinator.execute(
 				{
@@ -351,7 +407,7 @@ export class CredentialVaultService {
 							'VAULT_REVOKED',
 							'Revoked credential cannot be restored.',
 						);
-					await this.requireAccess(p,row.payload_json.provider,id,input.action);
+					await this.requireAccess(p, row.payload_json.provider, id, input.action);
 					const revision = row.payload_json.revision + 1;
 					let payload: CredentialVaultPayload;
 					let status: VaultRow['status'];
@@ -381,7 +437,13 @@ export class CredentialVaultService {
 					);
 					if (!updated.rows[0])
 						throw new CredentialVaultError(409, 'VERSION_CONFLICT', 'Credential version changed.');
-					await recordChange(db,p,updated.rows[0],input.action==='rotate'?'credential_rotated':'credential_revoked',started);
+					await recordChange(
+						db,
+						p,
+						updated.rows[0],
+						input.action === 'rotate' ? 'credential_rotated' : 'credential_revoked',
+						started,
+					);
 					return metadata(updated.rows[0]);
 				},
 			);
@@ -394,28 +456,60 @@ export class CredentialVaultService {
 	 * HTTP route or serialized. The caller owns the returned buffer and must
 	 * wipe it after use. Revocation cannot recall secrets already issued. */
 	async resolveSecretForWorker(p: Principal, id: string): Promise<Buffer> {
-		const started=performance.now();
-		const row=await readRow(this.db,p.tenantId,id);
-		if(!row||row.status!=='active'||!row.payload_json.envelope||!(Date.parse(row.payload_json.expiresAt)>Date.now()))
-			throw new CredentialVaultError(404,'VAULT_UNAVAILABLE','Credential unavailable.');
-		const {provider,revision,envelope}=row.payload_json;
-		await this.requireAccess(p,provider,id,'use');
-		let plaintext:Buffer|undefined;
-		try{
-			try{plaintext=await this.openRevision(envelope,{tenantId:p.tenantId,credentialId:id,provider,revision});}
-			catch(error){if(error instanceof CredentialVaultError)throw error;throw new CredentialVaultError(503,'VAULT_AUTHENTICATION_FAILED','Credential could not be authenticated.');}
-			const check=async()=>{
-				await this.requireAccess(p,provider,id,'use');
-				const current=await readRow(this.db,p.tenantId,id);
-				if(!current||current.version!==row.version||current.status!=='active'||!(Date.parse(current.payload_json.expiresAt)>Date.now()))
-					throw new CredentialVaultError(409,'VAULT_CHANGED','Credential changed.');
+		const started = performance.now();
+		const row = await readRow(this.db, p.tenantId, id);
+		if (
+			!row ||
+			row.status !== 'active' ||
+			!row.payload_json.envelope ||
+			!(Date.parse(row.payload_json.expiresAt) > Date.now())
+		)
+			throw new CredentialVaultError(404, 'VAULT_UNAVAILABLE', 'Credential unavailable.');
+		const { provider, revision, envelope } = row.payload_json;
+		await this.requireAccess(p, provider, id, 'use');
+		let plaintext: Buffer | undefined;
+		try {
+			try {
+				plaintext = await this.openRevision(envelope, {
+					tenantId: p.tenantId,
+					credentialId: id,
+					provider,
+					revision,
+				});
+			} catch (error) {
+				if (error instanceof CredentialVaultError) throw error;
+				throw new CredentialVaultError(
+					503,
+					'VAULT_AUTHENTICATION_FAILED',
+					'Credential could not be authenticated.',
+				);
+			}
+			const check = async () => {
+				await this.requireAccess(p, provider, id, 'use');
+				const current = await readRow(this.db, p.tenantId, id);
+				if (
+					!current ||
+					current.version !== row.version ||
+					current.status !== 'active' ||
+					!(Date.parse(current.payload_json.expiresAt) > Date.now())
+				)
+					throw new CredentialVaultError(409, 'VAULT_CHANGED', 'Credential changed.');
 			};
 			await check();
-			await audit(this.db,p,id,'credential_access_authorized',started);
+			await audit(this.db, p, id, 'credential_access_authorized', started);
 			await check();
-			if(!plaintext)throw new CredentialVaultError(503,'VAULT_AUTHENTICATION_FAILED','Credential could not be authenticated.');
-			const result=plaintext;plaintext=undefined;return result;
-		}finally{plaintext?.fill(0);}
+			if (!plaintext)
+				throw new CredentialVaultError(
+					503,
+					'VAULT_AUTHENTICATION_FAILED',
+					'Credential could not be authenticated.',
+				);
+			const result = plaintext;
+			plaintext = undefined;
+			return result;
+		} finally {
+			plaintext?.fill(0);
+		}
 	}
 }
 

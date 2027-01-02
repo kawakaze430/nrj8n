@@ -140,7 +140,10 @@ export class Server extends AbstractServer {
 		this.endpointPresetCredentials = this.globalConfig.credentials.overwrite.endpoint;
 
 		await super.start();
-		if (this.dbConnection.options.type === 'postgres' && process.env.NRJ8N_F07_OAUTH_BROKER === 'true') {
+		if (
+			this.dbConnection.options.type === 'postgres' &&
+			process.env.NRJ8N_F07_OAUTH_BROKER === 'true'
+		) {
 			const { Nrj8nOAuthBrokerHost } = await import('@/credentials/nrj8n-oauth-broker-host.js');
 			Container.get(Nrj8nOAuthBrokerHost).start();
 		}

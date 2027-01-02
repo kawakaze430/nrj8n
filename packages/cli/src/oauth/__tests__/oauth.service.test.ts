@@ -6611,17 +6611,40 @@ describe('OauthService', () => {
 			const { ClientOAuth2 } = await import('@n8n/client-oauth2');
 			const guard = { userId: 'owner', authorize: async () => true };
 			ssrfProtectionConfig.enabled = false;
-			await expect(service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard)).rejects.toThrow('authorization unavailable');
+			await expect(
+				service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard),
+			).rejects.toThrow('authorization unavailable');
 			ssrfProtectionConfig.enabled = true;
 			try {
-				await expect(service.refreshOAuth2CredentialById(credentialId, projectId, undefined, { ...guard, authorize: async () => false })).rejects.toThrow('authorization unavailable');
-				credentialsRepository.findOne.mockResolvedValue(makeCredential({ isGlobal: true }) as never);
-				const data = { clientId: 'id', accessTokenUrl: 'http://example.com/token', grantType: 'authorizationCode', oauthTokenData: { access_token: 'old', refresh_token: 'refresh' } };
-				const read = vi.spyOn(service, 'getOAuthCredentials').mockResolvedValue(data as unknown as OAuth2CredentialData);
-				await expect(service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard)).rejects.toThrow('verified HTTPS');
-				read.mockResolvedValue({ ...data, accessTokenUrl: 'https://example.com/token' } as unknown as OAuth2CredentialData);
+				await expect(
+					service.refreshOAuth2CredentialById(credentialId, projectId, undefined, {
+						...guard,
+						authorize: async () => false,
+					}),
+				).rejects.toThrow('authorization unavailable');
+				credentialsRepository.findOne.mockResolvedValue(
+					makeCredential({ isGlobal: true }) as never,
+				);
+				const data = {
+					clientId: 'id',
+					accessTokenUrl: 'http://example.com/token',
+					grantType: 'authorizationCode',
+					oauthTokenData: { access_token: 'old', refresh_token: 'refresh' },
+				};
+				const read = vi
+					.spyOn(service, 'getOAuthCredentials')
+					.mockResolvedValue(data as unknown as OAuth2CredentialData);
+				await expect(
+					service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard),
+				).rejects.toThrow('verified HTTPS');
+				read.mockResolvedValue({
+					...data,
+					accessTokenUrl: 'https://example.com/token',
+				} as unknown as OAuth2CredentialData);
 				lockService.withLease.mockRejectedValue(new LockAcquisitionTimeoutError('busy'));
-				await expect(service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard)).rejects.toThrow('lease unavailable');
+				await expect(
+					service.refreshOAuth2CredentialById(credentialId, projectId, undefined, guard),
+				).rejects.toThrow('lease unavailable');
 				expect(ClientOAuth2).not.toHaveBeenCalled();
 			} finally {
 				ssrfProtectionConfig.enabled = false;
@@ -6632,24 +6655,52 @@ describe('OauthService', () => {
 			const { ClientOAuth2 } = await import('@n8n/client-oauth2');
 			ssrfProtectionConfig.enabled = true;
 			try {
-				const credential = makeCredential({ isGlobal: true, data: 'fixture-ciphertext', type: 'oAuth2Api' });
+				const credential = makeCredential({
+					isGlobal: true,
+					data: 'fixture-ciphertext',
+					type: 'oAuth2Api',
+				});
 				credentialsRepository.findOne.mockResolvedValue(credential as never);
 				const read = vi.spyOn(service, 'getOAuthCredentials').mockResolvedValue({
-					clientId: 'id', accessTokenUrl: 'https://example.com/token', grantType: 'authorizationCode',
+					clientId: 'id',
+					accessTokenUrl: 'https://example.com/token',
+					grantType: 'authorizationCode',
 					oauthTokenData: { access_token: 'old', refresh_token: 'refresh' },
 				} as unknown as OAuth2CredentialData);
-				const refresh = vi.fn().mockResolvedValue({ data: { access_token: 'new' }, accessToken: 'new' });
+				const refresh = vi
+					.fn()
+					.mockResolvedValue({ data: { access_token: 'new' }, accessToken: 'new' });
 				vi.mocked(ClientOAuth2).mockImplementation(function () {
 					return { createToken: vi.fn().mockReturnValue({ refresh, client: {} }) } as never;
 				});
 				const save = vi.spyOn(service, 'encryptAndSaveData').mockResolvedValue(undefined);
 				const authorize = vi.fn(async () => true);
-				const result = await service.refreshOAuth2CredentialById(credentialId, projectId, undefined, { userId: 'owner', authorize });
+				const result = await service.refreshOAuth2CredentialById(
+					credentialId,
+					projectId,
+					undefined,
+					{ userId: 'owner', authorize },
+				);
 				expect(result).toEqual({ headers: { Authorization: 'Bearer new' } });
 				expect(read).toHaveBeenCalledWith(credential, 'owner');
 				expect(refresh).toHaveBeenCalledTimes(1);
-				expect(save).toHaveBeenCalledWith(credential, expect.objectContaining({oauthTokenData:expect.objectContaining({access_token:'new'})}), [], true);
-				expect(ClientOAuth2).toHaveBeenCalledWith(expect.objectContaining({ ssrfBridge: expect.objectContaining({ validateUrl: expect.any(Function), validateRedirectSync: expect.any(Function), createSecureLookup: expect.any(Function) }) }));
+				expect(save).toHaveBeenCalledWith(
+					credential,
+					expect.objectContaining({
+						oauthTokenData: expect.objectContaining({ access_token: 'new' }),
+					}),
+					[],
+					true,
+				);
+				expect(ClientOAuth2).toHaveBeenCalledWith(
+					expect.objectContaining({
+						ssrfBridge: expect.objectContaining({
+							validateUrl: expect.any(Function),
+							validateRedirectSync: expect.any(Function),
+							createSecureLookup: expect.any(Function),
+						}),
+					}),
+				);
 				expect(authorize.mock.calls.length).toBeGreaterThanOrEqual(4);
 			} finally {
 				ssrfProtectionConfig.enabled = false;

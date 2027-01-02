@@ -17,8 +17,11 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 		)`);
 		await runQuery(`CREATE UNIQUE INDEX ${escape.indexName('nrj8n_f07_one_active_oauth')}
 			ON ${table}(tenant_id,credential_id) WHERE status IN ('queued','running','unknown')`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f07_oauth_due')} ON ${table}(status,created_at,id)`);
-		const receipt=escape.tableName('nrj8n_f07_oauth_receipts'),backoff=escape.tableName('nrj8n_f07_oauth_backoff');
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f07_oauth_due')} ON ${table}(status,created_at,id)`,
+		);
+		const receipt = escape.tableName('nrj8n_f07_oauth_receipts'),
+			backoff = escape.tableName('nrj8n_f07_oauth_backoff');
 		await runQuery(`CREATE TABLE ${receipt}(
 			job_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,actor_id TEXT NOT NULL,credential_id TEXT NOT NULL,
 			expires_at BIGINT CHECK(expires_at>0),mode TEXT NOT NULL CHECK(mode IN ('stored','observed')),
@@ -26,13 +29,15 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 			created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 			FOREIGN KEY(job_id,tenant_id,actor_id,credential_id) REFERENCES ${table}(id,tenant_id,actor_id,credential_id) ON DELETE RESTRICT
 		)`);
-		const immutable=escape.functionName('nrj8n_f07_oauth_receipt_immutable');
+		const immutable = escape.functionName('nrj8n_f07_oauth_receipt_immutable');
 		await runQuery(`CREATE FUNCTION ${immutable}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Native OAuth receipts are immutable'; END IF;
 			IF NOT EXISTS(SELECT 1 FROM ${table} j WHERE j.id=NEW.job_id AND j.tenant_id=NEW.tenant_id AND j.actor_id=NEW.actor_id AND j.credential_id=NEW.credential_id AND j.status='running' AND j.lease_until>EXTRACT(EPOCH FROM clock_timestamp())*1000)
 			THEN RAISE EXCEPTION 'Native OAuth receipt requires active exact lease'; END IF;
 			RETURN NEW; END; $$`);
-		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f07_oauth_receipt_guard')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${immutable}()`);
+		await runQuery(
+			`CREATE TRIGGER ${escape.triggerName('nrj8n_f07_oauth_receipt_guard')} BEFORE INSERT OR UPDATE OR DELETE ON ${receipt} FOR EACH ROW EXECUTE FUNCTION ${immutable}()`,
+		);
 		await runQuery(`CREATE TABLE ${backoff}(
 			job_id TEXT PRIMARY KEY REFERENCES ${table}(id) ON DELETE RESTRICT,
 			attempts INTEGER NOT NULL CHECK(attempts>0),available_at TIMESTAMPTZ NOT NULL
@@ -62,7 +67,7 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 			FOREIGN KEY(job_id,tenant_id,actor_id,credential_id) REFERENCES ${table}(id,tenant_id,actor_id,credential_id) ON DELETE RESTRICT,
 			FOREIGN KEY(tenant_id,target_digest) REFERENCES ${circuits}(tenant_id,target_digest) ON DELETE RESTRICT
 		)`);
-		const circuitGuard=escape.functionName('nrj8n_f07_admission_guard');
+		const circuitGuard = escape.functionName('nrj8n_f07_admission_guard');
 		await runQuery(`CREATE FUNCTION ${circuitGuard}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			IF TG_OP='DELETE' THEN RAISE EXCEPTION 'OAuth circuit admission evidence is immutable'; END IF;
 			IF TG_OP='INSERT' THEN
@@ -100,8 +105,11 @@ export class CreateNrj8nOAuthRefreshJobs1796655486807 implements ReversibleMigra
 
 	async down({ escape, runQuery }: MigrationContext) {
 		const table = escape.tableName('nrj8n_f07_oauth_jobs');
-		const rows = await runQuery<Array<{ has_data: boolean }>>(`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`);
-		if (!Object.is(rows[0]?.has_data, false)) throw new Error('OAuth rollback blocked: preserve refresh evidence.');
+		const rows = await runQuery<Array<{ has_data: boolean }>>(
+			`SELECT EXISTS(SELECT 1 FROM ${table}) AS has_data`,
+		);
+		if (!Object.is(rows[0]?.has_data, false))
+			throw new Error('OAuth rollback blocked: preserve refresh evidence.');
 		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_admissions')}`);
 		await runQuery(`DROP FUNCTION ${escape.functionName('nrj8n_f07_admission_guard')}()`);
 		await runQuery(`DROP TABLE ${escape.tableName('nrj8n_f07_oauth_circuits')}`);
