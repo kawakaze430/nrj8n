@@ -1,11 +1,8 @@
 import { DatabaseConfig } from '@n8n/config';
+import { Container } from '@n8n/di';
 import {
 	DataSource,
-	Person,
-	ProjectRelation,
 	ProjectRepository,
-	SharedWorkflow,
-	WorkflowEntity,
 	type AuthenticatedRequest,
 	type EntityManager,
 } from '@n8n/db';
@@ -25,7 +22,6 @@ import {
 	ServiceUnavailableError,
 	TooManyRequestsError,
 } from '@n8n/errors';
-import { In } from '@n8n/typeorm';
 import type { Request, Response } from 'express';
 import {
 	ConfiguredHitlRuntimeAuthority,
@@ -50,81 +46,13 @@ import {
 	UpdateHitlApprovalSchema,
 } from 'n8n-core';
 import { Readable } from 'node:stream';
-import { EventEmitter } from 'node:events';
+import { z } from 'zod';
+import { AUTH_COOKIE_NAME } from '@/constants';
+import { AuthService } from '@/auth/auth.service';
+import { issueHitlStreamTicket } from '@/services/nrj8n-hitl-stream-ticket';
+import { validateWebSocketOrigin } from '@/push/origin-validator';
 
-import { userHasScopes } from '@/permissions.ee/check-access';
-
-type ApprovalRow = NonNullable<
-	Awaited<ReturnType<PostgresFeatureStateRepository<HitlApprovalPayload>['findById']>>
->;
-
-const updates = new EventEmitter();
-updates.setMaxListeners(0);
-const streams = new Map<string, number>();
-const actorStreams = new Map<string, number>();
-const updateKey = (projectId: string, id: string) => JSON.stringify([projectId, id]);
-async function waitForChange(channel: string, signal: AbortSignal) {
-	return await new Promise<void>((resolve) => {
-		const done = () => {
-			clearTimeout(timer);
-			updates.off(channel, done);
-			signal.removeEventListener('abort', done);
-			resolve();
-		};
-		const timer = setTimeout(done, 250);
-		updates.once(channel, done);
-		signal.addEventListener('abort', done, { once: true });
-		if (signal.aborted) done();
-	});
-}
-function reserveStream(projectId: string, actorId: string) {
-	const actorKey = JSON.stringify([projectId, actorId]),
-		total = streams.get(projectId) ?? 0,
-		own = actorStreams.get(actorKey) ?? 0;
-	if (total >= 100 || own >= 5) throw new TooManyRequestsError('Too many active approval streams.');
-	streams.set(projectId, total + 1);
-	actorStreams.set(actorKey, own + 1);
-	let active = true;
-	return () => {
-		if (!active) return;
-		active = false;
-		for (const [map, key] of [
-			[streams, projectId],
-			[actorStreams, actorKey],
-		] as const) {
-			const count = map.get(key) ?? 1;
-			if (count <= 1) map.delete(key);
-			else map.set(key, count - 1);
-		}
-	};
-}
-const USER_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function snapshot(row: ApprovalRow, actorId: string) {
-	return {
-		id: row.id,
-		workflowId: row.payload.workflowId,
-		nodeId: row.payload.nodeId,
-		title: row.payload.title,
-		status: row.status,
-		version: row.version,
-		lamportClock: row.payload.lamportClock,
-		requiredQuorum: row.payload.requiredQuorum,
-		approvals: row.payload.decisions.filter((vote) => vote.decision === 'approve').length,
-		decisionCount: row.payload.decisions.length,
-		ownDecision: row.payload.decisions.find((vote) => vote.actorId === actorId)?.decision ?? null,
-		canVote:
-			row.payload.approvers.includes(actorId) &&
-			!row.payload.decisions.some((v) => v.actorId === actorId) &&
-			['pending', 'escalated'].includes(row.status) &&
-			Date.now() < Date.parse(row.payload.expiresAt),
-		expired: Date.now() >= Date.parse(row.payload.expiresAt),
-		expiresAt: row.payload.expiresAt,
-		quorumMet: row.payload.quorumMet,
-		degradedFallbackUsed: row.payload.degradedFallbackUsed,
-		updatedAt: row.updatedAt,
-	};
-}
+import { authorizedApproval, hasWorkflowAccess, validApprovers, snapshot, notifyHitlChange, waitForChange, reserveStream, updateKey, USER_UUID } from '@/services/nrj8n-hitl-access';
 
 function readIdempotencyKey(req: AuthenticatedRequest) {
 	const key = req.headers['idempotency-key'];
@@ -207,89 +135,16 @@ export class Nrj8nHitlApprovalController {
 
 	/** Always read current person, workflow ownership and ACL. No header, body
 	 * actor, global role alone or workflow shared from another tenant is trusted. */
-	private async hasWorkflowAccess(
-		manager: EntityManager,
-		actorId: string,
-		projectId: string,
-		workflowId: string,
-		mode: 'create' | 'read',
-		nodeId?: string,
-	) {
-		if (!USER_UUID.test(actorId)) return false;
-		const actor = await manager.findOne(Person, {
-			where: { id: actorId, disabled: false },
-			relations: { role: true, authIdentities: true },
-		});
-		if (!actor || actor.isPending) return false;
-		const ownership = await manager.findOne(SharedWorkflow, {
-			where: { projectId, workflowId, role: 'workflow:owner' },
-		});
-		if (!ownership) return false;
-		const workflow = await manager.findOne(WorkflowEntity, {
-			where: { id: workflowId, isArchived: false },
-			select: { id: true, nodes: true },
-		});
-		if (!workflow || (nodeId !== undefined && !workflow.nodes.some((node) => node.id === nodeId))) {
-			return false;
-		}
-		const scope = mode === 'create' ? 'workflow:update' : 'workflow:read';
-		if (!(await userHasScopes(actor, [scope], false, { projectId }, manager))) return false;
-		return await userHasScopes(actor, [scope], false, { workflowId }, manager);
+	private async hasWorkflowAccess(manager: EntityManager, actorId: string, projectId: string, workflowId: string, mode: 'create' | 'read', nodeId?: string) {
+		return await hasWorkflowAccess(manager, actorId, projectId, workflowId, mode, nodeId);
 	}
 
-	private async validApprovers(
-		manager: EntityManager,
-		projectId: string,
-		workflowId: string,
-		approvers: readonly string[],
-	) {
-		const ids = [...new Set(approvers)];
-		if (!ids.length || ids.some((id) => !USER_UUID.test(id))) return false;
-		const relations = await manager.find(ProjectRelation, {
-			where: { projectId, userId: In(ids) },
-			select: { userId: true },
-		});
-		if (new Set(relations.map((relation) => relation.userId)).size !== ids.length) return false;
-		for (const id of ids) {
-			if (!(await this.hasWorkflowAccess(manager, id, projectId, workflowId, 'read'))) return false;
-		}
-		return true;
+	private async validApprovers(manager: EntityManager, projectId: string, workflowId: string, approvers: readonly string[]) {
+		return await validApprovers(manager, projectId, workflowId, approvers);
 	}
 
-	private async loadApproval(projectId: string, id: string) {
-		return await this.withExecutor(
-			async (db) =>
-				await new PostgresFeatureStateRepository<HitlApprovalPayload>(
-					db,
-					'nrj8n_core_f03_state_f03',
-				).findById(projectId, id),
-		);
-	}
-
-	private async authorizedApproval(
-		actorId: string,
-		projectId: string,
-		workflowId: string,
-		id: string,
-	) {
-		const row = await this.loadApproval(projectId, id);
-		if (
-			!row ||
-			row.payload.workflowId !== workflowId ||
-			!(await this.hasWorkflowAccess(
-				this.dataSource.manager,
-				actorId,
-				projectId,
-				workflowId,
-				'read',
-			))
-		)
-			return null;
-		if (row.payload.createdBy === actorId) return row;
-		if (!row.payload.approvers.includes(actorId)) return null;
-		if (!(await this.validApprovers(this.dataSource.manager, projectId, workflowId, [actorId])))
-			return null;
-		return row;
+	private async authorizedApproval(actorId: string, projectId: string, workflowId: string, id: string) {
+		return await authorizedApproval(this.dataSource, this.databaseConfig, actorId, projectId, workflowId, id);
 	}
 
 	/** Coordinator's callback shares exactly the active TypeORM query runner.
@@ -514,7 +369,7 @@ export class Nrj8nHitlApprovalController {
 				parsed.data,
 				authorize,
 			);
-			if (!result.deduplicated) updates.emit(updateKey(projectId, approvalId));
+			if (!result.deduplicated) notifyHitlChange(projectId, approvalId);
 			return { ...result.result, deduplicated: result.deduplicated };
 		} catch (error) {
 			translateError(error);
@@ -555,12 +410,15 @@ export class Nrj8nHitlApprovalController {
 		};
 		res.once('close', close);
 		const authorizedApproval = this.authorizedApproval.bind(this);
+		const token = req.cookies?.[AUTH_COOKIE_NAME];
+		const auth = Container.get(AuthService);
 		async function* frames() {
 			let version = typeof last === 'string' ? Number(last) : 0;
 			const deadline = Date.now() + 15000;
 			let heartbeat = Date.now();
 			try {
 				while (Date.now() < deadline && !abort.signal.aborted) {
+					if (typeof token === 'string' && (await auth.authenticateUserByCookie(token)).id !== actorId) return;
 					const row = await authorizedApproval(actorId, projectId, workflowId, approvalId);
 					if (!row) return;
 					const data = snapshot(row, actorId);
@@ -578,8 +436,9 @@ export class Nrj8nHitlApprovalController {
 					if (data.expired || ['approved', 'rejected'].includes(row.status)) return;
 					await waitForChange(updateKey(projectId, approvalId), abort.signal);
 				}
-			} catch (error) {
-				if (!abort.signal.aborted) throw error;
+			} catch {
+				// No driver or session rejection detail in the progress payload.
+				return;
 			} finally {
 				res.off('close', close);
 				release();
@@ -587,6 +446,37 @@ export class Nrj8nHitlApprovalController {
 		}
 		return Readable.from(frames());
 	}
+	async streamTicket(
+		req: AuthenticatedRequest,
+		res: Response,
+		projectId: string,
+		workflowId: string,
+		approvalId: string,
+	) {
+		await this.requireProject(req, projectId);
+		const input = z.object({
+			schemaVersion: z.literal(1),
+			afterVersion: z.number().int().min(0).max(2147483647),
+		}).strict().safeParse(req.body);
+		if (!input.success) throw new BadRequestError('Invalid approval stream cursor.');
+		const origin = req.headers.origin;
+		const cookie = req.cookies?.[AUTH_COOKIE_NAME];
+		if (typeof origin !== 'string' || !validateWebSocketOrigin(req.headers).isValid ||
+			typeof cookie !== 'string' || !cookie) throw new ForbiddenError('Approval stream origin or session denied.');
+		const row = await this.authorizedApproval(req.user.id, projectId, workflowId, approvalId);
+		if (!row) throw new NotFoundError('Approval not found.');
+		if (input.data.afterVersion > row.version) throw new BadRequestError('Invalid approval stream cursor.');
+		await this.admit(projectId, 'f03:stream:' + req.user.id, res);
+		res.setHeader('Cache-Control', 'no-store');
+		return await this.withExecutor(async db => await issueHitlStreamTicket(db, {
+			tenant_id: projectId,
+			actor_id: req.user.id,
+			workflow_id: workflowId,
+			approval_id: approvalId,
+			after_version: input.data.afterVersion,
+		}, cookie, origin));
+	}
+
 	/** Worker-facing F41 gate. Only pinned immutable requests are accepted.
 	 * No HTTP caller can supply a decision, receipt, assignment or deadline. */
 	async runtimeStep(
@@ -756,6 +646,18 @@ export class Nrj8nHitlApprovalV2Controller {
 	) {
 		return await this.legacy.progress(req, res, projectId, workflowId, id);
 	}
+	@Post('/:projectId/:workflowId/:approvalId/stream-ticket')
+	@ProjectScope('workflow:read')
+	async streamTicket(
+		req: AuthenticatedRequest,
+		res: Response,
+		@Param('projectId') projectId: string,
+		@Param('workflowId') workflowId: string,
+		@Param('approvalId') id: string,
+	) {
+		return await this.legacy.streamTicket(req, res, projectId, workflowId, id);
+	}
+
 	@Post('/bridge/step/idempotency', { skipAuth: true, ipRateLimit: true })
 	async idempotency(req: Request, res: Response): Promise<void> {
 		await this.legacy.runtimeStep(req, res, 'step/idempotency');

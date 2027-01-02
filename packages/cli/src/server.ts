@@ -1,9 +1,9 @@
 import { inDevelopment, inProduction, ModuleRegistry } from '@n8n/backend-common';
 import { EventService, PostHogClient } from '@n8n/backend-services';
 import { AuthStrategyRegistry } from '@n8n/backend-services/auth';
-import { SecurityConfig } from '@n8n/config';
+import { DatabaseConfig, SecurityConfig } from '@n8n/config';
 import { EMBEDDED_SETTINGS_GLOBAL, HTML_NONCE_PLACEHOLDER, Time } from '@n8n/constants';
-import type { APIRequest, AuthenticatedRequest } from '@n8n/db';
+import { DataSource, type APIRequest, type AuthenticatedRequest } from '@n8n/db';
 import { Container, Service } from '@n8n/di';
 import { OperationalError } from '@n8n/errors';
 import { withTimeout } from '@n8n/utils/promise/with-timeout';
@@ -31,6 +31,8 @@ import { Push } from '@/push';
 import * as ResponseHelper from '@/response-helper';
 import { resolveContentSecurityPolicies } from '@/security/content-security-policy';
 import type { FrontendService } from '@/services/frontend.service';
+import { installHitlWebSocket } from '@/services/nrj8n-hitl-websocket';
+import { HITL_WS_PATH } from '@/services/nrj8n-hitl-stream-ticket';
 import { Telemetry } from '@/telemetry';
 import * as requestPath from '@/utils/request-path';
 import { setImmutableAssetHeaders } from '@/utils/static-asset-cache';
@@ -640,11 +642,14 @@ export class Server extends AbstractServer {
 		push.setupPushServer(restEndpoint, server, app);
 		chat.setup(server, app);
 		browserUse?.setup(server, app);
+		const hitlEnabled = this.dbConnection.options?.type === 'postgres';
+		if (hitlEnabled) installHitlWebSocket(server, Container.get(DataSource), Container.get(DatabaseConfig), Container.get(AuthService));
 		rejectUnknownWebSocketPaths(
 			server,
 			(path) =>
 				push.isWebSocketPath(path, restEndpoint) ||
 				chat.isWebSocketPath(path) ||
+				(hitlEnabled && path === HITL_WS_PATH) ||
 				(browserUse?.isWebSocketPath(path) ?? false),
 		);
 	}

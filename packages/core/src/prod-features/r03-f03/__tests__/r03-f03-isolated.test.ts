@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as FeatureModule from '../../../prod-batch-1/features/r03-f03-hitl-approvals';
+import { sha256Canonical } from '../../../prod-batch-1/shared/resilience-and-crypto';
 
 const repositoryRoot = resolve(__dirname, '../../../../../..');
 
@@ -135,6 +136,27 @@ describe('F03 authorization and deterministic approval deltas', () => {
 				now + 2,
 			),
 		).toThrow('already terminal');
+	});
+
+	it('checks canonical persisted checksums and rejects non-monotonic vote evidence', () => {
+		const first = row();
+		const valid = { ...first, auditChecksum: sha256Canonical({
+			tenantId: first.tenantId, idempotencyKey: first.idempotencyKey,
+			status: first.status, payload: first.payload,
+		}) };
+		expect(() => FeatureModule.assertHitlApprovalEvidence(valid)).not.toThrow();
+		expect(() => FeatureModule.assertHitlApprovalEvidence(first)).toThrow('Canonical approval evidence invalid');
+		const delta = FeatureModule.applyHitlDecision(valid, actor, input, now);
+		const voted = { ...valid, ...delta, version: 2 };
+		const signed = { ...voted, auditChecksum: sha256Canonical({
+			tenantId: voted.tenantId, id: voted.id, version: voted.version, status: voted.status, payload: voted.payload,
+		}) };
+		expect(() => FeatureModule.assertHitlApprovalEvidence(signed)).not.toThrow();
+		const corrupted = { ...signed.payload, lamportClock: 0 };
+		expect(() => FeatureModule.assertHitlApprovalEvidence({
+			...signed, payload: corrupted,
+			auditChecksum: sha256Canonical({tenantId: signed.tenantId, id: signed.id, version: signed.version, status: signed.status, payload: corrupted}),
+		})).toThrow('Canonical approval evidence invalid');
 	});
 
 	it('records a rejection without fabricating quorum', () => {

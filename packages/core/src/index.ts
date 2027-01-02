@@ -63,6 +63,7 @@ export {
 	createHitlApprovalTransaction,
 	decideHitlApprovalTransaction,
 	readF03CardSnapshot,
+	assertHitlApprovalEvidence,
 	commitF03CardDecisionInTransaction,
 	type HitlApprovalPayload,
 	type HitlWorkflowAuthorizer,

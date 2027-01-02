@@ -4,10 +4,18 @@ import {
 	linkUserToProject,
 	testDb,
 } from '@n8n/backend-test-utils';
+import { DatabaseConfig } from '@n8n/config';
 import { DataSource, ProjectRelationRepository } from '@n8n/db';
 import { Container } from '@n8n/di';
 import { createHash, generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { canonicalNrj8nJson } from 'n8n-core';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+
+import { AuthService } from '@/auth/auth.service';
+import { AUTH_COOKIE_NAME } from '@/constants';
+import { installHitlWebSocket } from '@/services/nrj8n-hitl-websocket';
+import { HITL_WS_PATH, HITL_WS_PROTOCOL, HITL_TICKET_PREFIX } from '@/services/nrj8n-hitl-stream-ticket';
 
 import { createMember, createOwner } from './shared/db/users';
 import { setupTestServer } from './shared/utils';
@@ -426,6 +434,127 @@ describe('F03 versioned durable F41 approval runtime', () => {
 				if (value === undefined) delete process.env[name];
 				else process.env[name] = value;
 			}
+		}
+	}, 90000);
+});
+
+describe('F03 binary WebSocket and compact reconnect', () => {
+	it('authenticates one-use session-bound tickets, sends ordered binary deltas and compacts missed votes', async () => {
+		const source = Container.get(DataSource);
+		await testDb.truncate(['User', 'Project']);
+		const owner = await createOwner(), a = await createMember(), b = await createMember();
+		const project = await createTeamProject(undefined, owner);
+		await linkUserToProject(a, project, 'project:admin');
+		await linkUserToProject(b, project, 'project:admin');
+		const workflow = await createWorkflow({}, project);
+		const path = '/api/v2/nrj8n/human-in-the-loop-approval-nodes/' + project.id + '/' + workflow.id;
+		const ownerAgent = testServer.authAgentFor(owner, { noRest: true });
+		const actor = testServer.authAgentFor(a, { noRest: true });
+		const reviewer = testServer.authAgentFor(b, { noRest: true });
+		const input = {
+			workflowId: workflow.id, nodeId: workflow.nodes[0].id, title: 'Binary progress gate',
+			requiredQuorum: 2, approvers: [a.id, b.id], expiresInSeconds: 3600,
+			metadata: { private: 'binary-private-fixture' },
+		};
+		const created = await ownerAgent.post(path).set('Idempotency-Key', 'binary-create').send(input);
+		if (source.options.type !== 'postgres') {
+			expect(created.status).toBe(503);
+			return;
+		}
+		expect(created.status).toBe(201);
+		const id = String(created.body.data.approvalId), detail = path + '/' + id;
+		const address = testServer.httpServer.address();
+		if (!address || typeof address === 'string') throw new Error('Test server port missing.');
+		const origin = 'http://127.0.0.1:' + address.port;
+		const auth = Container.get(AuthService);
+		const cookie = AUTH_COOKIE_NAME + '=' + auth.issueJWT(a, a.mfaEnabled, 'test-browser-id');
+		const otherCookie = AUTH_COOKIE_NAME + '=' + auth.issueJWT(b, b.mfaEnabled, 'test-browser-id');
+		const mint = async (afterVersion: number, session = cookie, requestDetail = detail) =>
+			await testServer.restlessAgent.post(requestDetail + '/stream-ticket').set('Host', '127.0.0.1:' + address.port)
+				.set('Origin', origin).set('Cookie', session).send({ schemaVersion: 1, afterVersion });
+		const stop = installHitlWebSocket(testServer.httpServer, source, Container.get(DatabaseConfig), auth);
+		const sockets: WebSocket[] = [];
+		const open = (ticket: string, session = cookie, requestOrigin = origin) => {
+			const ws = new WebSocket(origin.replace('http:', 'ws:') + HITL_WS_PATH,
+				[HITL_WS_PROTOCOL, HITL_TICKET_PREFIX + ticket], { headers: { Origin: requestOrigin, Cookie: session } });
+			sockets.push(ws);
+			return ws;
+		};
+		const readFrame = async (next: Promise<unknown[]>) => {
+			const [data, binary] = await next;
+			expect(binary).toBe(true);
+			expect(Buffer.isBuffer(data)).toBe(true);
+			if (!Buffer.isBuffer(data)) throw new Error('Expected binary frame.');
+			const text = data.toString('utf8');
+			expect(text).not.toContain('binary-private-fixture');
+			expect(text).not.toContain(b.id);
+			return JSON.parse(text) as Record<string, unknown>;
+		};
+		try {
+			expect((await mint(99)).status).toBe(400);
+			const minted = await mint(0);
+			expect(minted.status).toBe(200);
+			const ticket = String(minted.body.data.ticket);
+			expect(ticket).toMatch(/^[a-f0-9]{64}$/);
+			// The wrong session and a foreign origin must not consume a valid ticket.
+			await expect(once(open(ticket, otherCookie), 'open')).rejects.toThrow();
+			await expect(once(open(ticket, cookie, 'https://foreign.example.test'), 'open')).rejects.toThrow();
+			const socket = open(ticket);
+			const first = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
+			await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
+			expect(socket.protocol).toBe(HITL_WS_PROTOCOL);
+			expect(await readFrame(first)).toMatchObject({
+				schemaVersion: 1, kind: 'snapshot', id, baseVersion: 0, version: 1, lamportClock: 0,
+				snapshot: { status: 'pending', canVote: true, ownDecision: null },
+			});
+			await expect(once(open(ticket), 'open')).rejects.toThrow();
+			const next = once(socket, 'message', { signal: AbortSignal.timeout(5000) });
+			const vote = { version: 1, decision: 'approve', lamportClock: 0 };
+			expect((await actor.post(detail + '/decision').set('Idempotency-Key', 'binary-a').send(vote)).status).toBe(200);
+			expect(await readFrame(next)).toMatchObject({
+				kind: 'delta', id, baseVersion: 1, version: 2, lamportClock: 1,
+				delta: { status: 'pending', approvals: 1, ownDecision: 'approve', canVote: false },
+			});
+			const disconnected = once(socket, 'close');
+			socket.close();
+			await disconnected;
+			expect((await reviewer.post(detail + '/decision').set('Idempotency-Key', 'binary-b').send(vote)).status).toBe(200);
+			const reconnect = await mint(1);
+			expect(reconnect.status).toBe(200);
+			const resumed = open(String(reconnect.body.data.ticket));
+			const compacted = once(resumed, 'message', { signal: AbortSignal.timeout(5000) });
+			await once(resumed, 'open', { signal: AbortSignal.timeout(5000) });
+			expect(await readFrame(compacted)).toMatchObject({
+				kind: 'snapshot', baseVersion: 1, version: 3, lamportClock: 2,
+				snapshot: { status: 'approved', approvals: 2, quorumMet: true, canVote: false },
+			});
+			// A server-side expired ticket must be rejected without reading approval state.
+			const expiry = await mint(3);
+			expect(expiry.status).toBe(200);
+			const expiredTicket = String(expiry.body.data.ticket);
+			const tickets = source.driver.escape(Container.get(DatabaseConfig).tablePrefix + 'nrj8n_f03_stream_tickets');
+			const expiredDigest = createHash('sha256').update(expiredTicket, 'utf8').digest('hex');
+			await source.query(`UPDATE ${tickets} SET expires_at=clock_timestamp()-interval '1 millisecond' WHERE token_digest=$1`, [expiredDigest]);
+			await expect(once(open(expiredTicket), 'open')).rejects.toThrow();
+
+			// A live subscription must stop after the reviewer loses membership.
+			const otherGate = await ownerAgent.post(path).set('Idempotency-Key', 'binary-revoke')
+				.send({ ...input, title: 'Revoke live gate' });
+			expect(otherGate.status).toBe(201);
+			const otherDetail = path + '/' + String(otherGate.body.data.approvalId);
+			const grant = await mint(0, cookie, otherDetail);
+			expect(grant.status).toBe(200);
+			const revoked = open(String(grant.body.data.ticket));
+			const waiting = once(revoked, 'message', { signal: AbortSignal.timeout(5000) });
+			await once(revoked, 'open', { signal: AbortSignal.timeout(5000) });
+			expect(await readFrame(waiting)).toMatchObject({ kind: 'snapshot', version: 1 });
+			const ended = once(revoked, 'close', { signal: AbortSignal.timeout(5000) });
+			await Container.get(ProjectRelationRepository).delete({ projectId: project.id, userId: a.id });
+			expect((await ended)[0]).toBe(1008);
+			expect((await mint(3)).status).toBe(403);
+		} finally {
+			for (const socket of sockets) socket.terminate();
+			await stop();
 		}
 	}, 90000);
 });

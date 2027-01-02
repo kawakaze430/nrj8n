@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseApproval } from './nrj8n-approval-inbox.api';
+import { parseApproval, parseApprovalFrame } from './nrj8n-approval-inbox.api';
 const id = '11111111-1111-4111-8111-111111111111';
 const wire = {
 	id,
@@ -50,5 +50,38 @@ describe('F03 approval inbox scope and terminal vote guard', () => {
 			{ ...wire, ownDecision: 'reject' },
 		])
 			expect(() => parseApproval(bad, 'w', id)).toThrow();
+	});
+});
+
+describe('F03 binary frames and deterministic reconnect', () => {
+	const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).buffer;
+	const first = parseApproval(wire, 'w', id);
+	const delta = {
+		schemaVersion: 1, kind: 'delta', id, baseVersion: 1, version: 2, lamportClock: 1,
+		delta: {
+			status: 'pending', version: 2, lamportClock: 1, approvals: 1, decisionCount: 1,
+			ownDecision: 'approve', canVote: false, expired: false, quorumMet: false,
+		},
+	};
+	it('applies one exact ordered delta and rejects swapped, stale and private fields', () => {
+		const next = parseApprovalFrame(encode(delta), first);
+		expect(next).toMatchObject({ version: 2, approvals: 1, canVote: false });
+		for (const bad of [
+			{ ...delta, id: 'other' },
+			{ ...delta, baseVersion: 0 },
+			{ ...delta, lamportClock: 0 },
+			{ ...delta, delta: { ...delta.delta, metadata: { private: 'secret' } } },
+			{ ...delta, delta: { ...delta.delta, version: 3 } },
+		]) expect(() => parseApprovalFrame(encode(bad), first)).toThrow();
+		expect(() => parseApprovalFrame(encode(delta), next)).toThrow();
+		expect(() => parseApprovalFrame(JSON.stringify(delta), first)).toThrow();
+	});
+	it('compacts missed versions into a redacted full snapshot', () => {
+		const compacted = { ...wire, status: 'approved', version: 3, lamportClock: 2,
+			approvals: 2, decisionCount: 2, ownDecision: 'approve', canVote: false, quorumMet: true };
+		const result = parseApprovalFrame(encode({ schemaVersion: 1, kind: 'snapshot', id,
+			baseVersion: 1, version: 3, lamportClock: 2, snapshot: compacted }), first);
+		expect(result).toMatchObject({ version: 3, status: 'approved', quorumMet: true });
+		expect(JSON.stringify(result)).not.toContain('secret');
 	});
 });

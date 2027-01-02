@@ -232,6 +232,7 @@ export class HitlApprovalService {
 			.update(canonicalNrj8nJson({ actorId: principal.actorId, json }))
 			.digest('hex');
 		const replay = (record: FeatureStateRow<HitlApprovalPayload>): CreateHitlApprovalResult => {
+			assertHitlApprovalEvidence(record);
 			if (
 				record.payload.requestDigest !== requestDigest ||
 				record.payload.createdBy !== principal.actorId
@@ -319,6 +320,7 @@ export class HitlApprovalService {
 		const existing = await this.repo.findById(principal.tenantId, id);
 		if (!existing)
 			throw new HitlApprovalError('HITL_APPROVAL_NOT_FOUND', 'Approval not found.', 404);
+		assertHitlApprovalEvidence(existing);
 		const { status, payload } = applyHitlDecision(existing, principal, input);
 		const record = await this.repo.updateWithOptimisticLock({
 			tenantId: principal.tenantId,
@@ -473,20 +475,27 @@ export async function decideHitlApprovalTransaction(
 	);
 }
 
-/** F54 must reuse the actual F03 row/decision transaction, never maintain a
- * second approval ledger or perform a remote vote while holding a card lock. */
-export async function readF03CardSnapshot(
-	db: SqlQueryExecutor,
-	tenantId: string,
-	approvalId: string,
-	recipientActorId: string,
-) {
-	const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
-			db,
-			'nrj8n_core_f03_state_f03',
-		),
-		row = await repo.findById(tenantId, approvalId);
-	if (!row) return null;
+function validHitlVoteOrder(row: FeatureStateRow<HitlApprovalPayload>) {
+	const p = row.payload;
+	const created = Date.parse(p.cloudEvent.time), expiry = Date.parse(p.expiresAt);
+	if (!Number.isFinite(created) || !Number.isFinite(expiry) || expiry <= created ||
+		p.cloudEvent.tenantid !== row.tenantId || new Set(p.approvers).size !== p.approvers.length ||
+		!Number.isInteger(p.requiredQuorum) || p.requiredQuorum < 1 || p.requiredQuorum > p.approvers.length)
+		return false;
+	let clock = 0, previous = created;
+	for (const vote of p.decisions) {
+		const at = Date.parse(vote.decidedAt);
+		if (!['approve', 'reject', 'escalate'].includes(vote.decision) ||
+			!Number.isSafeInteger(vote.lamportClock) || vote.lamportClock <= clock ||
+			!Number.isFinite(at) || at < previous || at >= expiry) return false;
+		clock = vote.lamportClock;
+		previous = at;
+	}
+	return p.lamportClock === clock;
+}
+
+/** Validate persisted canonical approval evidence before any read or state change. */
+export function assertHitlApprovalEvidence(row: FeatureStateRow<HitlApprovalPayload>) {
 	const p = row.payload,
 		checksum =
 			row.version === 1
@@ -515,6 +524,7 @@ export async function readF03CardSnapshot(
 				: 'pending';
 	if (
 		checksum !== row.auditChecksum ||
+		!validHitlVoteOrder(row) ||
 		row.status !== status ||
 		p.quorumMet !== quorum ||
 		p.rejected !== rejects ||
@@ -527,6 +537,24 @@ export async function readF03CardSnapshot(
 			'Canonical approval evidence invalid.',
 			409,
 		);
+}
+
+/** F54 must reuse the actual F03 row/decision transaction, never maintain a
+ * second approval ledger or perform a remote vote while holding a card lock. */
+export async function readF03CardSnapshot(
+	db: SqlQueryExecutor,
+	tenantId: string,
+	approvalId: string,
+	recipientActorId: string,
+) {
+	const repo = new PostgresFeatureStateRepository<HitlApprovalPayload>(
+			db,
+			'nrj8n_core_f03_state_f03',
+		),
+		row = await repo.findById(tenantId, approvalId);
+	if (!row) return null;
+	assertHitlApprovalEvidence(row);
+	const p = row.payload;
 	return {
 		approvalId: row.id,
 		tenantId: row.tenantId,

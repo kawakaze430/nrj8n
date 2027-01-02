@@ -5,8 +5,7 @@ import {
 	inbox,
 	detail,
 	decide,
-	progressUrl,
-	parseApproval,
+	watchApprovalProgress,
 	type ApprovalSnapshot,
 	type Vote,
 } from './nrj8n-approval-inbox.api';
@@ -23,7 +22,7 @@ const projects = useProjectsStore(),
 	error = ref(''),
 	streamStatus = ref('');
 let generation = 0,
-	source: EventSource | null = null,
+	stopStream: (() => void) | null = null,
 	voteIdentity = '',
 	voteKey = '';
 const scope = () => ({ project: project.value, workflow: workflow.value });
@@ -32,8 +31,8 @@ const key = () =>
 		b.toString(16).padStart(2, '0'),
 	).join('');
 function stop() {
-	source?.close();
-	source = null;
+	stopStream?.();
+	stopStream = null;
 }
 function clearVote() {
 	pendingVote.value = null;
@@ -121,27 +120,12 @@ function subscribe(item: ApprovalSnapshot) {
 		streamStatus.value = 'Terminal snapshot';
 		return;
 	}
-	const stream = new EventSource(progressUrl(s, item.id), { withCredentials: true });
-	source = stream;
-	streamStatus.value = 'Connecting';
-	stream.onopen = () => {
-		if (g === generation && source === stream) streamStatus.value = 'Live';
-	};
-	stream.onerror = () => {
-		if (g === generation && source === stream)
-			streamStatus.value = 'Reconnecting; refresh if access changed.';
-	};
-	stream.addEventListener('progress', (event: Event) => {
-		if (g !== generation || source !== stream) return;
-		try {
-			if (!(event instanceof MessageEvent) || typeof event.data !== 'string')
-				throw Error('Invalid progress event.');
-			apply(parseApproval(JSON.parse(event.data) as unknown, s.workflow, item.id));
-		} catch {
-			stop();
-			streamStatus.value = 'Invalid progress; refresh required.';
-		}
-	});
+	stopStream = watchApprovalProgress(
+		s,
+		item,
+		(value) => { if (g === generation && selected.value?.id === item.id) apply(value); },
+		(value) => { if (g === generation && selected.value?.id === item.id) streamStatus.value = value; },
+	);
 }
 async function inspect(item: ApprovalSnapshot) {
 	await operate(async (g) => {
