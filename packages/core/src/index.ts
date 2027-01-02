@@ -53,3 +53,14 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	FairShareQueueService,
+	type FairShareAuthorizer,
+	type FairJobProvider,
+	type FairWorkerProvider,
+	type FairStartGate,
+	type FairReceiptProvider,
+	type PoolPolicy,
+	type TenantFairPolicy,
+} from './prod-batch-15/features/r03-f72-fair-share-queue';
