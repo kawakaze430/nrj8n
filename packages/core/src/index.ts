@@ -57,4 +57,4 @@ export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01
 export * from './prod-batch-3/features/r03-f12-mcp-tool-contract';
 export * from './prod-batch-3/features/r03-f12-strict-schema';
 
-export {ConfiguredF12Authority} from './prod-batch-3/features/r03-f12-configured-authority';
+export { ConfiguredF12Authority } from './prod-batch-3/features/r03-f12-configured-authority';
