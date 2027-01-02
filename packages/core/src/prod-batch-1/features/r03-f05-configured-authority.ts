@@ -7,7 +7,7 @@ import {
 } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalNrj8nJson } from '../db/nrj8n-mutation';
-import { digestHex, publicKeyId, type PolicyEvidence } from './r03-f05-manifest';
+import { digestHex, publicKeyId } from './r03-f05-manifest';
 import {
 	GitOpsVersioningError,
 	type GitOpsPrincipal,
@@ -464,7 +464,7 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority {
 				await this.request('policy', p, s, 'workflow/verify', { contentDigest, definition }),
 			);
 		if (raw.contentDigest !== contentDigest) throw denied();
-		return raw.checks as PolicyEvidence[];
+		return raw.checks;
 	};
 	async exportAllowed(
 		p: GitOpsPrincipal,
@@ -530,7 +530,7 @@ export class ConfiguredF05NativeAuthority implements F05NativeAuthority {
 			}),
 		);
 		return (
-			result.allowed === true &&
+			Object.is(result.allowed, true) &&
 			result.revisionDigest === governance.revisionDigest &&
 			result.reviewDigest === governance.reviewDigest
 		);

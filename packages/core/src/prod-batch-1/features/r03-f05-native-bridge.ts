@@ -449,7 +449,7 @@ export class NativeF05BridgeService {
 			contentDigest: i.contentDigest,
 			repository: i.repository,
 			artifactPath: i.artifactPath,
-			allowed: allowed === true,
+			allowed: Object.is(allowed, true),
 			expiresAtMs: Date.now() + 60000,
 		});
 	}
