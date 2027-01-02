@@ -90,22 +90,22 @@ describe('F32 actual restricted WASM worker and PostgreSQL capability effects', 
 		let changedGrant = false,
 			wrongInput = false;
 		const authority: PluginRuntimeAuthority = {
-			authorize: (p, w, ref) =>
-				Promise.resolve(
+			authorize: async (p, w, ref) =>
+				await Promise.resolve(
 					p.tenantId === tenantId && p.actorId === 'owner' && w === 'workspace' && bundles.has(ref),
 				),
-			readBundle: (p, w, ref) => {
+			readBundle: async (p, w, ref) => {
 				const b = bundles.get(ref)!;
-				return Promise.resolve({
+				return await Promise.resolve({
 					...b,
 					signature: ref === 'unsigned' ? '0'.repeat(128) : b.signature,
 					bytes: ref === 'tampered' ? Buffer.concat([b.bytes, Buffer.from([1])]) : b.bytes,
 				});
 			},
-			publisherKey: (p, k) =>
-				Promise.resolve(p.tenantId === tenantId && k === 'publisher' ? keys.publicKey : null),
-			resolveGrant: (p, w, ref, digest) =>
-				Promise.resolve<VerifiedPluginGrant>({
+			publisherKey: async (p, k) =>
+				await Promise.resolve(p.tenantId === tenantId && k === 'publisher' ? keys.publicKey : null),
+			resolveGrant: async (p, w, ref, digest) =>
+				await Promise.resolve<VerifiedPluginGrant>({
 					tenantId: p.tenantId,
 					workspaceId: w,
 					pluginRef: ref,
@@ -117,8 +117,8 @@ describe('F32 actual restricted WASM worker and PostgreSQL capability effects', 
 					endpoints: [{ ref: 'approved-endpoint', methods: ['GET'] }],
 					uiSlots: ['toolbar'],
 				}),
-			readHookContext: (p, w, ref, hookRef, grantDigest, manifestDigest) =>
-				Promise.resolve({
+			readHookContext: async (p, w, ref, hookRef, grantDigest, manifestDigest) =>
+				await Promise.resolve({
 					tenantId: p.tenantId,
 					actorId: wrongInput ? 'other' : p.actorId,
 					workspaceId: w,
