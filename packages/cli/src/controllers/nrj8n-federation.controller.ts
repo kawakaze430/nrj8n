@@ -94,10 +94,10 @@ export class Nrj8nFederationController {
 		// requests (and single-connection deployments) must not starve it.
 		const db = createNrj8nQueryExecutor(
 			{
-				query: async (sql, params, useStructuredResult) => {
+				query: async (sql, params) => {
 					const runner = this.dataSource.createQueryRunner();
 					try {
-						return await runner.query(sql, params, useStructuredResult);
+						return await runner.query(sql, params, true);
 					} finally {
 						await runner.release();
 					}
