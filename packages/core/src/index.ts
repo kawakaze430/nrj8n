@@ -42,6 +42,11 @@ export type { SqlQueryExecutor } from './prod-batch-1/db/postgres-repository';
 
 export {
 	CredentialVaultService,
+	CredentialVaultError,
+	CreateCredentialVaultSchema,
+	UpdateCredentialVaultSchema,
+	type VaultPrincipal,
+	type VaultAction,
 	type VaultKeyProvider,
 	type VaultAuthorizer,
 	type VaultKey,

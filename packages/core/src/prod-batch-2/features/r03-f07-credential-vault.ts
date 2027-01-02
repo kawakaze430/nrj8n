@@ -53,8 +53,9 @@ export const UpdateCredentialVaultSchema = z.discriminatedUnion('action', [
 		.strict(),
 ]);
 
-type Principal = { tenantId: string; actorId: string };
-type VaultAction = 'create' | 'read' | 'rotate' | 'revoke' | 'use';
+export type VaultPrincipal = { tenantId: string; actorId: string };
+type Principal = VaultPrincipal;
+export type VaultAction = 'create' | 'read' | 'rotate' | 'revoke' | 'use';
 export type VaultAuthorizer = (
 	principal: Principal,
 	provider: string,
@@ -78,6 +79,7 @@ interface VaultRow extends Record<string, unknown> {
 	tenant_id: string;
 	status: 'active' | 'revoked';
 	version: number;
+	audit_checksum: string;
 	payload_json: CredentialVaultPayload;
 }
 
@@ -95,7 +97,25 @@ const table = (db: SqlQueryExecutor) => qualifyNrj8nTable(db, 'nrj8n_core_f07_st
 const checksum = (payload: unknown) =>
 	createHash('sha256').update(canonicalNrj8nJson(payload)).digest('hex');
 
+function assertVaultRow(row: VaultRow) {
+	if (
+		!Number.isSafeInteger(row.version) ||
+		row.version < 1 ||
+		row.payload_json.revision !== row.version ||
+		row.audit_checksum !== checksum({
+			tenantId: row.tenant_id,
+			id: row.id,
+			payload: row.payload_json,
+			status: row.status,
+			version: row.version,
+		})
+	) {
+		throw new CredentialVaultError(503, 'VAULT_STATE_INVALID', 'Credential state integrity check failed.');
+	}
+}
+
 function metadata(row: VaultRow) {
+	assertVaultRow(row);
 	return {
 		id: row.id,
 		status: row.status,
@@ -109,10 +129,12 @@ function metadata(row: VaultRow) {
 }
 async function readRow(db: SqlQueryExecutor, tenantId: string, id: string, lock = false) {
 	const result = await db.query<VaultRow>(
-		`SELECT id,tenant_id,status,version,payload_json FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
+		`SELECT id,tenant_id,status,version,payload_json,audit_checksum FROM ${table(db)} WHERE tenant_id=$1 AND id=$2${lock ? ' FOR UPDATE' : ''}`,
 		[tenantId, id],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0];
+	if (row) assertVaultRow(row);
+	return row ?? null;
 }
 async function audit(db: SqlQueryExecutor, p: Principal, id: string, action: string) {
 	await new PostgresUsageLedgerRepository(db).append({
@@ -146,7 +168,7 @@ export class CredentialVaultService {
 		id: string | null,
 		action: VaultAction,
 	) {
-		if (!p.tenantId || !p.actorId || !(await this.authorize(p, provider, id, action)))
+		if (!p.tenantId || !p.actorId || !Object.is(await this.authorize(p, provider, id, action), true))
 			throw new CredentialVaultError(403, 'VAULT_ACCESS_DENIED', 'Credential access denied.');
 	}
 
@@ -165,6 +187,7 @@ export class CredentialVaultService {
 			const id = randomUUID(),
 				revision = 1;
 			const key = await this.keys.activeKey(p.tenantId);
+			await this.requireAccess(p, input.provider, null, 'create');
 			const envelope = sealCredential(
 				secret,
 				{ tenantId: p.tenantId, credentialId: id, provider: input.provider, revision },
@@ -188,7 +211,7 @@ export class CredentialVaultService {
 					};
 					const inserted = await db.query<VaultRow>(
 						`INSERT INTO ${table(db)}(id,tenant_id,idempotency_key,status,payload_json,audit_checksum)
-					 VALUES($1,$2,$3,'active',$4::jsonb,$5) RETURNING id,tenant_id,status,version,payload_json`,
+					 VALUES($1,$2,$3,'active',$4::jsonb,$5) RETURNING id,tenant_id,status,version,payload_json,audit_checksum`,
 						[
 							id,
 							p.tenantId,
@@ -226,7 +249,7 @@ export class CredentialVaultService {
 		)
 			throw new CredentialVaultError(400, 'VAULT_PAGE_INVALID', 'Invalid page.');
 		const { rows } = await this.db.query<VaultRow>(
-			`SELECT id,tenant_id,status,version,payload_json FROM ${table(this.db)}
+			`SELECT id,tenant_id,status,version,payload_json,audit_checksum FROM ${table(this.db)}
 			WHERE tenant_id=$1 ORDER BY updated_at DESC,id LIMIT $2 OFFSET $3`,
 			[p.tenantId, limit, offset],
 		);
@@ -236,7 +259,7 @@ export class CredentialVaultService {
 				allowed: await this.authorize(p, row.payload_json.provider, row.id, 'read'),
 			})),
 		);
-		return permitted.filter((item) => item.allowed).map((item) => metadata(item.row));
+		return permitted.filter((item) => Object.is(item.allowed, true)).map((item) => metadata(item.row));
 	}
 
 	async update(p: Principal, id: string, idempotencyKey: string, raw: unknown) {
@@ -265,6 +288,7 @@ export class CredentialVaultService {
 			// Resolve the active KEK outside the mutation callback; the DB callback does
 			// not call external systems or store plaintext.
 			const key = secret ? await this.keys.activeKey(p.tenantId) : null;
+			await this.requireAccess(p, visible.payload_json.provider, id, input.action);
 			return await this.coordinator.execute(
 				{
 					...p,
@@ -308,7 +332,7 @@ export class CredentialVaultService {
 					} else throw new Error('Credential rotation key unavailable.');
 					const updated = await db.query<VaultRow>(
 						`UPDATE ${table(db)} SET status=$3,payload_json=$4::jsonb,audit_checksum=$5,version=version+1,updated_at=clock_timestamp()
-					 WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json`,
+					 WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING id,tenant_id,status,version,payload_json,audit_checksum`,
 						[
 							p.tenantId,
 							id,

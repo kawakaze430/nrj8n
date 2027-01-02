@@ -162,6 +162,11 @@ describe('F07 encrypted credential lifecycle and tenant isolation', () => {
 			await expect(
 				service.update(owner, id, 'resurrect', { ...rotation, version: 3 }),
 			).rejects.toMatchObject({ code: 'VAULT_REVOKED' });
+			const victim = await service.create(owner, 'tamper-fixture', input);
+			await db.query(`UPDATE ${table} SET version=version+1,payload_json=jsonb_set(payload_json,'{revision}','2'::jsonb) WHERE tenant_id=$1 AND id=$2`, [tenantId, victim.result.id]);
+			await expect(service.getById(owner, victim.result.id)).rejects.toMatchObject({ code: 'VAULT_STATE_INVALID' });
+			await expect(service.resolveSecretForWorker(worker, victim.result.id)).rejects.toMatchObject({ code: 'VAULT_STATE_INVALID' });
+
 			await expect(
 				db.query(`DELETE FROM ${table} WHERE tenant_id=$1 AND id=$2`, [tenantId, id]),
 			).rejects.toThrow('Credential revocation history cannot be deleted');

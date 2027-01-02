@@ -309,6 +309,7 @@ onMounted(() => {
 				<p class="subtitle">{{ activeFeature.description }}</p>
 			</div>
 			<div class="sse-meta">
+				<RouterLink :to="{ name: 'Nrj8nCredentialVault' }">Native credential vault</RouterLink>
 				<span class="sse-label">SSE Stream:</span>
 				<code data-testid="sse-stream-url">{{ sseStreamUrl }}</code>
 			</div>

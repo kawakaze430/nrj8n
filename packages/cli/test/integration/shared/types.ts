@@ -46,6 +46,7 @@ type EndpointGroup =
 	| 'debug'
 	| 'project'
 	| 'nrj8n-foundation'
+	| 'nrj8n-credential-vault'
 	| 'role'
 	| 'roleMappingRule'
 	| 'provisioning'
@@ -115,7 +116,7 @@ export type SuperAgentTest = TestAgent;
 export interface TestServer {
 	app: Application;
 	httpServer: Server;
-	authAgentFor: (user: User) => TestAgent;
+	authAgentFor: (user: User, options?: { noRest?: boolean }) => TestAgent;
 	publicApiAgentFor: (user: User) => TestAgent;
 	publicApiAgentWithApiKey: (apiKey: string) => TestAgent;
 	publicApiAgentWithoutApiKey: () => TestAgent;

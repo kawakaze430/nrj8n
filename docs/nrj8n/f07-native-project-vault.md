@@ -1,0 +1,17 @@
+# F07 native project credential vault (partial production acceptance)
+
+F07 adds a PostgreSQL-only management surface at `/api/v2/nrj8n/credential-vault-oauth-broker/:projectId/vault` and the authenticated editor page `/prod-control-plane/credential-vault`. Native project membership, project-update and credential-specific scopes are checked against current database records. User-facing routes return validated metadata only. New or rotated secrets use random per-revision AES-GCM DEKs wrapped by a versioned project KEK; stored checksums are verified on all reads and writes. No raw secret endpoint exists; the original F07 internal worker method remains a disjoint trusted entry point.
+
+Operator configuration (names only, no key material):
+
+```json
+{"version":1,"requestKeyEnv":"NRJ8N_F07_KEY_REQUEST","tenants":[{"tenantId":"project-id","activeKeyId":"v1","keys":[{"id":"v1","env":"NRJ8N_F07_KEY_PROJECT_V1"},{"id":"v2","env":"NRJ8N_F07_KEY_PROJECT_V2"}],"providers":["service-key"]}]}
+```
+
+Set `NRJ8N_F07_KEYRING` to the JSON above with real project IDs. Populate referenced environment variables through the deployment secret manager with independent 32-byte random values in lowercase hex, identically across all pods; keep historic key ids/material immutable and retained until all dependent ciphertext/backup retention expires. Never publish keys in Git, request logs, project expressions or settings. The process adapter rejects duplicate key references, missing/unlisted project/provider, invalid/zero keys and reuse of request HMAC as a KEK. Rotate a secret by switching active key id and submitting the current credential version and replacement bytes; revocation is irreversible and cannot recall previously issued secrets/backups. Provider outage is an explicit 503 and never a plaintext/local fallback. Read and revocation remain available when a KEK is unavailable, provided request identity configuration remains valid.
+
+Requests must use `schemaVersion: 1` and exactly one Idempotency-Key for mutations. Conflicting payloads fail with 409; stale updates must refresh state. Progress SSE returns only metadata and rechecks access, bounds each connection and closes on revocation. The editor credentials stay in memory only, clears password fields on submit/unmount, uses native session auth, and declines malformed/secret-bearing response records.
+
+**Scope separation:** service-specific secrets in this vault are not a shadow copy of n8n's existing project OAuth credentials. Native OAuth connections are still held in the canonical n8n Credentials service. This deployment key injection adapter is not evidence of direct HashiCorp Vault transit, AWS KMS or GCP KMS calls. The native OAuth refresh/exchange broker, durable downstream queue and per-target circuit/backoff, direct KMS adapters, secure workflow capability binding, real provider tests, browser E2E, 10k triggers/min and <500ms fallback remain acceptance work. Do not merge based on this document alone.
+
+Required hosted PostgreSQL fixture `nrj8n-f07-api.test.ts` covers actual mounted native paths, authentication, cross-project denial, versioned request, deduplication, KEK outage, rotation, revocation, SSE and no plaintext/metadata leaks. Existing PostgreSQL lifecycle fixture remains and gains tampered-row integrity assertions. UI client tests verify strict DTO, request version/idempotency, same-origin routing and malformed responses.
