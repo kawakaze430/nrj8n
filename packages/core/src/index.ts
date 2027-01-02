@@ -53,3 +53,25 @@ export { PostgresFeatureStateRepository } from './prod-batch-1/db/postgres-repos
 
 export * from './prod-batch-1/features/r03-f01-canonical-handoff';
 export { ConfiguredCanonicalDagAuthority } from './prod-batch-1/features/r03-f01-configured-authority';
+
+export {
+	AutonomousAgentService,
+	AutonomousAgentError,
+	CreateAutonomousAgentRunSchema,
+	UpdateAutonomousAgentRunSchema,
+	type AutonomousAgentAuthority,
+	type VerifiedAgentProfile,
+} from './prod-batch-7/features/r03-f35-autonomous-agent';
+export {
+	agentDigest,
+	validatePlanDagKahn,
+	compileBoundedPlan,
+	signAgentPlan,
+	verifyAgentPlan,
+	signAgentStep,
+	verifyAgentStep,
+	formatAgentSseFrame,
+	type AgentPlanReceipt,
+	type AgentStepReceipt,
+	type AgentToolPolicy,
+} from './prod-batch-7/features/r03-f35-verified-plan';
