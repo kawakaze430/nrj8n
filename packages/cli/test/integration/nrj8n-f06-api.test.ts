@@ -153,7 +153,9 @@ describe('F06 native queue autoscaling with real Bull/Redis and PostgreSQL', () 
 			await expect(
 				Container.get(PoolConfigService).setProjectPoolSettings(foreign.id, { defaultPool: pool }),
 			).rejects.toThrow('dedicated worker pool');
-			expect(await Container.get(ProjectPoolSettingsRepository).getDefaultPool(foreign.id)).not.toBe(pool);
+			expect(
+				await Container.get(ProjectPoolSettingsRepository).getDefaultPool(foreign.id),
+			).not.toBe(pool);
 			expect((await a.get(root)).body.data.items).toEqual([{ queueName, policy: null }]);
 			expect((await stranger.get(root)).body.data.items).toEqual([]);
 			const created = await a
