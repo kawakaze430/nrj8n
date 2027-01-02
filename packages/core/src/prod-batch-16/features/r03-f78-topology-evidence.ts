@@ -317,6 +317,30 @@ export function validateTopologyTelemetry(raw: unknown, expected: TopologyScope,
 		throw bad('Invalid R07 trace hotspot inventory.');
 	return t;
 }
+function validateNodeChangeProof(
+	a: Node,
+	b: Node,
+	c: Exclude<TopologyCandidate['changes'][number], { kind: 'parallelize_branches' }>,
+) {
+	switch (c.kind) {
+		case 'batch_requests':
+			if (b.batchSize !== c.batchSize || b.batchSize <= a.batchSize)
+				throw bad('Batch change proof mismatch.');
+			break;
+		case 'prefix_cache':
+			if (
+				b.cacheTtlSeconds !== c.ttlSeconds ||
+				b.cacheScope !== c.scope ||
+				(a.cacheTtlSeconds === b.cacheTtlSeconds && a.cacheScope === b.cacheScope)
+			)
+				throw bad('Cache change proof mismatch.');
+			break;
+		case 'llm_to_slm_downgrade':
+			if (a.modelRef === null || a.modelRef === b.modelRef || b.modelRef !== c.modelRef)
+				throw bad('Model change proof mismatch.');
+			break;
+	}
+}
 function safeNodeChange(
 	a: Node,
 	b: Node,
@@ -339,24 +363,7 @@ function safeNodeChange(
 		if (c.kind === 'parallelize_branches' || kinds.has(c.kind) || !allowed.includes(c.kind))
 			throw bad('Duplicate or unapproved optimization.');
 		kinds.add(c.kind);
-		switch (c.kind) {
-			case 'batch_requests':
-				if (b.batchSize !== c.batchSize || b.batchSize <= a.batchSize)
-					throw bad('Batch change proof mismatch.');
-				break;
-			case 'prefix_cache':
-				if (
-					b.cacheTtlSeconds !== c.ttlSeconds ||
-					b.cacheScope !== c.scope ||
-					(a.cacheTtlSeconds === b.cacheTtlSeconds && a.cacheScope === b.cacheScope)
-				)
-					throw bad('Cache change proof mismatch.');
-				break;
-			case 'llm_to_slm_downgrade':
-				if (a.modelRef === null || a.modelRef === b.modelRef || b.modelRef !== c.modelRef)
-					throw bad('Model change proof mismatch.');
-				break;
-		}
+		validateNodeChangeProof(a, b, c);
 	}
 	if (
 		(a.batchSize !== b.batchSize) !== kinds.has('batch_requests') ||
