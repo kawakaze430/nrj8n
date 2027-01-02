@@ -26,14 +26,19 @@ export class Nrj8nGitOpsVersioningController{
 		if(!this.dataSource.isInitialized||this.dataSource.options.type!=='postgres')throw new ServiceUnavailableError('Native GitOps revision evidence requires PostgreSQL.');
 		let authority:ConfiguredF05NativeAuthority;
 		try{authority=new ConfiguredF05NativeAuthority(process.env.NRJ8N_F05_AUTHORITY??'',name=>process.env[name],async(p,s,a,e)=>await this.actualAcl(p,s,a,e));}catch{throw new ServiceUnavailableError('Native GitOps revision authority is not configured.');}
-		const runner=this.dataSource.createQueryRunner();try{
-			await runner.connect();const db=createNrj8nQueryExecutor(runner,this.databaseConfig.tablePrefix);
+		const dataSource=this.dataSource;
+		// Read and release before starting the separate canonical transaction.
+		const db=createNrj8nQueryExecutor({async query(sql,params,useStructuredResult){
+			const runner=dataSource.createQueryRunner();
+			try{return await runner.query(sql,params,useStructuredResult);}finally{await runner.release();}
+		}},this.databaseConfig.tablePrefix);
+		try{
 			res.setHeader('Cache-Control','no-store');
 			return await work(new NativeF05BridgeService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>this.dataSource.createQueryRunner(),tablePrefix:this.databaseConfig.tablePrefix}),authority.encryptionKey,authority.revisionKey,authority.bridgeKey,authority),authority,db);
 		}catch(error){
 			if(error instanceof GitOpsVersioningError){if(error.statusCode===404)throw new NotFoundError(error.message);if(error.statusCode===403)throw new ForbiddenError(error.message);if(error.statusCode===503)throw new ServiceUnavailableError(error.message);if(error.statusCode===400)throw new BadRequestError(error.message);throw new ConflictError(error.message);}
 			if(error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);if(error instanceof z.ZodError)throw new BadRequestError('Invalid canonical GitOps request.');throw error;
-		}finally{await runner.release();}
+		}
 	}
 	private async native(req:AuthenticatedRequest,res:Response,projectId:string,workflowId:string,work:(svc:NativeF05BridgeService,p:GitOpsPrincipal,s:F05BridgeScope)=>Promise<unknown>){
 		rejectSpoofed(req);const p={tenantId:projectId,actorId:req.user.id},s={workspaceId:projectId,workflowId};

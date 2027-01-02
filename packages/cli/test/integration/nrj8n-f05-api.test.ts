@@ -1,7 +1,7 @@
 import {createTeamProject,createWorkflow,testDb} from '@n8n/backend-test-utils';
 import {DataSource} from '@n8n/db';
 import {Container} from '@n8n/di';
-import {publicKeyId,GITOPS_GENESIS} from 'n8n-core';
+import {ErrorReporter,publicKeyId,GITOPS_GENESIS} from 'n8n-core';
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {vi} from 'vitest';
 import {createMember,createOwner} from './shared/db/users';
@@ -36,12 +36,14 @@ describe('F05 actual authenticated host API and raw F53 canonical bridge wire',(
 			const body={service:'policy',principal:req.principal,scope:req.scope,purpose,requestDigest:digest(req.request),keyId:publicKeyId(policy.publicKey),expiresAtMs:Date.now()+60000,result};
 			const signature=sign(null,Buffer.from(canonical(['nrj8n-f05-native-v1',body])),policy.privateKey).toString('hex');return await Promise.resolve(new Response(JSON.stringify({body,signature})));
 		});
-		const made=await agent.post(path+'/revisions').set('Idempotency-Key','one').send(input);expect(made.status,JSON.stringify(made.body)).toBe(200);
+		const reported=vi.spyOn(Container.get(ErrorReporter),'error');
+		const diagnostic=(body:unknown)=>JSON.stringify({body,errors:reported.mock.calls.map(([error])=>error instanceof Error?error.stack:String(error))});
+		const made=await agent.post(path+'/revisions').set('Idempotency-Key','one').send(input);expect(made.status,diagnostic(made.body)).toBe(200);
 		const v=made.body.data.result as {revisionId:string;revisionDigest:string};const meta=await agent.get(path+'/revisions/'+v.revisionDigest);expect(meta.status).toBe(200);expect(meta.body.data.revisionDigest).toBe(v.revisionDigest);expect(meta.body.data).not.toHaveProperty('definition');
 		const request={principal:{tenantId:project.id,actorId:member.id},scope:{workspaceId:project.id,workflowId:workflow.id},revisionDigest:v.revisionDigest},bridgePath=root+'bridge/revision/read';
 		expect((await server.restlessAgent.post(bridgePath).send(request)).status).toBe(403);
 		expect((await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+('wrong'.repeat(10))).send(request)).status).toBe(403);
-		const response=await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send(request);expect(response.status,JSON.stringify(response.body)).toBe(200);expect(response.body.definition).toEqual(definition);expect(response.body).not.toHaveProperty('data');
+		const response=await server.restlessAgent.post(bridgePath).set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send(request);expect(response.status,diagnostic(response.body)).toBe(200);expect(response.body.definition).toEqual(definition);expect(response.body).not.toHaveProperty('data');
 		const exportResponse=await server.restlessAgent.post(root+'bridge/export/authorize').set('Authorization','Bearer '+process.env.F05_TEST_BRIDGE_TOKEN).send({...request,repository:profile.repository,artifactPath:profile.artifactPath,contentDigest:response.body.manifest.contentDigest});expect(exportResponse.status).toBe(200);expect(exportResponse.body.body.allowed).toBe(true);
 		expect((await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','bypass').send({action:'promote',targetEnvironment:'production',expectedActiveDigest:null})).status).toBe(400);
 		const staged=await agent.post(path+'/revisions/'+v.revisionId+'/promotions').set('Idempotency-Key','stage').send({action:'promote',targetEnvironment:'staging',expectedActiveDigest:null});expect(staged.status).toBe(200);
