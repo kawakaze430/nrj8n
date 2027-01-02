@@ -31,20 +31,24 @@ export class Nrj8nEmbeddedIpaasController{
 			if(!adminReq||!projectId||p.actorId!==adminReq.user.id||p.tenantId!==projectId||workspaceId!==projectId)return false;
 			try{return await userHasScopes(adminReq.user,['project:update'],false,{projectId});}catch{return false;}
 		});}catch{throw new ServiceUnavailableError('Native embedded authority is not configured.');}
-		const runner=this.dataSource.createQueryRunner();try{
-			await runner.connect();const db=createNrj8nQueryExecutor(runner,this.databaseConfig.tablePrefix);
+		const source=this.dataSource;
+		// Release read connections before transactional embedded mutations.
+		const db=createNrj8nQueryExecutor({async query(sql,params,structured){
+			const runner=source.createQueryRunner();try{return await runner.query(sql,params,structured);}finally{await runner.release();}
+		}},this.databaseConfig.tablePrefix);
+		try{
 			if(adminReq&&projectId){const limit=await new PostgresTenantRateLimiter(db,{capacity:60,refillPerSecond:1}).consume(projectId,'f55:admin');if(!limit.allowed){res.setHeader('Retry-After',String(limit.retryAfterSeconds));throw new TooManyRequestsError('Embedded administration rate exceeded.');}}
 			res.setHeader('Cache-Control','no-store');return await work(new EmbeddedIpaasService(db,new Nrj8nMutationCoordinator({databaseType:this.dataSource.options.type,createRunner:()=>this.dataSource.createQueryRunner(),tablePrefix:this.databaseConfig.tablePrefix}),authority,authority.issuer,authority.signKey,authority.verifyKey,authority.pkceKey));
 		}catch(error){
 			if(error instanceof EmbeddedIpaasError){if(error.statusCode===403)throw new ForbiddenError(error.message);if(error.statusCode===429)throw new TooManyRequestsError(error.message);if(error.statusCode===503)throw new ServiceUnavailableError(error.message);throw new ConflictError(error.message);}
 			if(error instanceof EmbedProtocolError)throw new ForbiddenError(error.message);if(error instanceof Nrj8nIdempotencyConflict)throw new ConflictError(error.message);if(error instanceof z.ZodError)throw new BadRequestError('Invalid embedded request.');throw error;
-		}finally{await runner.release();}
+		}
 	}
 	private async adminProject(req:AuthenticatedRequest,projectId:string){rejectSpoofed(req);if(!await this.projectRepository.existsBy({id:projectId}))throw new NotFoundError('Project not found.');}
 	@Post('/:projectId/admin')
 	@ProjectScope('project:update')
 	async register(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string):Promise<unknown>{
-		await this.adminProject(req,projectId);const p=Register.safeParse(req.body as unknown);if(!p.success||p.data.input.workspaceId!==projectId)throw new BadRequestError('Invalid customer registration.');
+		await this.adminProject(req,projectId);const p=Register.safeParse(req.body);if(!p.success||p.data.input.workspaceId!==projectId)throw new BadRequestError('Invalid customer registration.');
 		return await this.service(res,async svc=>await svc.create({tenantId:projectId,actorId:req.user.id},p.data.idempotencyKey,p.data.input),req,projectId);
 	}
 	@Get('/:projectId/admin/:registrationId')
@@ -55,7 +59,7 @@ export class Nrj8nEmbeddedIpaasController{
 	@Post('/:projectId/admin/:registrationId')
 	@ProjectScope('project:update')
 	async administration(req:AuthenticatedRequest,res:Response,@Param('projectId')projectId:string,@Param('registrationId')registrationId:string):Promise<unknown>{
-		await this.adminProject(req,projectId);const p=Admin.safeParse(req.body as unknown);if(!p.success)throw new BadRequestError('Invalid embedded administration operation.');
+		await this.adminProject(req,projectId);const p=Admin.safeParse(req.body);if(!p.success)throw new BadRequestError('Invalid embedded administration operation.');
 		return await this.service(res,async svc=>{const actor={tenantId:projectId,actorId:req.user.id};return p.data.action==='issue'?await svc.issue(actor,registrationId,p.data.input):await svc.update(actor,p.data.idempotencyKey,registrationId,p.data.input);},req,projectId);
 	}
 	@Options('/:projectId/client/:registrationId',{skipAuth:true,ipRateLimit:true})
@@ -68,7 +72,7 @@ export class Nrj8nEmbeddedIpaasController{
 	@Post('/:projectId/client/:registrationId',{skipAuth:true,ipRateLimit:true})
 	async client(req:Request,res:Response,@Param('projectId')projectId:string,@Param('registrationId')registrationId:string):Promise<unknown>{
 		rejectSpoofed(req);const origin=req.get('Origin'),token=bearer(req);if(!origin)throw new ForbiddenError('Embedded browser origin required.');
-		const p=EmbedAction.safeParse(req.body as unknown);if(!p.success)throw new BadRequestError('Invalid embedded client request.');
+		const p=EmbedAction.safeParse(req.body);if(!p.success)throw new BadRequestError('Invalid embedded client request.');
 		return await this.service(res,async svc=>{
 			if(!await svc.originAllowed(projectId,registrationId,origin))throw new ForbiddenError('Embedded origin not allowed.');cors(res,origin);const i=p.data;
 			switch(i.action){

@@ -21,7 +21,7 @@ export class CreateNrj8nEmbeddedCustomerCapabilities1796655486755 implements Rev
 			IF to_jsonb(OLD)->>'version' IS NOT NULL AND (to_jsonb(NEW)->>'version')::integer<>(to_jsonb(OLD)->>'version')::integer+1 THEN RAISE EXCEPTION 'Embedded version conflict'; END IF;
 			RETURN NEW; END; $$`);
 		const quotaGuard=escape.functionName('nrj8n_f55_quota_guard');
-		await runQuery(`CREATE FUNCTION ${quotaGuard}() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF TG_OP='DELETE' OR NEW.reserved<OLD.reserved OR (to_jsonb(NEW)-'reserved') IS DISTINCT FROM (to_jsonb(OLD)-'reserved') THEN RAISE EXCEPTION 'Monthly quota cannot be replenished or rebound'; END IF; RETURN NEW; END; $`);
+		await runQuery(`CREATE FUNCTION ${quotaGuard}() RETURNS trigger LANGUAGE plpgsql AS $nrj8n_f55_quota$ BEGIN IF TG_OP='DELETE' OR NEW.reserved<OLD.reserved OR (to_jsonb(NEW)-'reserved') IS DISTINCT FROM (to_jsonb(OLD)-'reserved') THEN RAISE EXCEPTION 'Monthly quota cannot be replenished or rebound'; END IF; RETURN NEW; END; $nrj8n_f55_quota$`);
 		await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f55_quota_guard')} BEFORE UPDATE OR DELETE ON ${quota} FOR EACH ROW EXECUTE FUNCTION ${quotaGuard}()`);
 		for(const [name,table] of [['registration',reg],['session',sessions],['oauth',oauth],['connection',connections],['invocation',invocations]])await runQuery(`CREATE TRIGGER ${escape.triggerName('nrj8n_f55_'+name+'_guard')} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${guard}('${name}')`);
 	}
