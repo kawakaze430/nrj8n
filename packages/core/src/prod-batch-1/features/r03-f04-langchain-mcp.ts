@@ -222,12 +222,26 @@ function normalize(raw: CreateInput) {
 
 /** All reads and transitions verify the original durable evidence. */
 export function assertAgentRunIntegrity(row: FeatureStateRow<AgentOrchestrationPayload>) {
-	const expected = row.status === 'queued'
-		? sha256Canonical({tenantId:row.tenantId,idempotencyKey:row.idempotencyKey,status:'queued',payload:row.payload})
-		: sha256Canonical({id:row.id,status:row.status,version:row.version,payload:row.payload});
-	if (!AgentRunStatusSchema.safeParse(row.status).success || row.auditChecksum !== expected ||
-		(row.status === 'queued' ? row.version !== 1 : row.version !== 2)) {
-		throw new AgentRunError(409,'AGENT_STATE_INTEGRITY','Agent run evidence changed.');
+	const expected =
+		row.status === 'queued'
+			? sha256Canonical({
+					tenantId: row.tenantId,
+					idempotencyKey: row.idempotencyKey,
+					status: 'queued',
+					payload: row.payload,
+				})
+			: sha256Canonical({
+					id: row.id,
+					status: row.status,
+					version: row.version,
+					payload: row.payload,
+				});
+	if (
+		!AgentRunStatusSchema.safeParse(row.status).success ||
+		row.auditChecksum !== expected ||
+		(row.status === 'queued' ? row.version !== 1 : row.version !== 2)
+	) {
+		throw new AgentRunError(409, 'AGENT_STATE_INTEGRITY', 'Agent run evidence changed.');
 	}
 }
 
@@ -434,7 +448,12 @@ export async function createAgentRunTransaction(
 			request: { requestDigest },
 		},
 		async (db) => {
-			if (!Object.is(await authorize(principal, input.modelRoute, input.allowedTools), true)) throw new AgentRunError(403,'AGENT_RUN_FORBIDDEN','Model route or requested tools are forbidden.');
+			if (!Object.is(await authorize(principal, input.modelRoute, input.allowedTools), true))
+				throw new AgentRunError(
+					403,
+					'AGENT_RUN_FORBIDDEN',
+					'Model route or requested tools are forbidden.',
+				);
 			const service = new LangChainMcpService({
 				repo: new PostgresFeatureStateRepository<AgentOrchestrationPayload>(
 					db,
@@ -461,15 +480,34 @@ export async function createAgentRunTransaction(
 }
 
 /** Select only the authenticated creator's rows, before pagination. */
-export async function listOwnAgentRuns(db:SqlQueryExecutor,p:AgentPrincipal,limit=50,offset=0) {
-	if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1000000) throw new AgentRunError(400,'INVALID_PAGE','Invalid agent run page.');
-	const table=qualifyNrj8nTable(db,'nrj8n_core_f04_state_f04');
-	const ids=await db.query<{id:string}>(`SELECT id FROM ${table} WHERE tenant_id=$1 AND payload_json->>'createdBy'=$2 ORDER BY updated_at DESC,id LIMIT $3 OFFSET $4`,[p.tenantId,p.actorId,limit,offset]);
-	const repo=new PostgresFeatureStateRepository<AgentOrchestrationPayload>(db,'nrj8n_core_f04_state_f04');
-	const rows=[];
-	for(const {id} of ids.rows){
-		const row=await repo.findById(p.tenantId,id);
-		if(!row||row.payload.createdBy!==p.actorId)throw new AgentRunNotFoundError();
+export async function listOwnAgentRuns(
+	db: SqlQueryExecutor,
+	p: AgentPrincipal,
+	limit = 50,
+	offset = 0,
+) {
+	if (
+		!Number.isSafeInteger(limit) ||
+		limit < 1 ||
+		limit > 100 ||
+		!Number.isSafeInteger(offset) ||
+		offset < 0 ||
+		offset > 1000000
+	)
+		throw new AgentRunError(400, 'INVALID_PAGE', 'Invalid agent run page.');
+	const table = qualifyNrj8nTable(db, 'nrj8n_core_f04_state_f04');
+	const ids = await db.query<{ id: string }>(
+		`SELECT id FROM ${table} WHERE tenant_id=$1 AND payload_json->>'createdBy'=$2 ORDER BY updated_at DESC,id LIMIT $3 OFFSET $4`,
+		[p.tenantId, p.actorId, limit, offset],
+	);
+	const repo = new PostgresFeatureStateRepository<AgentOrchestrationPayload>(
+		db,
+		'nrj8n_core_f04_state_f04',
+	);
+	const rows = [];
+	for (const { id } of ids.rows) {
+		const row = await repo.findById(p.tenantId, id);
+		if (!row || row.payload.createdBy !== p.actorId) throw new AgentRunNotFoundError();
 		assertAgentRunIntegrity(row);
 		rows.push(row);
 	}
@@ -928,7 +966,10 @@ export async function dispatchAgentRunBatch(
 			!data ||
 			typeof data !== 'object' ||
 			Array.isArray(data) ||
-			typeof data.runId !== 'string' || claim.tenantId !== worker.tenantId || claim.topic !== AGENT_RUN_TOPIC || claim.eventKey !== 'agent:' + data.runId
+			typeof data.runId !== 'string' ||
+			claim.tenantId !== worker.tenantId ||
+			claim.topic !== AGENT_RUN_TOPIC ||
+			claim.eventKey !== 'agent:' + data.runId
 		) {
 			throw new AgentRunError(409, 'INVALID_AGENT_INTENT', 'Invalid agent run identity.');
 		}
@@ -941,8 +982,18 @@ export async function dispatchAgentRunBatch(
 			row.status === 'cancelled'
 				? { status: 'failed', failureCode: 'INVALID_RUN', toolTrace: [] }
 				: await executeGroundedAgentRun(row, encryptionKey, authorize, inference, tools);
-		if (row.status !== 'cancelled' && !Object.is(await authorize({tenantId:row.tenantId,actorId:row.payload.createdBy},row.payload.modelRoute,row.payload.allowedTools),true)) {
-			outcome={status:'failed',failureCode:'POLICY_DENIED',toolTrace:outcome.toolTrace};
+		if (
+			row.status !== 'cancelled' &&
+			!Object.is(
+				await authorize(
+					{ tenantId: row.tenantId, actorId: row.payload.createdBy },
+					row.payload.modelRoute,
+					row.payload.allowedTools,
+				),
+				true,
+			)
+		) {
+			outcome = { status: 'failed', failureCode: 'POLICY_DENIED', toolTrace: outcome.toolTrace };
 		}
 		results.push(
 			await finalizeAgentLease(

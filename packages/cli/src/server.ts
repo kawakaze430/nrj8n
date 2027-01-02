@@ -140,8 +140,11 @@ export class Server extends AbstractServer {
 		this.endpointPresetCredentials = this.globalConfig.credentials.overwrite.endpoint;
 
 		await super.start();
-		if(this.dbConnection.options.type==='postgres'&&process.env.NRJ8N_F04_AUTO_TICK==='true'){
-			const {Nrj8nAgentHost}=await import('@/services/nrj8n-agent-host.js');
+		if (
+			this.dbConnection.options.type === 'postgres' &&
+			process.env.NRJ8N_F04_AUTO_TICK === 'true'
+		) {
+			const { Nrj8nAgentHost } = await import('@/services/nrj8n-agent-host.js');
 			Container.get(Nrj8nAgentHost).start();
 		}
 		this.logger.debug(`Server ID: ${this.instanceSettings.hostId}`);

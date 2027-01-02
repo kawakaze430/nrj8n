@@ -39,7 +39,9 @@ export class CreateNrj8nAgentRunState1796655486704 implements ReversibleMigratio
 		)`);
 		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f04_tenant_updated')}
 			ON ${table} (tenant_id, updated_at DESC)`);
-		await runQuery(`CREATE INDEX ${escape.indexName('nrj8n_f04_creator_updated')} ON ${table}(tenant_id,(payload_json->>'createdBy'),updated_at DESC,id)`);
+		await runQuery(
+			`CREATE INDEX ${escape.indexName('nrj8n_f04_creator_updated')} ON ${table}(tenant_id,(payload_json->>'createdBy'),updated_at DESC,id)`,
+		);
 		const guard = escape.functionName('nrj8n_f04_run_guard');
 		await runQuery(`CREATE FUNCTION ${guard}() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
