@@ -56,20 +56,20 @@ describe('F17 physical PostgreSQL partitions and verifiable backup replica', () 
 				corrupt = false,
 				writes = 0;
 			const authority: StoragePartitionAuthority = {
-				authorize: (p, w, d, a) =>
-					Promise.resolve(
+				authorize: async (p, w, d, a) =>
+					await Promise.resolve(
 						[tenantId, other.tenantId].includes(p.tenantId) &&
 							w === 'workspace' &&
 							d === 'dataset' &&
 							(p.actorId === 'owner' || (p.actorId === 'worker' && a === 'backup')),
 					),
-				authorizeWorker: (p) => Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
-				authorizeKey: (p, d, k) =>
-					Promise.resolve(
+				authorizeWorker: async (p) => await Promise.resolve(p.tenantId === tenantId && p.actorId === 'worker'),
+				authorizeKey: async (p, d, k) =>
+					await Promise.resolve(
 						[tenantId, other.tenantId].includes(p.tenantId) && d === 'dataset' && k === 'key-v1',
 					),
-				resolveTarget: (p, w, ref) =>
-					Promise.resolve<StorageBackupTarget>({
+				resolveTarget: async (p, w, ref) =>
+					await Promise.resolve<StorageBackupTarget>({
 						tenantId: p.tenantId,
 						workspaceId: w,
 						profileRef: ref,
