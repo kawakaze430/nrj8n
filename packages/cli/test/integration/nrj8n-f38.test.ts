@@ -9,8 +9,8 @@ beforeEach(async()=>await testDb.truncate(['User','Project']));
 describe('F38 actual authenticated workspace bootstrap and preferences',()=>{
 	test('isolates projects and users, rejects fake metrics, persists compare-and-swap preferences and real degraded mode',async()=>{
 		const [owner,member,stranger]=await Promise.all([createOwner(),createMember(),createMember()]),project=await createTeamProject(undefined,member),otherProject=await createTeamProject(undefined,stranger);
-		const base='/api/v2/session/bootstrap?projectId=',path=base+project.id,agent=server.authAgentFor(member),admin=server.authAgentFor(owner),external=server.authAgentFor(stranger);
-		expect((await server.authlessAgent.get(path)).status).toBe(401);
+		const base='/api/v2/session/bootstrap?projectId=',path=base+project.id,agent=server.authAgentFor(member, { noRest: true }),admin=server.authAgentFor(owner, { noRest: true }),external=server.authAgentFor(stranger, { noRest: true });
+		expect((await server.restlessAgent.get(path)).status).toBe(401);
 		expect((await external.get(path)).status).toBe(403);
 		expect((await agent.get(path).set('x-user-id','spoof').set('x-actor-id','spoof')).status).toBe(403);
 		expect((await agent.get('/api/v2/session/bootstrap')).status).toBe(400);
